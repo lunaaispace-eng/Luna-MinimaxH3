@@ -115,7 +115,6 @@ Every node:
 2. Tab **Recipes**, pick one:
    - **Natural skin · 2 MP**: DMAD 8-step LoRA in pass 1, DMAD 4-step in pass 2. Truest faces in our tests.
    - **Smooth · 2 MP**: the two Pika LoRAs. Smoother motion, a little washed out.
-   - **Fast · lightx 12 / 9**: the lightx turbo LoRA in both passes.
    - A recipe whose LoRA file is not in `models/loras` shows "missing" and cannot be applied.
 3. **Validate**, then **Apply**. Apply sets the LoRAs, strengths, shifts, steps, `transition`, `handover_sigma`,
    `lowres_scale` and the two KSamplerSelect sampler names.
@@ -124,24 +123,24 @@ Every node:
 
 **5. The settings of each recipe** (what Apply writes; set them by hand if you do not use the ⚙ menu)
 
-| Setting | Natural skin | Smooth | Fast |
-|---|---|---|---|
-| `lora_low`, strength | DMAD 8-step rank 58, 1.0 | Pika ref2va rank 55, 1.0 | lightx fl2v turbo rank 21, 0.6 |
-| `lora_high`, strength | DMAD 4-step rank 39, 1.0 | Pika fl2va, 1.0 | lightx fl2v turbo rank 21, 0.8 |
-| sampler pass 1 / pass 2 (KSamplerSelect) | `lcm` / `er_sde` | `lcm` / `lcm` | `euler` / `euler` |
-| `scheduler_low`, `scheduler_high` | `simple` | `linear_quadratic` | `simple` |
-| `shift_low`, `shift_high` | 12 | 12 | 12 |
-| `audio_shift_low`, `audio_shift_high` | 2 | 3 | 3 |
-| `cfg_low`, `cfg_high` | 1 | 1 | 1 |
-| `total_steps` / `transition` | 6 / 4 | 8 / 5 | 12 / 9 |
-| `handover_sigma` | 0.923077 | 0 | 0 |
-| `highres_denoise` | 1 | 1 | 1 |
-| `lowres_scale` | by size, step 6 | by size, step 6 | by size, step 6 |
-| `upscaler_model` | `minimax_h3_latent_upscaler_3d_fp16`, or `none` | same | same |
-| `rho`, `w_min`, `w_max` | 0, 0.5, 1 | 0, 0.5, 1 | 0, 0.5, 1 |
+| Setting | Natural skin | Smooth |
+|---|---|---|
+| `lora_low`, strength | DMAD 8-step rank 58, 1.0 | Pika ref2va rank 55, 1.0 |
+| `lora_high`, strength | DMAD 4-step rank 39, 1.0 | Pika fl2va, 1.0 |
+| sampler pass 1 / pass 2 (KSamplerSelect) | `lcm` / `er_sde` | `lcm` / `lcm` |
+| `scheduler_low`, `scheduler_high` | `simple` | `linear_quadratic` |
+| `shift_low`, `shift_high` | 12 | 12 |
+| `audio_shift_low`, `audio_shift_high` | 2 | 3 |
+| `cfg_low`, `cfg_high` | 1 | 1 |
+| `total_steps` / `transition` | 6 / 4 | 8 / 5 |
+| `handover_sigma` | 0.923077 | 0 |
+| `highres_denoise` | 1 | 1 |
+| `lowres_scale` | by size, step 6 | by size, step 6 |
+| `upscaler_model` | `minimax_h3_latent_upscaler_3d_fp16`, or `none` | same |
+| `rho`, `w_min`, `w_max` | 0, 0.5, 1 | 0, 0.5, 1 |
 
 - These values do not change with the resolution: only `lowres_scale` does (step 6).
-- All three are tested at 1920x1088 (2 MP), 5 s, once each; Smooth also at 1344x768 (1 MP) with `lowres_scale` 0.5.
+- Both are tested at 1920x1088 (2 MP), 5 s, once each; Smooth also at 1344x768 (1 MP) with `lowres_scale` 0.5.
 
 **6. Size and length**
 - Only `lowres_scale` changes with the size; the recipe's other settings (step 5) stay the same.
@@ -149,7 +148,7 @@ Every node:
 | Final size | MP | `lowres_scale` | Pass 1 | Tested |
 |---|---|---|---|---|
 | 1344x768 | 1.0 | 0.5 | 672x384 | yes: clean, with the Smooth settings (Pika, `lcm`, `linear_quadratic`, 8 / 5) and the upscaler |
-| 1920x1088 | 2.0 | 0.7 | about 1 MP | yes: clean, all three recipes. 0.5 is too small here: it draws letters |
+| 1920x1088 | 2.0 | 0.7 | about 1 MP | yes: clean, both recipes. 0.5 is too small here: it draws letters |
 | 1280x720, 960x544 | 0.9, 0.5 | 0.5 | a quarter of the area | no; 0.5 as at 1 MP |
 | 1536x864 | 1.3 | 0.85 | about 1 MP | no |
 | 2560x1440 | 3.5 | 0.5 | about 1 MP | no |

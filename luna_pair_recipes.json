@@ -54,33 +54,5 @@
     "transition": 5,
     "handover_sigma": 0.0,
     "lowres_scale": 0.7
-  },
-  {
-    "name": "Fast · lightx 12 / 9",
-    "label": "TESTED",
-    "note": "Plain node settings, no Pika and no refiner. One take; ref2v rank 20 instead of fl2v for references.",
-    "source": "Recipe N2, Luna-Research h3/2026-10-31-h3-new-tools/recipes.md l.80-83; T6 sounds about 1 cm closer to the mic, the rest identical",
-    "low": {
-      "lora": "minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy_resized_avg_rank_21_bf16.safetensors",
-      "strength": 0.6,
-      "sampler": "euler",
-      "scheduler": "simple",
-      "shift": 12.0,
-      "audio_shift": 3.0,
-      "cfg": 1.0
-    },
-    "high": {
-      "lora": "minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy_resized_avg_rank_21_bf16.safetensors",
-      "strength": 0.8,
-      "sampler": "euler",
-      "scheduler": "simple",
-      "shift": 12.0,
-      "audio_shift": 3.0,
-      "cfg": 1.0
-    },
-    "total_steps": 12,
-    "transition": 9,
-    "handover_sigma": 0.0,
-    "lowres_scale": 0.7
   }
 ]

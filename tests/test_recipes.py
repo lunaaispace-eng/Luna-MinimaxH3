@@ -198,7 +198,7 @@ AVAILABLE = [
 class PairRecipeTests(unittest.TestCase):
     def test_shipped_recipes_are_valid_and_match_their_lora_recipes(self):
         pairs = load_pair_recipes()
-        self.assertEqual([p["name"] for p in pairs], ["Natural skin · 2 MP", "Smooth · 2 MP", "Fast · lightx 12 / 9"])
+        self.assertEqual([p["name"] for p in pairs], ["Natural skin · 2 MP", "Smooth · 2 MP"])
         for pair in pairs:
             with self.subTest(pair=pair["name"]):
                 self.assertEqual(check_pair(pair), [])
@@ -211,7 +211,11 @@ class PairRecipeTests(unittest.TestCase):
         self.assertEqual((natural["low"]["sampler"], natural["high"]["sampler"]), ("lcm", "er_sde"))
 
     def test_locate_by_file_name(self):
-        natural, smooth, fast = load_pair_recipes()
+        natural, smooth = load_pair_recipes()
+        # A pair whose pass-1 LoRA is not installed: Natural skin with another file name.
+        fast = json.loads(json.dumps(natural))
+        fast["name"] = "Missing LoRA"
+        fast["low"]["lora"] = "minimax_h3_not_installed_bf16.safetensors"
         where = locate(natural, AVAILABLE)
         self.assertEqual(where["low"], AVAILABLE[0])
         self.assertEqual(where["high"], AVAILABLE[1])
