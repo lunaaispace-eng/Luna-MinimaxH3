@@ -6,17 +6,19 @@ count, and the head switch. The dials (picture weight, noise pressure, refine pa
 H3 Image is distilled to six strokes with six trained output heads, one per stage of its own sigma grid. ComfyUI
 gives a model call the heads between the grid points nearest the call's sigma and the next scheduled sigma
 (comfy/ldm/minimax/model.py, FinalLayer.forward). `by stage` gives each stroke the heads of the stages it actually
-passes through, weighted by how much of the stroke lies in each. It works by calling ComfyUI's own forward once per
+passes through, weighted by how much of the stroke lies in each. It works by calling the layer's forward once per
 stage, with the stage's two grid points in place of the call's sigma and schedule, so ComfyUI itself picks that
 head, then mixing the outputs. The head bank is linear in its weights, so mixing outputs is mixing heads; no core
-code is copied.
+code is copied. The rule is the same on every schedule, the checkpoint's own grid included.
 
 The switch is a DIFFUSION_MODEL wrapper on a clone of the model: at each call it finds the final layer of the model
 object actually running (a clone ComfyUI makes for low VRAM, hooks or several GPUs can hold another one) and stands
-in for its forward for that call only.
+in for whatever forward that layer has at that moment, for that call only.
 """
 
 from __future__ import annotations
+
+import logging
 
 import torch
 
@@ -33,40 +35,56 @@ H3_GRID = "h3 grid"
 SCHEDULERS = [H3_GRID, *comfy.samplers.SCHEDULER_NAMES]
 CORE, BY_STAGE = "core", "by stage"
 HEAD_RULES = [CORE, BY_STAGE]
-PATCH_KEY = "diffusion_model.final_layer.forward"   # the place the switch stands in for; another patch there is refused
 WRAPPER_KEY = "luna_h3_image_stage_heads"
-# The model sees sigma as float(timestep) / 1000 from a float32 timestep (model.py, MiniMaxH3ImageModel._forward), so a
-# grid point arrives about 1e-7 off. Values this close count as the same point.
-TOLERANCE = 1e-5
+# Object patches that would hide the final layer from the switch, or bypass it: refused under `by stage`.
+GUARDED_PATCHES = ("diffusion_model.final_layer.forward", "diffusion_model.forward", "diffusion_model._forward")
+# Two sigmas count as the same point when they differ by no more than float32 rounding can explain. Every comparison
+# here meets one float32 rounding: the call's sigma against its scheduled value (the model sees float32(sigma * 1000)
+# / 1000, model.py MiniMaxH3ImageModel._forward), or a float32 schedule entry against the checkpoint's float64 grid.
+# Each is at most |value| * 2^-24, float32's unit roundoff (MEASURED 2026-11-28 over two million sigmas in [0, 1]:
+# 3.05e-8 and 2.98e-8 at most, both near 1). The tolerance is twice that bound, relative to the values compared.
+UNIT_ROUNDOFF = 2.0 ** -24
+
+
+def same_point(a: float, b: float) -> bool:
+    """True when a and b differ by no more than twice float32's unit roundoff of the larger."""
+    return abs(a - b) <= 2.0 * UNIT_ROUNDOFF * max(abs(a), abs(b))
 
 
 # --- The stage rule. Plain floats, no torch, so the tests can check it on its own. ---
 
-def stroke_of(sigma: float, schedule: list[float], tol: float = TOLERANCE) -> tuple[float, float] | None:
+def descends(schedule: list[float]) -> bool:
+    """True when every scheduled sigma is strictly below the one before."""
+    return len(schedule) >= 2 and all(a > b for a, b in zip(schedule, schedule[1:]))
+
+
+def stroke_of(sigma: float, schedule: list[float]) -> tuple[float, float] | None:
     """The stroke a model call at `sigma` serves, as (from, to); None when it cannot be told.
 
-    A call on a scheduled sigma serves the step that starts there. A call between two scheduled sigmas (an SDE or
-    second-order evaluation) serves the step that brackets it. A call above the schedule, on its last entry, or on a
-    schedule that does not descend is left to ComfyUI's own choice.
+    A call on a scheduled sigma (the nearest one, within rounding) serves the step that starts there. A call between
+    two scheduled sigmas (an SDE, second-order or adaptive evaluation) is taken to serve the step that brackets it; the
+    outer schedule is all the model sees, so for solvers with their own inner steps this is an estimate. A call above
+    the schedule, on its last entry, or on a schedule that does not strictly descend is left to ComfyUI's own choice.
     """
-    for i, s in enumerate(schedule):
-        if abs(s - sigma) <= tol:
-            if i + 1 < len(schedule) and schedule[i + 1] < s:
-                return s, schedule[i + 1]
-            return None
+    if not descends(schedule):
+        return None
+    i = min(range(len(schedule)), key=lambda j: abs(schedule[j] - sigma))
+    if same_point(schedule[i], sigma):
+        return (schedule[i], schedule[i + 1]) if i + 1 < len(schedule) else None
     for hi, lo in zip(schedule, schedule[1:]):
         if hi > sigma > lo:
             return hi, lo
     return None
 
 
-def overlap_weights(a: float, b: float, grid: list[float], tol: float = TOLERANCE) -> dict[int, float] | None:
+def overlap_weights(a: float, b: float, grid: list[float]) -> dict[int, float] | None:
     """Stage index -> the share of the stroke a -> b (a > b) that lies in that stage of the descending grid.
 
-    Ends within `tol` of a grid point are taken as that point, so a stroke on the grid lies in one stage only.
+    An end that is a grid point within rounding is taken as that point, so a stroke that runs between two grid points
+    lies in one stage only.
     """
-    a = next((g for g in grid if abs(g - a) <= tol), a)
-    b = next((g for g in grid if abs(g - b) <= tol), b)
+    a = next((g for g in grid if same_point(g, a)), a)
+    b = next((g for g in grid if same_point(g, b)), b)
     shares = {}
     for k in range(len(grid) - 1):
         part = min(a, grid[k]) - max(b, grid[k + 1])
@@ -79,14 +97,21 @@ def overlap_weights(a: float, b: float, grid: list[float], tol: float = TOLERANC
 
 
 def stage_weights(sigma: float, schedule: list[float], grid: list[float]) -> dict[int, float] | None:
-    """The heads a call at `sigma` takes under `by stage`; None leaves the call to ComfyUI's own choice."""
+    """The heads a call at `sigma` takes under `by stage`; None leaves the call to ComfyUI's own choice.
+
+    One rule on every schedule, the checkpoint's own grid included (the user, 2026-11-28).
+    """
     stroke = stroke_of(sigma, schedule)
     return None if stroke is None else overlap_weights(stroke[0], stroke[1], grid)
 
 
 def core_heads(sigma: float, schedule: list[float], grid: list[float]) -> list[int]:
     """ComfyUI's own choice, restated for tests and readouts: the heads from the grid point nearest `sigma` to the one
-    nearest the next scheduled sigma, at least one (model.py, FinalLayer.forward)."""
+    nearest the next scheduled sigma, at least one (model.py, FinalLayer.forward).
+
+    Pass `sigma` as the model sees it (float32 timestep round trip): midway between two grid points the choice flips on
+    that rounding (MEASURED: simple 20 at 0.38239, 0.150382 from both grid points, core took head 5 for a stroke that
+    lies wholly in stage 4)."""
     def nearest(s):
         return min(range(len(grid)), key=lambda k: abs(grid[k] - s))
     i = min(range(len(schedule)), key=lambda j: abs(schedule[j] - sigma))
@@ -98,19 +123,21 @@ def core_heads(sigma: float, schedule: list[float], grid: list[float]) -> list[i
 # --- The head switch on the model. ---
 
 class StageHeads:
-    """Stands in for one final layer's forward, for one model call (set by `_stage_heads_wrapper`)."""
+    """Stands in for one final layer's forward, for one model call (set by `StageHeadsWrapper`)."""
 
-    def __init__(self, layer):
-        # The class's own forward, bound to this layer: never an earlier patch left on the instance.
-        self._forward = type(layer).forward.__get__(layer, type(layer))
+    def __init__(self, forward, counter: dict):
+        self._forward = forward      # the layer's forward at that moment: the class's own, or another node's
+        self._counter = counter
 
     def __call__(self, x, t_emb, video_seg, audio_seg, sigma, sample_sigmas, grids):
+        self._counter["reached"] += 1
         weights = None
         if sample_sigmas is not None and grids:
             schedule = [float(s) for s in torch.as_tensor(sample_sigmas).flatten().tolist()]
             weights = stage_weights(float(sigma), schedule, [float(g) for g in grids[0]])
         if not weights:
             return self._forward(x, t_emb, video_seg, audio_seg, sigma, sample_sigmas, grids)
+        self._counter["staged"] += 1
         grid = grids[0]
         like = torch.as_tensor(sample_sigmas)
         mixed = None
@@ -123,42 +150,60 @@ class StageHeads:
         return mixed
 
 
+class StageHeadsWrapper:
+    """DIFFUSION_MODEL wrapper: the running model's final layer takes its heads by stage for this call, then is restored.
+
+    Counts its calls and the calls that reached the final layer, so the node can say when another patch kept the
+    switch from working.
+    """
+
+    def __init__(self):
+        self.counter = {"calls": 0, "reached": 0, "staged": 0}
+
+    def __call__(self, executor, *args, **kwargs):
+        self.counter["calls"] += 1
+        layer = executor.class_obj.final_layer
+        had_own = "forward" in layer.__dict__
+        own = layer.__dict__.get("forward")
+        layer.forward = StageHeads(layer.forward, self.counter)
+        try:
+            return executor(*args, **kwargs)
+        finally:
+            if had_own:
+                layer.forward = own
+            else:
+                layer.__dict__.pop("forward", None)   # an inner wrapper may already have removed it
+
+
 def image_grid(model) -> list[float]:
     """The checkpoint's own sigma grid; raises when the model is not H3 Image with its stacked heads."""
     dm = model.get_model_object("diffusion_model")
     grid = getattr(dm, "pdd_sigmas", None)
     layer = getattr(dm, "final_layer", None)
     heads = getattr(layer, "pdd_steps", 1) if layer is not None else 1
-    if not grid or heads < 2 or len(grid) != heads + 1:
-        raise ValueError("Luna-H3-ImageSampler needs a MiniMax H3 Image checkpoint with its stacked output heads; "
-                         "this model has none.")
+    if not grid or heads < 2 or len(grid) != heads + 1 or not descends([float(s) for s in grid]):
+        raise ValueError("Luna-H3-ImageSampler needs a MiniMax H3 Image checkpoint with its stacked output heads and "
+                         "their descending sigma grid; this model has none.")
     return [float(s) for s in grid]
 
 
-def _stage_heads_wrapper(executor, *args, **kwargs):
-    """DIFFUSION_MODEL wrapper: the running model's final layer takes its heads by stage for this call, then is restored."""
-    layer = executor.class_obj.final_layer
-    had_own = "forward" in layer.__dict__
-    own = layer.__dict__.get("forward")
-    layer.forward = StageHeads(layer)
-    try:
-        return executor(*args, **kwargs)
-    finally:
-        if had_own:
-            layer.forward = own
-        else:
-            del layer.forward
-
-
-def with_stage_heads(model):
-    """A clone of `model` whose final layer takes its heads by stage. Refuses when another patch holds that place."""
+def refuse_hidden_layer(model):
+    """Raises when another object patch would hide the final layer from `by stage` or bypass it."""
     for key in model.object_patches:
-        if key == PATCH_KEY or PATCH_KEY.startswith(key + "."):
+        if any(key == guarded or guarded.startswith(key + ".") for guarded in GUARDED_PATCHES):
             raise ValueError(f"Luna-H3-ImageSampler: another node already patches '{key}', so head_rule 'by stage' "
-                             "cannot be applied. Use 'core', or remove that patch.")
+                             "cannot reach the model's final layer. Use 'core', or remove that patch.")
+
+
+def with_stage_heads(model) -> tuple:
+    """A clone of `model` whose final layer takes its heads by stage, and the wrapper (for its counter)."""
+    refuse_hidden_layer(model)
     patched = model.clone()
-    patched.add_wrapper_with_key(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, WRAPPER_KEY, _stage_heads_wrapper)
-    return patched
+    kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
+    patched.remove_wrappers_with_key(kind, WRAPPER_KEY)
+    wrapper = StageHeadsWrapper()
+    patched.add_wrapper_with_key(kind, WRAPPER_KEY, wrapper)
+    return patched, wrapper
 
 
 def schedule_for(model, scheduler: str, steps: int, grid: list[float]) -> torch.Tensor:
@@ -179,12 +224,13 @@ def sample(model, positive, latent: dict, sampler, sigmas: torch.Tensor, noise_s
     """One sampler call, the way SamplerCustomAdvanced makes it with RandomNoise and BasicGuider."""
     guider = _PromptGuider(model)
     guider.set_conds(positive)
+    patcher = guider.model_patcher   # with hooked conditioning, set_conds can hand over to another patcher
     latent = latent.copy()
-    samples = comfy.sample.fix_empty_latent_channels(model, latent["samples"], latent.get("downscale_ratio_spacial"),
+    samples = comfy.sample.fix_empty_latent_channels(patcher, latent["samples"], latent.get("downscale_ratio_spacial"),
                                                      latent.get("downscale_ratio_temporal"))
     latent["samples"] = samples
     noise = comfy.sample.prepare_noise(samples, noise_seed, latent.get("batch_index"))
-    callback = latent_preview.prepare_callback(model, sigmas.shape[-1] - 1, {})
+    callback = latent_preview.prepare_callback(patcher, sigmas.shape[-1] - 1, {})
     result = guider.sample(noise, samples, sampler, sigmas, denoise_mask=latent.get("noise_mask"), callback=callback,
                            disable_pbar=not comfy.utils.PROGRESS_BAR_ENABLED, seed=noise_seed)
     out = latent.copy()
@@ -199,9 +245,9 @@ The painter's sampler for MiniMax H3 Image. Any sampler, any scheduler, any step
 
 scheduler "h3 grid" runs the checkpoint's own six strokes, the grid its six output heads were trained on; steps is then ignored. Any other scheduler makes its own strokes.
 
-head_rule chooses which trained head each stroke gets. core is ComfyUI's own choice: the grid points nearest the stroke's start and end. by stage gives each stroke the heads of the stages it passes through, weighted by how much of the stroke lies in each; a sampler's extra evaluation between two scheduled sigmas (dpm_2, dpmpp_sde and other two-call samplers) gets the stage of the step it serves.
+head_rule chooses which trained head each stroke gets. core is ComfyUI's own choice: the grid points nearest the stroke's start and end. by stage gives each stroke the heads of the stages it passes through, weighted by how much of the stroke lies in each; a sampler's extra evaluation between two scheduled sigmas (dpm_2, dpmpp_sde and other two-call samplers) is taken to serve the step around it.
 
-On "h3 grid" with a sampler that evaluates only on the scheduled sigmas (euler, euler_ancestral, lcm, heun, dpmpp_2m, res_multistep and most others) both give the same pixels. Off the grid, by stage mixes in each stroke's share of a neighbouring stage; from about 16 steps on it also changes the main head of the strokes nearest each grid point.
+core reproduces ComfyUI exactly. by stage follows its one rule on every schedule, so the two give the same pixels only where their rules agree: on "h3 grid" with a sampler that evaluates only on the scheduled sigmas (euler, euler_ancestral, lcm, heun, dpmpp_2m, res_multistep and most others). Off the grid, by stage mixes in each stroke's share of a neighbouring stage; from about 16 steps on it also changes the main head of the strokes nearest each grid point.
 
 The picture weight, noise pressure and refine dials come in a later step.
 """
@@ -223,9 +269,10 @@ class LunaH3ImageSampler(io.ComfyNode):
                 io.Sampler.Input("sampler", tooltip="Any sampler, from KSamplerSelect or another sampler node."),
                 io.Combo.Input("scheduler", options=SCHEDULERS, default=H3_GRID,
                                tooltip="h3 grid: the checkpoint's own six strokes, steps ignored. Any other: "
-                                       "ComfyUI's scheduler with steps strokes."),
-                io.Int.Input("steps", default=6, min=1, max=200,
-                             tooltip="Number of strokes. Ignored by h3 grid, which has six."),
+                                       "ComfyUI's scheduler asked for steps strokes."),
+                io.Int.Input("steps", default=6, min=1, max=10000,
+                             tooltip="Strokes asked of the scheduler; a few schedulers return one more or one less. "
+                                     "Ignored by h3 grid, which has six."),
                 io.Int.Input("noise_seed", default=0, min=0, max=0xffffffffffffffff, control_after_generate=True,
                              tooltip="Seed of the starting noise and of the sampler's own noise."),
                 io.Combo.Input("head_rule", options=HEAD_RULES, default=CORE,
@@ -239,8 +286,16 @@ class LunaH3ImageSampler(io.ComfyNode):
 
     @classmethod
     def execute(cls, model, positive, latent, sampler, scheduler, steps, noise_seed, head_rule) -> io.NodeOutput:
+        wrapper = None
+        if head_rule == BY_STAGE:
+            refuse_hidden_layer(model)
         grid = image_grid(model)
         sigmas = schedule_for(model, scheduler, steps, grid)
         if head_rule == BY_STAGE:
-            model = with_stage_heads(model)
-        return io.NodeOutput(sample(model, positive, latent, sampler, sigmas, noise_seed))
+            model, wrapper = with_stage_heads(model)
+        out = sample(model, positive, latent, sampler, sigmas, noise_seed)
+        if wrapper is not None and wrapper.counter["calls"] and not wrapper.counter["reached"]:
+            logging.warning("Luna-H3-ImageSampler: head_rule 'by stage' had no effect: the model ran %d times but never "
+                            "reached its final layer through the switch (another patch or wrapper replaces it).",
+                            wrapper.counter["calls"])
+        return io.NodeOutput(out)
