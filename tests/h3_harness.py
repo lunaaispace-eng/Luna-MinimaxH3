@@ -153,3 +153,53 @@ def sigmas(n: int, start: float = 1.0) -> torch.Tensor:
 def empty_cond() -> list:
     """One zero text token; call separately for positive and negative conditioning."""
     return [[torch.zeros((1, 1, 8), dtype=torch.float32, device="cpu"), {}]]
+
+
+# The user's H3 Image checkpoint grid (pdd_sigmas), minimax_h3_image_pruned_int8_convrot.
+H3_IMAGE_GRID = [1.0, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132, 0.0]
+
+
+def tiny_h3_image_model(seed: int = 0, grid=None) -> comfy.model_patcher.ModelPatcher:
+    """One real H3 Image block with six stacked output heads on the checkpoint's grid, float32, CPU only.
+
+    Every head (weight and bias) is distinct, so a wrong head choice changes the output.
+    """
+    if not comfy.model_management.cpu_mode():
+        raise RuntimeError("Import h3_harness before initializing ComfyUI on a GPU")
+    grid = list(H3_IMAGE_GRID if grid is None else grid)
+    config = comfy.supported_models.MiniMaxH3Image({
+        "image_model": "minimax_h3_image",
+        "hidden_size": 6,
+        "num_layers": 1,
+        "token_refiner_num_layers": 1,
+        "num_attention_heads": 1,
+        "attention_head_dim": 6,
+        "ffn_hidden_size": 6,
+        "text_dim": 8,
+        "timestep_input_dim": 2,
+        "time_embed_hidden_size": 6,
+        "time_embed_dim": 6,
+        "rope_inv_freq_len": 1,
+        "pdd_steps": len(grid) - 1,
+        "pdd_sigmas": grid,
+        "dtype": torch.float32,
+    })
+    cpu = torch.device("cpu")
+    model = comfy.model_base.MiniMaxH3Image(config, device=cpu)
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    with torch.no_grad():
+        for name, parameter in model.diffusion_model.named_parameters():
+            if name.startswith("final_layer.video_out"):
+                parameter.normal_(mean=0.0, std=0.5, generator=generator)
+            elif parameter.ndim == 1:
+                parameter.fill_(1.0 if name.endswith("weight") else 0.0)
+            else:
+                parameter.normal_(mean=0.0, std=0.02, generator=generator)
+        model.diffusion_model.rope.inv_freq.fill_(1.0)
+    model.eval()
+    return comfy.model_patcher.ModelPatcher(model, load_device=cpu, offload_device=cpu)
+
+
+def image_latent(h: int = 4, w: int = 4) -> dict:
+    """An empty H3 Image LATENT, one frame, as MiniMaxH3ImageConditioning makes it."""
+    return {"samples": torch.zeros((1, 24, 1, h, w), dtype=torch.float32, device="cpu")}
