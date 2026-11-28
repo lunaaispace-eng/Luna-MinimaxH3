@@ -9,6 +9,7 @@
 | ComfyUI core (comfy_extras/nodes_minimax_h3.py: MiniMaxH3AddGuide, MiniMaxH3ImageToVideo, MiniMaxH3ReferenceToVideo) | GPL-3.0 | `h3_loop_guide.py`: `make_keyframe`, `valid_clip_length`, `_resize`, `vlm_items` / `insert_guide_items` | The keyframe-row construction of Add Guide, the FL2VA keyframe-image pairing, and core's 2 fps video item layout for the VLM |
 | ComfyUI-Pixaroma (c) 2026 pixaroma, `LoadImageMini` state and resize helpers (`nodes/_resize_helpers.py`), `node_panel.mjs`, and Load Audio / Load Video (frame-rate handling, audio silence/loop choice) | MIT | Luna-H3-AssetLoader, Luna-H3-ReferenceLoader and their media code: the per-image state schema, the resize model, the settings panel idea, the audio loading rules; the rest is this pack's own. Luna-H3-Sampler's recipe menu: the panel's placement (pinned to the node's right edge, following pan and zoom, closed by ⚙, ✕, Done or Escape), by way of Luna-LLM-Tools `web/llm_prompt_panel.mjs` | `asset_images.py`, `asset_loader.py`, `media_io.py`, `web/luna_asset_loader.js`, `web/luna_sampler.js` |
 | LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, `nodes/minimax_h3_latent_upscaler_3d.py` (retrieved 2026-10-28) | MIT, Copyright (c) 2026 LBH-123-AI | `luna_upscaler.py` (Luna-H3-Sampler): `AttnBlock3D`, `ResBlockEmb3D`, `TemporalConv`, `LatentResizer3D`, normalization helpers, H3 latent statistics | The H3 latent upscaler network; full notice below |
+| ComfyUI-KJNodes (kijai), `nodes/minimax_nodes.py` MiniMaxH3PromptWeight, mode "text with empty image" | GPL-3.0 | `h3_image_conditioning.py` (Luna-H3-ImageConditioning): `black_rows`, `with_rows` | The black picture's rows in front of the prompt's on a range of the schedule |
 | TrentNodes (Trent), `nodes/h3_video_chain.py`, `nodes/h3_chain_batch.py` (H3ChainStep), `nodes/h3_keystone_graft.py`, at `3d80a9d` (2026-10-31) | MIT, Copyright (c) 2025 Trent | `h3_chain.py`: Luna-H3-Chain, -ChainContinue, -ChainRemember, -ChainJoin | The clip loop on a VHS Meta Batch Manager, the saved tails, the copied and locked head, the clip-1 frame graft, the join; full notice below |
 
 ## Licence of the shared frontend kit
@@ -20,7 +21,7 @@
 
 ## What each licence asks
 
-- GPL-3.0 (Context Loop, ComfyUI core): the combined work is GPL-3.0 and its source stays available.
+- GPL-3.0 (Context Loop, ComfyUI core, KJNodes): the combined work is GPL-3.0 and its source stays available.
 - MIT (Pixaroma): keep the copyright notice and permission notice. The headers of `asset_images.py`,
   `asset_loader.py` and `media_io.py` say what was taken and what is this pack's own.
 - MIT (LBH-123-AI, Trent): keep the copyright notice and permission notice, given in full below.

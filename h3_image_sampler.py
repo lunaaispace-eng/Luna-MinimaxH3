@@ -1,7 +1,7 @@
 """Luna-H3-ImageSampler — the painter's sampler for MiniMax H3 Image (plans/h3-image-painter.md).
 
-Step 3, the skeleton: any sampler, any scheduler (plus "h3 grid", the checkpoint's own six-stage grid), any step
-count, and the head switch. The dials (picture weight, noise pressure, refine passes) come in Step 5.
+Any sampler, any scheduler (plus "h3 grid", the checkpoint's own six-stage grid), any step count, and the head switch.
+With the sampler socket empty it is lcm, with a dial on the noise lcm puts back (the user's recipe, 2026-11-28).
 
 H3 Image is distilled to six strokes with six trained output heads, one per stage of its own sigma grid. ComfyUI
 gives a model call the heads between the grid points nearest the call's sigma and the next scheduled sigma
@@ -35,6 +35,7 @@ H3_GRID = "h3 grid"
 SCHEDULERS = [H3_GRID, *comfy.samplers.SCHEDULER_NAMES]
 CORE, BY_STAGE = "core", "by stage"
 HEAD_RULES = [CORE, BY_STAGE]
+DEFAULT_SCHEDULER = "simple"   # with lcm and 6 steps: the recipe the user chose for H3 Image (2026-11-28)
 WRAPPER_KEY = "luna_h3_image_stage_heads"
 # Object patches that would hide the final layer from the switch, or bypass it: refused under `by stage`.
 GUARDED_PATCHES = ("diffusion_model.final_layer.forward", "diffusion_model.forward", "diffusion_model._forward")
@@ -240,16 +241,21 @@ def sample(model, positive, latent: dict, sampler, sigmas: torch.Tensor, noise_s
     return out
 
 
+def lcm_sampler(noise: float):
+    """KSampler's lcm, with `noise` times the noise it puts back after each step but the last."""
+    return comfy.samplers.ksampler("lcm", {"s_noise": float(noise), "s_noise_end": float(noise), "noise_clip_std": 0.0})
+
+
 DESCRIPTION = """\
 The painter's sampler for MiniMax H3 Image. Any sampler, any scheduler, any step count.
+
+With nothing in the sampler socket it uses lcm, which takes the harshness off H3 Image's light and skin. lcm_noise is how much noise lcm puts back after each step: 1 is KSampler's lcm, below 1 starts each step a little cleaner. A sampler wired to the socket takes lcm's place, and lcm_noise is then off.
 
 scheduler "h3 grid" runs the checkpoint's own six strokes, the grid its six output heads were trained on; steps is then ignored. Any other scheduler makes its own strokes.
 
 head_rule chooses which trained head each stroke gets. core is ComfyUI's own choice: the grid points nearest the stroke's start and end. by stage gives each stroke the heads of the stages it passes through, weighted by how much of the stroke lies in each; a sampler's extra evaluation between two scheduled sigmas (dpm_2, dpmpp_sde and other two-call samplers) is taken to serve the step around it.
 
 core reproduces ComfyUI exactly. by stage follows its one rule on every schedule, so the two give the same pixels only where their rules agree: on "h3 grid" with a sampler that evaluates only on the scheduled sigmas (euler, euler_ancestral, lcm, heun, dpmpp_2m, res_multistep and most others). Off the grid, by stage mixes in each stroke's share of a neighbouring stage; from about 16 steps on it also changes the main head of the strokes nearest each grid point.
-
-The picture weight, noise pressure and refine dials come in a later step.
 """
 
 
@@ -264,10 +270,11 @@ class LunaH3ImageSampler(io.ComfyNode):
             inputs=[
                 io.Model.Input("model", tooltip="MiniMax H3 Image model, from Load Diffusion Model (or after LoRA and "
                                                 "patch nodes)."),
-                io.Conditioning.Input("positive", tooltip="The prompt, from MiniMaxH3ImageConditioning's positive."),
-                io.Latent.Input("latent", tooltip="The canvas, from MiniMaxH3ImageConditioning's LATENT."),
-                io.Sampler.Input("sampler", tooltip="Any sampler, from KSamplerSelect or another sampler node."),
-                io.Combo.Input("scheduler", options=SCHEDULERS, default=H3_GRID,
+                io.Conditioning.Input("positive", tooltip="The prompt, from Luna-H3-ImageConditioning's positive."),
+                io.Latent.Input("latent", tooltip="The canvas, from Luna-H3-ImageConditioning's latent."),
+                io.Sampler.Input("sampler", optional=True,
+                                 tooltip="Any sampler, from KSamplerSelect or another sampler node. Nothing wired: lcm."),
+                io.Combo.Input("scheduler", options=SCHEDULERS, default=DEFAULT_SCHEDULER,
                                tooltip="h3 grid: the checkpoint's own six strokes, steps ignored. Any other: "
                                        "ComfyUI's scheduler asked for steps strokes."),
                 io.Int.Input("steps", default=6, min=1, max=10000,
@@ -278,6 +285,9 @@ class LunaH3ImageSampler(io.ComfyNode):
                 io.Combo.Input("head_rule", options=HEAD_RULES, default=CORE,
                                tooltip="core: ComfyUI's own head choice. by stage: each stroke takes the heads of "
                                        "the stages it passes through, weighted by its share in each."),
+                io.Float.Input("lcm_noise", default=1.0, min=0.0, max=2.0, step=0.01, optional=True,
+                               tooltip="How much noise lcm puts back after each step. 1: KSampler's lcm. Used when the "
+                                       "sampler socket is empty."),
             ],
             outputs=[
                 io.Latent.Output("latent", tooltip="The finished picture's latent. Connect it to VAE Decode's samples."),
@@ -285,8 +295,11 @@ class LunaH3ImageSampler(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, model, positive, latent, sampler, scheduler, steps, noise_seed, head_rule) -> io.NodeOutput:
+    def execute(cls, model, positive, latent, sampler=None, scheduler=DEFAULT_SCHEDULER, steps=6, noise_seed=0,
+                head_rule=CORE, lcm_noise=1.0) -> io.NodeOutput:
         wrapper = None
+        if sampler is None:
+            sampler = lcm_sampler(lcm_noise)
         if head_rule == BY_STAGE:
             refuse_hidden_layer(model)
         grid = image_grid(model)

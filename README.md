@@ -48,6 +48,11 @@ Every node:
 - **Luna-H3-LoopEnd**: Saves the scene's frames, audio and latent; runs the next scene. Its `fps` must be 24 (its trims are at
   24 fps); any other value stops the run.
 - **Luna-H3-Sampler**: Two-resolution H3 audio+video sampling in one node (see below).
+- **Luna-H3-ImageConditioning**: The prompt and canvas for MiniMax H3 Image. `mode` switches T2I and Edit with every wire left
+  in place. T2I puts a black picture in front of the prompt by itself (`start` 0 to `end` 0.25: steps 1 and 2); Edit uses the
+  wired pictures and VAE on every step. `width` and `height` from Luna-ImageResolution.
+- **Luna-H3-ImageSampler**: Sampling for MiniMax H3 Image: any sampler, scheduler and step count. With the `sampler` socket
+  empty it is lcm, simple, 6 steps, with `lcm_noise` for how much noise lcm puts back.
 - **Luna-H3-Chain**: Many clips in one queue on a Luna-MetaBatch (Luna-Media-Tools) or VHS Meta Batch Manager; clip number, seed and song start per clip.
 - **Luna-H3-ChainContinue**: Puts the end of the clip before at the start of this clip's latent, locked.
 - **Luna-H3-ChainRemember**: Saves the end of this clip, full size and pass 1, for the next clip.
