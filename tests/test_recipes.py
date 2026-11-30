@@ -198,20 +198,28 @@ AVAILABLE = [
 class PairRecipeTests(unittest.TestCase):
     def test_shipped_recipes_are_valid_and_match_their_lora_recipes(self):
         pairs = load_pair_recipes()
-        self.assertEqual([p["name"] for p in pairs], ["Natural skin · 2 MP", "Smooth · 2 MP"])
+        self.assertEqual([p["name"] for p in pairs], ["Natural skin · 2 MP", "DMAD Quality · 2 MP", "Smooth · 2 MP"])
+        # Twice Natural skin's steps on purpose: Validate names the LoRAs' own step counts and nothing else.
+        meant = {"DMAD Quality · 2 MP": ["total_steps 6, set 12", "transition 4, set 8"] * 2}
         for pair in pairs:
             with self.subTest(pair=pair["name"]):
                 self.assertEqual(check_pair(pair), [])
-                self.assertEqual(check_values(pair_to_values(pair)), ([], []))
+                errors, warnings = check_values(pair_to_values(pair))
+                self.assertEqual(errors, [])
+                self.assertEqual([w.split(" recipe: ")[1] for w in warnings], meant.get(pair["name"], []))
                 for side in ("low", "high"):
                     self.assertNotIn("/", pair[side]["lora"])
         natural = pairs[0]
         self.assertEqual((natural["total_steps"], natural["transition"]), (6, 4))
         self.assertEqual((natural["handover_sigma"], natural["lowres_scale"]), (0.923077, 0.7))
         self.assertEqual((natural["low"]["sampler"], natural["high"]["sampler"]), ("lcm", "er_sde"))
+        quality = pairs[1]
+        self.assertEqual((quality["total_steps"], quality["transition"]), (12, 8))
+        for key in ("low", "high", "handover_sigma", "lowres_scale"):
+            self.assertEqual(quality[key], natural[key], key)
 
     def test_locate_by_file_name(self):
-        natural, smooth = load_pair_recipes()
+        natural, _quality, smooth = load_pair_recipes()
         # A pair whose pass-1 LoRA is not installed: Natural skin with another file name.
         fast = json.loads(json.dumps(natural))
         fast["name"] = "Missing LoRA"

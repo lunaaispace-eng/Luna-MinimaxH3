@@ -141,6 +141,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 1. Click the ⚙ on the Sampler's title bar.
 2. Tab **Recipes**, pick one:
    - **Natural skin · 2 MP**: DMAD 8-step LoRA in pass 1, DMAD 4-step in pass 2. Truest faces in our tests.
+   - **DMAD Quality · 2 MP**: the same two LoRAs with twice the steps, 12 / 8. Slower; quality against speed.
    - **Smooth · 2 MP**: the two Pika LoRAs. Smoother motion, a little washed out.
    - A recipe whose LoRA file is not in `models/loras` shows "missing" and cannot be applied.
 3. **Validate**, then **Apply**. Apply sets the LoRAs, strengths, shifts, steps, `transition`, `handover_sigma`,
@@ -150,24 +151,25 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 
 **5. The settings of each recipe** (what Apply writes; set them by hand if you do not use the ⚙ menu)
 
-| Setting | Natural skin | Smooth |
-|---|---|---|
-| `lora_low`, strength | DMAD 8-step rank 58, 1.0 | Pika ref2va rank 55, 1.0 |
-| `lora_high`, strength | DMAD 4-step rank 39, 1.0 | Pika fl2va, 1.0 |
-| sampler pass 1 / pass 2 (KSamplerSelect) | `lcm` / `er_sde` | `lcm` / `lcm` |
-| `scheduler_low`, `scheduler_high` | `simple` | `linear_quadratic` |
-| `shift_low`, `shift_high` | 12 | 12 |
-| `audio_shift_low`, `audio_shift_high` | 2 | 3 |
-| `cfg_low`, `cfg_high` | 1 | 1 |
-| `total_steps` / `transition` | 6 / 4 | 8 / 5 |
-| `handover_sigma` | 0.923077 | 0 |
-| `highres_denoise` | 1 | 1 |
-| `lowres_scale` | by size, step 6 | by size, step 6 |
-| `upscaler_model` | `minimax_h3_latent_upscaler_3d_fp16`, or `none` | same |
-| `rho`, `w_min`, `w_max` | 0, 0.5, 1 | 0, 0.5, 1 |
+| Setting | Natural skin | DMAD Quality | Smooth |
+|---|---|---|---|
+| `lora_low`, strength | DMAD 8-step rank 58, 1.0 | same | Pika ref2va rank 55, 1.0 |
+| `lora_high`, strength | DMAD 4-step rank 39, 1.0 | same | Pika fl2va, 1.0 |
+| sampler pass 1 / pass 2 (KSamplerSelect) | `lcm` / `er_sde` | same | `lcm` / `lcm` |
+| `scheduler_low`, `scheduler_high` | `simple` | same | `linear_quadratic` |
+| `shift_low`, `shift_high` | 12 | 12 | 12 |
+| `audio_shift_low`, `audio_shift_high` | 2 | 2 | 3 |
+| `cfg_low`, `cfg_high` | 1 | 1 | 1 |
+| `total_steps` / `transition` | 6 / 4 | **12 / 8** | 8 / 5 |
+| `handover_sigma` | 0.923077 | 0.923077 | 0 |
+| `highres_denoise` | 1 | 1 | 1 |
+| `lowres_scale` | by size, step 6 | same | same |
+| `upscaler_model` | `minimax_h3_latent_upscaler_3d_fp16`, or `none` | same | same |
+| `rho`, `w_min`, `w_max` | 0, 0.5, 1 | same | same |
 
 - These values do not change with the resolution: only `lowres_scale` does (step 6).
-- Both are tested at 1920x1088 (2 MP), 5 s, once each; Smooth also at 1344x768 (1 MP) with `lowres_scale` 0.5.
+- Natural skin and Smooth are tested at 1920x1088 (2 MP), 5 s, once each; Smooth also at 1344x768 (1 MP) with `lowres_scale` 0.5.
+- DMAD Quality is tested on a music video. **Validate** notes that its LoRAs' own recipe is 6 / 4; 12 / 8 is meant.
 
 **6. Size and length**
 - Only `lowres_scale` changes with the size; the recipe's other settings (step 5) stay the same.
