@@ -1,10 +1,13 @@
 """Luna-H3-ImageConditioning — the prompt and canvas for MiniMax H3 Image, text to image and editing, on one switch.
 
-H3 Image renders a bare prompt hard: harder light, an older face, a tighter crop. With image rows in front of the
-prompt's rows on the first two of its six steps it does not (MEASURED 2026-11-28, same seed, size and words: the rows
-alone do it; moving the prompt to their place, or keeping only the words that have read the picture, gives the hard
-picture back). A black picture's rows carry no subject, so T2I makes them itself and nothing is wired for them. Edit
-hands the real pictures to ComfyUI's own MiniMaxH3ImageConditioning and changes nothing in it.
+Text only is ComfyUI's own MiniMaxH3ImageConditioning with no picture, which is MiniMax's own text to image.
+
+T2I puts a black picture's rows in front of the prompt's rows on the first two of the six steps. MEASURED 2026-11-28 on
+one portrait prompt at 16 MP, same seed, size and words: the bare prompt came out harder, and the rows alone took that
+away (moving the prompt to their place, or keeping only the words that have read the picture, gave the hard picture
+back). The node makes those rows itself and nothing is wired for them.
+
+Edit hands the real pictures to ComfyUI's own MiniMaxH3ImageConditioning and changes nothing in it.
 
 The black rows follow Kijai's "text with empty image" (ComfyUI-KJNodes, MiniMaxH3PromptWeight; THIRD_PARTY_NOTICES.md):
 a 512 x 512 picture encoded alone, its rows put in front of the separately encoded prompt, on a range of the schedule.
@@ -18,10 +21,10 @@ import torch
 from comfy_api.latest import io
 from comfy_extras.nodes_minimax_h3 import MiniMaxH3ImageConditioning
 
-T2I, EDIT = "T2I", "Edit"
-MODES = [T2I, EDIT]
+TEXT, T2I, EDIT = "Text only", "T2I", "Edit"   # saved graphs and Luna Studio hold these names
+MODES = [TEXT, T2I, EDIT]
 BLACK_SIZE = 512
-T2I_SIZE = 4096            # H3 Image's own square, about 16 MP, when width or height is 0
+T2I_SIZE = 4096            # H3 Image's own square, about 16 MP, when width or height is 0 (Text only and T2I)
 STEPS = 6                  # H3 Image's steps; a range point p is the step p * 6 (MiniMaxH3ImageModelSampling)
 MISSING = object()
 
@@ -76,7 +79,9 @@ def wired_names(images) -> list[str]:
 DESCRIPTION = """\
 The prompt and the canvas for MiniMax H3 Image, for text to image and for editing. The wires stay plugged in; mode chooses.
 
-T2I: the prompt, with a black picture in front of it on the first steps. The node makes that picture itself. H3 Image renders a bare prompt hard; with the black picture on steps 1 and 2 the light softens and the layout settles. start and end set the range: 0 to 0.1 is step 1, 0 to 0.25 is steps 1 and 2, 0 to 1 is all six. end at or below start is the plain prompt. Pictures and VAE stay wired and are not read.
+Text only: the prompt alone, on every step, the way MiniMax's own text to image works. Pictures and VAE stay wired and are not read.
+
+T2I: the prompt, with a black picture in front of it on the first steps. The node makes that picture itself. On the portrait it was tested on at 16 MP, steps 1 and 2 calmed the skin and steadied the framing, and the backdrop went darker. start and end set the range: 0 to 0.1 is step 1, 0 to 0.25 is steps 1 and 2, 0 to 1 is all six. end at or below start is the plain prompt. Pictures and VAE stay wired and are not read.
 
 Edit: the wired pictures, read by the text encoder and held as reference latents by the VAE, on every step. The prompt names them <Picture 1>, <Picture 2> and so on. The black picture and the range are off. Give the edit another seed than the one that painted a reference of the same size: on that same noise H3 Image breaks the picture.
 
@@ -95,14 +100,16 @@ class LunaH3ImageConditioning(io.ComfyNode):
             inputs=[
                 io.Clip.Input("clip", tooltip="The MiniMax H3 text encoder, from Load CLIP (type minimax)."),
                 io.Combo.Input("mode", options=MODES, default=T2I,
-                               tooltip="T2I: the prompt alone, with the node's own black picture in front. Edit: the "
-                                       "wired pictures. Nothing has to be unplugged to change it."),
+                               tooltip="Text only: the prompt alone. T2I: the prompt with the node's own black picture "
+                                       "in front. Edit: the wired pictures. Nothing has to be unplugged to change it."),
                 io.String.Input("prompt", multiline=True, dynamic_prompts=True,
                                 tooltip="The words. In Edit they name the pictures, <Picture 1>, <Picture 2>."),
                 io.Int.Input("width", default=0, min=0, max=16384, step=32,
-                             tooltip="From Luna-ImageResolution's width. 0: 4096 in T2I, image 1's own width in Edit."),
+                             tooltip="From Luna-ImageResolution's width. 0: 4096 in Text only and T2I, image 1's own "
+                                     "width in Edit."),
                 io.Int.Input("height", default=0, min=0, max=16384, step=32,
-                             tooltip="From Luna-ImageResolution's height. 0: 4096 in T2I, image 1's own height in Edit."),
+                             tooltip="From Luna-ImageResolution's height. 0: 4096 in Text only and T2I, image 1's own "
+                                     "height in Edit."),
                 io.Float.Input("start", default=0.0, min=0.0, max=1.0, step=0.01,
                                tooltip="T2I: where the black picture comes in, as a part of the schedule."),
                 io.Float.Input("end", default=0.25, min=0.0, max=1.0, step=0.01,
@@ -120,8 +127,8 @@ class LunaH3ImageConditioning(io.ComfyNode):
                 io.Conditioning.Output("positive", tooltip="To Luna-H3-ImageSampler's positive, or KSampler's."),
                 io.Latent.Output("latent", tooltip="The empty canvas. To Luna-H3-ImageSampler's latent, or KSampler's "
                                                    "latent_image."),
-                io.String.Output("info", tooltip="What the node is doing: T2I with its range, or Edit with its "
-                                                 "pictures."),
+                io.String.Output("info", tooltip="What the node is doing: Text only, T2I with its range, or Edit "
+                                                 "with its pictures."),
             ],
         )
 
@@ -137,7 +144,7 @@ class LunaH3ImageConditioning(io.ComfyNode):
             pictures = wired_pictures(images)
             if not pictures:
                 raise ValueError("Luna-H3-ImageConditioning: mode is Edit but no picture arrives. Wire a picture that "
-                                 "is not bypassed, or set mode to T2I.")
+                                 "is not bypassed, or set mode to Text only or T2I.")
             if vae is None:
                 raise ValueError("Luna-H3-ImageConditioning: Edit needs the VAE wired, so H3 Image holds the pictures.")
             cond, latent = MiniMaxH3ImageConditioning.execute(clip, prompt, width, height, vae=vae,
@@ -147,6 +154,8 @@ class LunaH3ImageConditioning(io.ComfyNode):
                 info += ". The prompt names no <Picture 1>, so H3 Image is not told what to keep."
             return io.NodeOutput(cond, latent, info)
         cond, latent = MiniMaxH3ImageConditioning.execute(clip, prompt, width or T2I_SIZE, height or T2I_SIZE).result
+        if mode == TEXT:
+            return io.NodeOutput(cond, latent, "Text only, the plain prompt on all 6 steps")
         if end > start:
             cond = with_rows(cond, *black_rows(clip), start, end)
         return io.NodeOutput(cond, latent, "T2I, " + range_text(start, end))

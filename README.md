@@ -1,14 +1,23 @@
 # Luna-MinimaxH3
 
-The nodes for **MiniMax H3** in ComfyUI, seventeen in one pack:
+The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one pack:
 - the canvas and AV-latent nodes H3 needs and does not ship;
 - one loader for every H3 reference (and a lighter loader for pictures and a song);
 - a shot list that plans scenes over one song;
 - a scene loop that renders a whole music video in one queue with guide keyframes;
 - a two-resolution sampler (low-resolution pass, lift, full-resolution pass) in one node;
-- a clip chain where every clip continues the one before over 22 to 192 locked frames.
+- a clip chain where every clip continues the one before over 22 to 192 locked frames;
+- a two-canvas sampler for H3 Image: a small study, a lift, the painting at full size.
 
-Every node:
+## Guides
+
+| Nodes | Guide |
+|---|---|
+| **Luna-H3-ImageSampler** and **Luna-H3-ImageStudy** (pictures) | **[docs/Luna-H3-Image.md](docs/Luna-H3-Image.md)**: files, wiring, the values to set, every field |
+| **Luna-H3-Sampler** (video) | [Set it up, step by step](#set-it-up-step-by-step) |
+
+## Every node
+
 - has its display name as its id;
 - sits in the category `Luna-MinimaxH3`;
 - has an (i) help button and a chevron that folds the settings away.
@@ -48,11 +57,20 @@ Every node:
 - **Luna-H3-LoopEnd**: Saves the scene's frames, audio and latent; runs the next scene. Its `fps` must be 24 (its trims are at
   24 fps); any other value stops the run.
 - **Luna-H3-Sampler**: Two-resolution H3 audio+video sampling in one node (see below).
-- **Luna-H3-ImageConditioning**: The prompt and canvas for MiniMax H3 Image. `mode` switches T2I and Edit with every wire left
-  in place. T2I puts a black picture in front of the prompt by itself (`start` 0 to `end` 0.25: steps 1 and 2); Edit uses the
-  wired pictures and VAE on every step. `width` and `height` from Luna-ImageResolution.
-- **Luna-H3-ImageSampler**: Sampling for MiniMax H3 Image: any sampler, scheduler and step count. With the `sampler` socket
-  empty it is lcm, simple, 6 steps, with `lcm_noise` for how much noise lcm puts back.
+- **Luna-H3-ImageConditioning**: The prompt and canvas for MiniMax H3 Image. `mode` switches Text only, T2I and Edit with
+  every wire left in place. Text only is the prompt alone. T2I puts a black picture in front of the prompt by itself (`start`
+  0 to `end` 0.25: steps 1 and 2; the two fields show only in T2I). Edit uses the wired pictures and VAE on every step.
+  `width` and `height` from Luna-ImageResolution.
+- **Luna-H3-ImageSampler**: MiniMax H3 Image on two canvases. A study at about 4 MP decides light, layout and the person, the
+  learned H3 latent upscaler lifts it, and the painting finishes it at full size. `handover` is the stage where one becomes
+  the other; `off` paints one canvas. Each pass has its sampler, shift and noise; the readout shows every stroke. `study only`
+  finishes the small picture. The study has the same size for every final size of a shape.
+  **[Guide: how to set it](docs/Luna-H3-Image.md#2-luna-h3-imagesampler-step-by-step)**
+- **Luna-H3-ImageStudy**: The same study and lift for any sampler. Wire its model, positive and latent into KSampler (6 steps,
+  cfg 1, simple, denoise 1) and KSampler paints the remaining strokes; SamplerCustomAdvanced can also take its sigmas.
+  **[Guide: how to set it](docs/Luna-H3-Image.md#3-luna-h3-imagestudy-step-by-step)**
+- Both need a `minimax_h3_latent_upscaler_3d` file in `models/latent_upscale_models`. The shift of H3 Image's own grid follows
+  an idea of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix).
 - **Luna-H3-Chain**: Many clips in one queue on a Luna-MetaBatch (Luna-Media-Tools) or VHS Meta Batch Manager; clip number, seed and song start per clip.
 - **Luna-H3-ChainContinue**: Puts the end of the clip before at the start of this clip's latent, locked.
 - **Luna-H3-ChainRemember**: Saves the end of this clip, full size and pass 1, for the next clip.

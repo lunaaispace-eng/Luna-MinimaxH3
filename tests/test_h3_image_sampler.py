@@ -383,6 +383,18 @@ class PatchTests(unittest.TestCase):
         self.assertEqual(image_grid(self.model), GRID)
         self.assertTrue(torch.equal(his.schedule_for(self.model, H3_GRID, 99, GRID), torch.FloatTensor(GRID)))
 
+    def test_h3_grid_follows_the_selected_clone_before_and_after_a_shifted_run(self):
+        shifted_grid = [1.75 * s / (1 + 0.75 * s) for s in GRID]
+        shifted = self.model.clone()
+        shifted.add_object_patch("diffusion_model.pdd_sigmas", shifted_grid)
+        self.assertEqual(image_grid(shifted), shifted_grid)
+        shifted.patch_model(load_weights=False)
+        try:
+            self.assertEqual(image_grid(self.model), GRID)
+            self.assertEqual(image_grid(shifted), shifted_grid)
+        finally:
+            shifted.unpatch_model(unpatch_weights=False)
+
     def test_a_video_model_or_a_broken_grid_is_refused(self):
         with self.assertRaisesRegex(ValueError, "H3 Image"):
             image_grid(tiny_h3_model())

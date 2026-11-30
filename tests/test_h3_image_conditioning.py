@@ -1,5 +1,5 @@
-"""Luna-H3-ImageConditioning: the T2I black rows and their range, the Edit switch against ComfyUI's own node, the lazy
-wires, and the lcm default of Luna-H3-ImageSampler that goes with it. CPU only.
+"""Luna-H3-ImageConditioning: Text only and the Edit switch against ComfyUI's own node, the T2I black rows and their
+range, the lazy wires, and the lcm default of Luna-H3-ImageSampler that goes with it. CPU only.
 
 Runs with the harness group (it needs ComfyUI in CPU mode, see AGENTS.md › Commands).
 """
@@ -18,7 +18,7 @@ import torch  # noqa: E402
 from comfy_extras.nodes_minimax_h3 import MiniMaxH3ImageConditioning  # noqa: E402
 
 import h3_image_conditioning as hic  # noqa: E402
-from h3_image_conditioning import EDIT, T2I, LunaH3ImageConditioning, range_text, steps_in  # noqa: E402
+from h3_image_conditioning import EDIT, MODES, T2I, TEXT, LunaH3ImageConditioning, range_text, steps_in  # noqa: E402
 from h3_image_sampler import CORE, LunaH3ImageSampler, lcm_sampler  # noqa: E402
 
 WIDTH = 8
@@ -127,6 +127,41 @@ class T2ITests(unittest.TestCase):
         self.assertEqual(tuple(latent["samples"].shape), (1, 24, 1, 256, 256))
 
 
+class TextOnlyTests(unittest.TestCase):
+    """MiniMax's own text to image: ComfyUI's own node with no picture, whatever else is wired or set."""
+
+    def test_it_is_comfyuis_own_node_with_no_picture(self):
+        clip = FakeClip()
+        cond, latent, info = run(clip, mode=TEXT)
+        stock, stock_latent = MiniMaxH3ImageConditioning.execute(FakeClip(), "a young woman", 3360, 5024).result
+        self.assertEqual([c[1] for c in clip.calls], [[]])                     # one encode, no black picture
+        self.assertEqual(len(cond), 1)                                         # every step, no range
+        self.assertTrue(torch.equal(cond[0][0], stock[0][0]))
+        self.assertEqual(cond[0][1]["minimax_token_tags"].tolist(), stock[0][1]["minimax_token_tags"].tolist())
+        self.assertNotIn("start_percent", cond[0][1])
+        self.assertTrue(torch.equal(latent["samples"], stock_latent["samples"]))
+        self.assertEqual(info, "Text only, the plain prompt on all 6 steps")
+
+    def test_the_hidden_range_changes_nothing(self):
+        for start, end in ((0.0, 0.25), (0.0, 1.0), (0.2, 0.6)):
+            clip = FakeClip()
+            cond, _, _ = run(clip, mode=TEXT, start=start, end=end)
+            self.assertEqual((len(cond), len(clip.calls)), (1, 1))
+
+    def test_wired_pictures_and_vae_are_ignored(self):
+        clip = FakeClip()
+        cond, _, _ = run(clip, mode=TEXT, vae=FakeVAE(), images={"image_0": torch.ones(1, 1024, 1024, 3)})
+        self.assertNotIn("minimax_refs", cond[0][1])
+        self.assertEqual([c[1] for c in clip.calls], [[]])
+
+    def test_zero_size_is_4096(self):
+        _, latent, _ = run(mode=TEXT, width=0, height=0)
+        self.assertEqual(tuple(latent["samples"].shape), (1, 24, 1, 256, 256))
+
+    def test_the_names_saved_graphs_hold(self):
+        self.assertEqual(MODES, ["Text only", "T2I", "Edit"])
+
+
 class EditTests(unittest.TestCase):
     def setUp(self):
         self.picture = torch.rand(1, 1024, 1536, 3)
@@ -168,13 +203,14 @@ class EditTests(unittest.TestCase):
 
 
 class LazyTests(unittest.TestCase):
-    """The wires stay plugged in: T2I must not load what they carry, Edit must load all of it."""
+    """The wires stay plugged in: Text only and T2I must not load what they carry, Edit must load all of it."""
 
     def lazy(self, mode, **kw):
         return LunaH3ImageConditioning.check_lazy_status(None, mode, "", 0, 0, 0.0, 0.25, **kw)
 
-    def test_t2i_asks_for_nothing(self):
-        self.assertEqual(self.lazy(T2I, vae=None, images={"image_0": (None, "images.image_0")}), [])
+    def test_text_only_and_t2i_ask_for_nothing(self):
+        for mode in (TEXT, T2I):
+            self.assertEqual(self.lazy(mode, vae=None, images={"image_0": (None, "images.image_0")}), [], mode)
 
     def test_edit_asks_for_every_wire_that_has_not_run(self):
         self.assertEqual(self.lazy(EDIT, vae=None, images={"image_0": (None, "images.image_0"), "image_1": (1, "images.image_1")}),
@@ -220,7 +256,7 @@ class LcmDefaultTests(unittest.TestCase):
         by_id = {i.id: i for i in LunaH3ImageSampler.GET_SCHEMA().inputs}
         self.assertEqual((by_id["scheduler"].default, by_id["steps"].default, by_id["lcm_noise"].default), ("simple", 6, 1.0))
         self.assertTrue(by_id["sampler"].optional)
-        self.assertEqual([i.id for i in LunaH3ImageSampler.GET_SCHEMA().inputs][-1], "lcm_noise")   # appended, never inserted
+        self.assertIn("lcm_noise", by_id)                                  # the id older graphs and scripts use
 
 
 if __name__ == "__main__":
