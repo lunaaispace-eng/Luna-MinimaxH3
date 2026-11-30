@@ -16,6 +16,7 @@ The hand-over between the passes is exact flow arithmetic, not a sampler step:
 
 import logging
 import math
+import threading
 
 import torch
 
@@ -25,6 +26,11 @@ import comfy.nested_tensor
 import comfy.sample
 import comfy.samplers
 import comfy.utils
+
+if __package__:
+    from .luna_recipes import low_grid, plain_grid, stretch
+else:
+    from luna_recipes import low_grid, plain_grid, stretch
 
 FINISHED_SIGMA = 0.01
 
@@ -170,6 +176,40 @@ def _keyframes_at(conditioning, h, w):
     return out
 
 
+def _keyframe_sizes(conditioning):
+    return {tuple(kf["latent"].shape[-2:]) for _, extra in conditioning or []
+            for kf in extra.get("minimax_keyframes") or [] if kf.get("latent") is not None}
+
+
+def _low_sizes(low_res_head, positive_low):
+    """The sizes pass 1 already has: the chain's head decides, else conditioning built at pass 1's size."""
+    if low_res_head is not None:
+        return {tuple(_split(low_res_head["samples"])[0][0].shape[-2:])}
+    return _keyframe_sizes(positive_low)
+
+
+def _release_pass_1_memory():
+    """Give back the working memory pass 1 planned on the GPU, before the lift and pass 2 need it.
+
+    ComfyUI keeps that plan for the next step of the same size and drops it when a node ends (execution.py), so a graph
+    with two KSamplers starts its second pass without it. Both our passes run inside one node. Pass 2 has another size
+    and cannot use the plan. Weights and attention statistics are not touched. The idea is Fish4AI's
+    (comfyui-SelfLift-Fish 06a98b9, which reports 6 GB given back and a bit-identical video); the code is ours.
+    Pass 1's results must already be copies: the pages behind them may go.
+    """
+    try:
+        import comfy.model_prefetch as prefetch
+    except ImportError:
+        return
+    graph = getattr(prefetch, "MALLOC_GRAPHS", {}).get(threading.get_ident())
+    cleanup = getattr(prefetch, "cleanup_malloc_graph", None)
+    if graph is None or cleanup is None:
+        return
+    held = getattr(graph, "physical_bytes", 0) or 0
+    cleanup()
+    logging.info("[Luna-H3-Sampler] between the passes: %.2f GB of pass 1's working memory given back", held / 1e9)
+
+
 def _restore_exact(outputs, anchors, masks):
     """Exact keep: where a mask is 0 the anchor comes back bit for bit (soft masks are the sampler's business)."""
     return [torch.where(m.to(o.device) == 0, a.to(o), o) for o, a, m in zip(outputs, anchors, masks)]
@@ -213,13 +253,14 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                     total_steps, transition, noise_seed, cfg_low, cfg_high, lowres_scale, rho, w_min, w_max,
                     latent_lifter=None, high_res_model=None, low_res_head=None, highres_denoise=None,
                     sigmas_low=None, sigmas_high=None, lift=None, positive_low=None, negative_low=None,
-                    scheduler_high=None, handover_sigma=None):
+                    scheduler_high=None, handover_sigma=None, keep_shape=False):
     """Return (latent, low_res_latent), both ComfyUI LATENT dicts in VAE space.
 
     `scheduler` builds pass 1's sigmas; `scheduler_high` builds pass 2's and defaults to `scheduler`.
     `sigmas_low` / `sigmas_high` override the computed schedules. `lift` defaults to `luna_lift.lift_video`.
     `positive_low` / `negative_low` replace `positive` / `negative` in pass 1 only: conditioning built at pass 1's size.
     `handover_sigma` (None or a sigma in (0, 1)) splits the schedule at that noise level instead of at `transition`.
+    `keep_shape` lets pass 1's size move so the lift does not stretch people (`low_grid`); off is the plain rounding.
     """
     if not 1 <= transition < total_steps:
         raise ValueError("Luna-H3-Sampler: transition must be at least 1 and below total_steps")
@@ -255,15 +296,17 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
     streams = [s.to(device) for s in streams]
     video, audio = streams[0], streams[1:]
     _, _, T, H, W = video.shape
-    h = max(2, round(H * lowres_scale / 2) * 2)
-    w = max(2, round(W * lowres_scale / 2) * 2)
+    if keep_shape:
+        h, w = low_grid(H, W, lowres_scale, keep=_low_sizes(low_res_head, positive_low))
+    else:
+        h, w = plain_grid(H, W, lowres_scale)
     masks = _full_masks(latent_image.get("noise_mask"), streams)
     batch_index = latent_image.get("batch_index", None)
     latent_format = low_res_model.get_model_object("latent_format")
     scale_low = float(getattr(ms_low, "audio_scale", 1.0))
     scale_high = float(getattr(ms_high, "audio_scale", 1.0))
-    logging.info("[Luna-H3-Sampler] low=%s high=%s steps=%d+%d sigma %.4f -> %.4f",
-                 (T, h, w), (T, H, W), sigmas_low.numel() - 1, sigmas_high.numel() - 1,
+    logging.info("[Luna-H3-Sampler] low=%s high=%s stretch %+.2f %% steps=%d+%d sigma %.4f -> %.4f",
+                 (T, h, w), (T, H, W), 100 * stretch((H, W), (h, w)), sigmas_low.numel() - 1, sigmas_high.numel() - 1,
                  float(sigmas_low[-1]), float(sigmas_high[0]))
 
     # Pass 1: the first `transition` steps at the low grid.
@@ -283,7 +326,9 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                         sampler_low, sigmas_low, noise_seed, on_x0=lambda x0: last_x0.__setitem__("x0", x0))
     if "x0" not in last_x0:
         raise RuntimeError("Luna-H3-Sampler: pass 1 gave no clean estimate (the sampler reported no step)")
-    x0_streams = [s.to(device).float() for s in _split(last_x0["x0"])[0]]
+    x0_streams = [s.to(device=device, dtype=torch.float32, copy=True) for s in _split(last_x0.pop("x0"))[0]]
+    state_vae = _pack([s.clone() for s in _split(state_vae)[0]], nested)
+    _release_pass_1_memory()
     sigma_k = float(sigmas_low[-1])
     sigma_s = float(sigmas_high[0])
 

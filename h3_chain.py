@@ -310,7 +310,9 @@ class LunaH3ChainContinue:
             first = safetensors.torch.load_file(ending_path(name, 0), device="cpu")
             # Each saved tail starts on a one-frame latent (overlap 5 + 17k -> 2 + 5k latents), so index 0 is one frame.
             video[:, :, :1] = first["video"][:, :, -v_n:][:, :, :1].to(video)
-            if low_head is not None and "low_video" in first:
+            # A chain begun before keep_shape (2026-11-30) can hold two pass 1 sizes; then the look frame stays full-size only.
+            if low_head is not None and "low_video" in first and \
+                    first["low_video"].shape[-2:] == low_head["samples"].shape[-2:]:
                 low_head["samples"][:, :, :1] = first["low_video"][:, :, -v_n:][:, :, :1]
 
         out = latent.copy()

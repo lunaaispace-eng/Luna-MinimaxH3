@@ -17,10 +17,12 @@ from luna_recipes import (  # noqa: E402
     load_recipes,
     load_user_recipes,
     locate,
+    low_grid,
     lowres_for,
     pair_to_values,
     recipe_for,
     recommend,
+    stretch,
     validate_pair,
 )
 
@@ -146,7 +148,7 @@ class RecommendTests(unittest.TestCase):
         self.assertEqual((v["scheduler_low"], v["scheduler_high"]), ("g8", "g4"))
         self.assertEqual(out["shared"], [0.973, 0.9231, 0.8])
         self.assertEqual(out["notes"], [])
-        self.assertIn("1344x762", out["why"]["lowres_scale"])
+        self.assertIn("1344x768", out["why"]["lowres_scale"])  # the size pass 1 really runs at
 
     def test_unknown_points_fall_back_to_the_step_split(self):
         recipes = {"d8.safetensors": listed("g8"), "lx.safetensors": listed(None, total_steps=12, transition=9)}
@@ -184,6 +186,43 @@ class RecommendTests(unittest.TestCase):
         self.assertEqual(lowres_for(8000, 8000), 0.25)
         self.assertIsNone(lowres_for(0, 1088))
         self.assertIsNone(lowres_for(None, 1088))
+
+    def test_low_grid_keeps_what_already_fits(self):
+        # The user's tested sizes are the plain rounding, unchanged (cells are 16 px, height first).
+        self.assertEqual(low_grid(68, 120, 0.7), (48, 84))    # 1920x1088 -> 1344x768
+        self.assertEqual(low_grid(120, 68, 0.7), (84, 48))
+        self.assertEqual(low_grid(48, 84, 0.5), (24, 42))     # 1344x768 -> 672x384
+        self.assertEqual(low_grid(68, 120, 0.5), (34, 60))
+        self.assertEqual(low_grid(48, 84, 1.0), (48, 84))
+        self.assertEqual(low_grid(2, 2, 0.25), (2, 2))
+
+    def test_low_grid_keeps_the_shape(self):
+        for width, height, scale in ((1280, 736, 0.5), (1536, 864, 0.5), (2560, 1440, 0.5), (1664, 928, 0.5), (1920, 1088, 0.75)):
+            with self.subTest(width=width, height=height, scale=scale):
+                h, w = height // 16, width // 16
+                plain = tuple(max(2, round(side * scale / 2) * 2) for side in (h, w))
+                grid = low_grid(h, w, scale)
+                self.assertGreater(abs(stretch((h, w), plain)), 0.01)
+                self.assertLessEqual(abs(stretch((h, w), grid)), 0.01)
+                self.assertTrue(all(side % 2 == 0 and side <= limit for side, limit in zip(grid, (h, w))))
+                self.assertTrue(-0.10 <= grid[0] * grid[1] / (h * w * scale * scale) - 1 <= 0.20)
+
+    def test_low_grid_never_stretches_more_than_plain_rounding(self):
+        for h in range(20, 100, 3):
+            for w in range(20, 130, 7):
+                for scale in (0.25, 0.35, 0.5, 0.7, 0.85, 1.0):
+                    plain = tuple(max(2, round(side * scale / 2) * 2) for side in (h, w))
+                    self.assertLessEqual(abs(stretch((h, w), low_grid(h, w, scale))), abs(stretch((h, w), plain)) + 1e-12)
+
+    def test_low_grid_stays_on_a_size_pass_1_already_has(self):
+        plain = (28, 48)                                       # 1536x864 at 0.5, 3.7 % stretch
+        self.assertNotEqual(low_grid(54, 96, 0.5), plain)
+        self.assertEqual(low_grid(54, 96, 0.5, keep={plain}), plain)
+        self.assertNotEqual(low_grid(54, 96, 0.5, keep={(10, 10)}), plain)
+
+    def test_stretch_sign(self):
+        self.assertAlmostEqual(stretch((68, 120), (48, 84)), 0.0084, places=4)  # wider
+        self.assertLess(stretch((48, 86), (24, 44)), 0)                          # narrower
 
 
 AVAILABLE = [

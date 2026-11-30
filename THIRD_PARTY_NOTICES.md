@@ -9,6 +9,7 @@
 | ComfyUI core (comfy_extras/nodes_minimax_h3.py: MiniMaxH3AddGuide, MiniMaxH3ImageToVideo, MiniMaxH3ReferenceToVideo) | GPL-3.0 | `h3_loop_guide.py`: `make_keyframe`, `valid_clip_length`, `_resize`, `vlm_items` / `insert_guide_items` | The keyframe-row construction of Add Guide, the FL2VA keyframe-image pairing, and core's 2 fps video item layout for the VLM |
 | ComfyUI-Pixaroma (c) 2026 pixaroma, `LoadImageMini` state and resize helpers (`nodes/_resize_helpers.py`), `node_panel.mjs`, and Load Audio / Load Video (frame-rate handling, audio silence/loop choice) | MIT | Luna-H3-AssetLoader, Luna-H3-ReferenceLoader and their media code: the per-image state schema, the resize model, the settings panel idea, the audio loading rules; the rest is this pack's own. Luna-H3-Sampler's recipe menu: the panel's placement (pinned to the node's right edge, following pan and zoom, closed by ⚙, ✕, Done or Escape), by way of Luna-LLM-Tools `web/llm_prompt_panel.mjs` | `asset_images.py`, `asset_loader.py`, `media_io.py`, `web/luna_asset_loader.js`, `web/luna_sampler.js` |
 | LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, `nodes/minimax_h3_latent_upscaler_3d.py` (retrieved 2026-10-28) | MIT, Copyright (c) 2026 LBH-123-AI | `luna_upscaler.py` (Luna-H3-Sampler): `AttnBlock3D`, `ResBlockEmb3D`, `TemporalConv`, `LatentResizer3D`, normalization helpers, H3 latent statistics | The H3 latent upscaler network; full notice below |
+| LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, `nodes/minimax_h3_latent_upscaler_2d.py` (commit `87d8822`, retrieved 2026-11-30) | MIT, Copyright (c) 2026 LBH-123-AI | `luna_upscaler_2d.py` (Luna-H3-Sampler, Luna-H3-ImageSampler, Luna-H3-ImageStudy): the network of 2D Conv v1 (`FourierScaleEmbedding2D`, `ResBlockEmb`, `TemporalConv`, `LatentResizer`, `VideoLatentResizer`) and its time context for pieces of a clip | The 2D H3 latent upscaler network; full notice below |
 | ComfyUI-KJNodes (kijai), `nodes/minimax_nodes.py` MiniMaxH3PromptWeight, mode "text with empty image" | GPL-3.0 | `h3_image_conditioning.py` (Luna-H3-ImageConditioning): `black_rows`, `with_rows` | The black picture's rows in front of the prompt's on a range of the schedule |
 | TrentNodes (Trent), `nodes/h3_video_chain.py`, `nodes/h3_chain_batch.py` (H3ChainStep), `nodes/h3_keystone_graft.py`, at `3d80a9d` (2026-10-31) | MIT, Copyright (c) 2025 Trent | `h3_chain.py`: Luna-H3-Chain, -ChainContinue, -ChainRemember, -ChainJoin | The clip loop on a VHS Meta Batch Manager, the saved tails, the copied and locked head, the clip-1 frame graft, the join; full notice below |
 
@@ -39,7 +40,10 @@
   - ComfyUI folder discovery, safe CPU checkpoint loading and architecture inference;
   - cache on CPU;
   - exact target size, original dtype/device restoration, and unconditional offload/cleanup after inference.
-- The 2D source is not used.
+- The 2D network in `luna_upscaler_2d.py` is adapted from
+  [`nodes/minimax_h3_latent_upscaler_2d.py`](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler/blob/87d8822/nodes/minimax_h3_latent_upscaler_2d.py),
+  commit `87d8822`, retrieved 2026-11-30. Adaptations: only the layers 2D Conv v1 has; another layout is refused; one pass
+  when the clip fits one window; no output differs from the source (bit-identical on the real weights, CPU, 2026-11-30).
 - Model weights are not bundled or relicensed by this notice.
 - The upstream LICENSE has a literal `/n/n` between paragraphs; it is rendered below as a blank line.
 

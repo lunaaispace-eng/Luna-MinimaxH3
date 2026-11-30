@@ -464,7 +464,7 @@ Not tested yet: T2I at 0.25 to 1 on other seeds, with lcm, at shift 1, or agains
 
 | Message | Fix |
 |---|---|
-| `no H3 latent upscaler found` | Put the upscaler file in `models/latent_upscale_models` and restart, or set `handover` to off. The file name must start with `minimax_h3_latent_upscaler_3d`. |
+| `no H3 latent upscaler found` | Put the upscaler file in `models/latent_upscale_models` and restart, or set `handover` to off. The file name must start with `minimax_h3_latent_upscaler_3d` or `minimax_h3_latent_upscaler_2d`. |
 | `needs a MiniMax H3 Image checkpoint` | The model is not H3 **Image**. Load `minimax_h3_image_...`. |
 | `takes one empty H3 Image latent` | One picture at a time, from Luna-H3-ImageConditioning. No batch. |
 | `does not take a noise mask` | Set `handover` to off. |

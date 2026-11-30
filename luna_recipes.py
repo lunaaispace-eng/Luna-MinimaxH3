@@ -38,6 +38,9 @@ PAIR_ARM_FIELDS = ("lora", "strength", "sampler", "scheduler", "shift", "audio_s
 USER_FILE = "luna_sampler_recipes.json"
 SIGMA_TOLERANCE = 1e-3
 TARGET_MP = 1.0  # pass 1 at about 1 MP (2026-11-10, SPEC Decisions log)
+CELL = 16            # pixels per H3 latent cell
+MAX_STRETCH = 0.01   # pass 1's shape may differ from the final shape by this much before another size is looked for
+AREA_ROOM = (-0.10, 0.20)  # how far pass 1's area may move to keep the shape; more up than down, too small draws letters
 # Compared in this order. The first five numbers and the sampler/scheduler/cfg are the run.
 COMPARE_FIELDS = (
     "strength",
@@ -256,6 +259,47 @@ def lowres_for(width, height, target_mp: float = TARGET_MP) -> float | None:
     return min(1.0, max(0.25, round(round(scale / 0.05) * 0.05, 2)))
 
 
+def stretch(final_hw, low_hw) -> float:
+    """How much wider the lift makes things than taller: 0.02 is 2 % wider, -0.02 is 2 % narrower."""
+    return (final_hw[1] / low_hw[1]) / (final_hw[0] / low_hw[0]) - 1.0
+
+
+def plain_grid(height: int, width: int, scale: float) -> tuple[int, int]:
+    """Pass 1's (height, width) in latent cells, each side rounded to an even number on its own."""
+    return tuple(max(2, round(side * scale / 2) * 2) for side in (height, width))
+
+
+def low_grid(height: int, width: int, scale: float, keep=()) -> tuple[int, int]:
+    """Pass 1's (height, width) in latent cells for a final grid: even sides, at `scale`, in the final shape.
+
+    Rounding each side to an even number on its own changes the shape a little (up to 3.6 % over the canvas sizes), and
+    the lift then stretches people by that much. Up to MAX_STRETCH the plain rounding stays, so 1920x1088 at 0.7 is still
+    1344x768. Above it, the even size nearest in area that stays within MAX_STRETCH is taken, or the least stretched one
+    inside AREA_ROOM. `keep`: sizes pass 1 already has, from a chain's low_res_head or from conditioning built at pass 1's
+    size; the plain rounding stays when it is one of them.
+    """
+    plain = plain_grid(height, width, scale)
+    final = (height, width)
+    if scale >= 1.0 or plain in {tuple(hw) for hw in keep} or abs(stretch(final, plain)) <= MAX_STRETCH:
+        return plain
+    wanted = height * width * scale * scale
+
+    def sides(side, limit):
+        return range(max(2, side - 8), min(limit, side + 8) + 1, 2)
+
+    def moved(hw):
+        return hw[0] * hw[1] / wanted - 1.0
+
+    def cost(hw):
+        off = abs(stretch(final, hw))
+        return (off if off > MAX_STRETCH else 0.0), abs(moved(hw))
+
+    fits = [(h, w) for h in sides(plain[0], height) for w in sides(plain[1], width)
+            if AREA_ROOM[0] <= moved((h, w)) <= AREA_ROOM[1]]
+    best = min(fits, key=cost, default=plain)
+    return best if abs(stretch(final, best)) < abs(stretch(final, plain)) else plain
+
+
 def _side(index):
     return f"pass {index}"
 
@@ -335,7 +379,7 @@ def recommend(lora_low, lora_high, width=None, height=None, recipes: dict | None
     scale = lowres_for(width, height)
     if scale is not None:
         values["lowres_scale"] = scale
-        w, h = round(float(width) * scale), round(float(height) * scale)
+        h, w = (side * CELL for side in low_grid(int(float(height)) // CELL, int(float(width)) // CELL, scale))
         why["lowres_scale"] = f"Pass 1 at {w}x{h}, about {w * h / 1_000_000:.2f} MP of {int(width)}x{int(height)}."
     return {"values": values, "why": why, "notes": notes, "shared": shared}
 

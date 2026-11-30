@@ -19,12 +19,12 @@ from comfy_api.latest import io, ui
 
 if __package__:
     from .luna_lift import lift_video
-    from .luna_recipes import check_values
+    from .luna_recipes import CELL, check_values, stretch
     from .luna_two_pass import arm_sigmas, two_pass_sample
     from .luna_upscaler import learned_latent_lift, list_upscaler_models
 else:
     from luna_lift import lift_video
-    from luna_recipes import check_values
+    from luna_recipes import CELL, check_values, stretch
     from luna_two_pass import arm_sigmas, two_pass_sample
     from luna_upscaler import learned_latent_lift, list_upscaler_models
 
@@ -32,7 +32,7 @@ else:
 DESCRIPTION = """\
 Pass 1 runs the first transition steps of one schedule at the low grid. Pass 2 runs the remaining steps at the full grid. Each pass clones the base model (pass 2 clones high_res_model when it is connected), loads its own LoRA and sets its own video and audio shift, then samples with its own sampler and CFG.
 
-Pass 1 inputs are lora_low, strength_low, shift_low, audio_shift_low, sampler_low, cfg_low and scheduler_low. Pass 2 inputs are lora_high, strength_high, shift_high, audio_shift_high, sampler_high, cfg_high and scheduler_high. total_steps, transition, highres_denoise and noise_seed belong to the one shared schedule: pass 1 takes its first transition steps from its own scheduler, pass 2 the rest from its own. lowres_scale, upscaler_model, rho, w_min and w_max belong to the lift. upscaler_model selects the learned H3 latent upscaler; none uses nearest. low_res_head is the previous scene's low-grid tail. sigmas_low and sigmas_high replace the computed schedules when they are connected.
+Pass 1 inputs are lora_low, strength_low, shift_low, audio_shift_low, sampler_low, cfg_low and scheduler_low. Pass 2 inputs are lora_high, strength_high, shift_high, audio_shift_high, sampler_high, cfg_high and scheduler_high. total_steps, transition, highres_denoise and noise_seed belong to the one shared schedule: pass 1 takes its first transition steps from its own scheduler, pass 2 the rest from its own. lowres_scale, upscaler_model, rho, w_min and w_max belong to the lift. upscaler_model selects the learned H3 latent upscaler, 3D or 2D; none uses nearest. upscaler_sharpness is the 2D upscaler's own control, 1 to 6. With keep_shape on, pass 1's size moves a little when plain rounding would stretch people by more than 1 %. low_res_head is the previous scene's low-grid tail. sigmas_low and sigmas_high replace the computed schedules when they are connected.
 
 handover_sigma splits the schedule at a noise level instead of a step number: pass 1 runs its transition steps from 1 down to it, pass 2 runs the remaining steps from it to 0, each with its own scheduler's shape on its own shift. 0 splits by step number as before. While it is set, highres_denoise is ignored.
 
@@ -47,6 +47,9 @@ latent is the full-grid result. Connect it to a save node, or to the next scene 
 # The hand-over by noise level (2026-11-10, SPEC › Decisions log). Default 0, the step split: a node does what its
 # steps say; the recipe menu (⚙) sets the hand-over a LoRA pair needs (PROPOSED by Claude 2026-11-10; the user left the choice to it).
 HANDOVER_DEFAULT = 0.0
+# A fresh node keeps the shape. A call that leaves the field out, a graph or program from before it, keeps its pass 1 size:
+# Luna-Director-Suite's Builder works that size out itself and matches saved heads against it (2026-11-30).
+KEEP_SHAPE_CALL = False
 
 
 def _lora_names():
@@ -129,6 +132,13 @@ def _readout(low, high, sigmas_low, sigmas_high, total_steps, transition, highre
         lines.append(f"pass 1 last estimate from sigma {float(sigmas_low[-2]):.4f}")
     lines.extend(warnings)
     return "\n".join(lines)
+
+
+def _size_line(latent, low_latent):
+    """`pass 1 size 1344x768, final 1920x1088, stretch +0.8 %`, read from what came out."""
+    (height, width), (low_h, low_w) = (tuple(item["samples"].unbind()[0].shape[-2:]) for item in (latent, low_latent))
+    return (f"\npass 1 size {low_w * CELL}x{low_h * CELL}, final {width * CELL}x{height * CELL}, "
+            f"stretch {100 * stretch((height, width), (low_h, low_w)):+.1f} %")
 
 
 class LunaH3Sampler(io.ComfyNode):
@@ -288,13 +298,13 @@ class LunaH3Sampler(io.ComfyNode):
                     min=0.25,
                     max=1.0,
                     step=0.01,
-                    tooltip="Pass 1 grid relative to the final grid. 0.5 is half size. 1.0 keeps the full grid.",
+                    tooltip="Pass 1 grid relative to the final grid. 0.5 is half size. 1.0 keeps the full grid. keep_shape may move the size a little.",
                 ),
                 io.Combo.Input(
                     "upscaler_model",
                     options=upscalers,
                     default=default_upscaler,
-                    tooltip="Lift video with the learned H3 3D latent upscaler. none uses nearest-neighbor resizing. Audio is unchanged by the lift.",
+                    tooltip="Learned H3 latent upscaler for the lift. 3D is trained for exactly 2x (lowres_scale 0.5); 2D is the better one at other sizes such as 0.7 (its author's measurement). none uses nearest-neighbor resizing. Audio is unchanged by the lift.",
                 ),
                 io.Float.Input(
                     "rho",
@@ -360,6 +370,21 @@ class LunaH3Sampler(io.ComfyNode):
                     optional=True,
                     tooltip="Noise level where pass 1 hands over to pass 2. Pass 1 runs its transition steps from 1 down to it, pass 2 the rest from it to 0. 0 splits by step number. While set, highres_denoise is ignored.",
                 ),
+                io.Int.Input(
+                    "upscaler_sharpness",
+                    default=1,
+                    min=1,
+                    max=6,
+                    step=1,
+                    optional=True,
+                    tooltip="Sharpness of the 2D latent upscaler in upscaler_model. 1 is the most faithful, 6 the sharpest. The 3D upscaler and none ignore it.",
+                ),
+                io.Boolean.Input(
+                    "keep_shape",
+                    default=True,
+                    optional=True,
+                    tooltip="On: pass 1 keeps the final shape, so its size moves a little (the area by -10 to +20 %) when plain rounding would stretch people by more than 1 %. A size that fits does not move. Off: plain rounding. A low_res_head decides the size of its chain.",
+                ),
             ],
             outputs=[
                 io.Latent.Output(
@@ -418,6 +443,8 @@ class LunaH3Sampler(io.ComfyNode):
         positive_low=None,
         negative_low=None,
         handover_sigma=HANDOVER_DEFAULT,
+        upscaler_sharpness=1,
+        keep_shape=KEEP_SHAPE_CALL,
     ):
         low_arm = {
             "lora": lora_low,
@@ -451,6 +478,7 @@ class LunaH3Sampler(io.ComfyNode):
         transition = int(transition)
         denoise = None if float(highres_denoise) >= 1.0 else float(highres_denoise)
         handover = float(handover_sigma) if handover_sigma is not None and float(handover_sigma) > 0.0 else None
+        sharpness = min(6, max(1, int(upscaler_sharpness)))
         loaded = {}
         low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)
         high_base = model if high_res_model is None else high_res_model
@@ -485,10 +513,11 @@ class LunaH3Sampler(io.ComfyNode):
             sigmas_high=sigmas_high,
             lift=lift_video,
             latent_lifter=(None if upscaler_model == "none" else
-                           lambda z, hw: learned_latent_lift(z, hw, upscaler_model)),
+                           lambda z, hw: learned_latent_lift(z, hw, upscaler_model, sharpness)),
             positive_low=positive_low,
             negative_low=negative_low,
             handover_sigma=handover,
+            keep_shape=bool(keep_shape),
         )
         both_wired = sigmas_low is not None and sigmas_high is not None
         text = _readout(low_arm, high_arm, used_low, used_high, total_steps, transition, denoise, warnings,
@@ -496,4 +525,7 @@ class LunaH3Sampler(io.ComfyNode):
         text += "\npass 1 conditioning: " + ("positive" if positive_low is None else "positive_low")
         text += "\npass 2 model: " + ("model" if high_res_model is None else "high_res_model")
         text += f"\nupscaler: {upscaler_model}" + (" (nearest)" if upscaler_model == "none" else "")
+        if "upscaler_2d" in upscaler_model.lower():
+            text += f", sharpness {sharpness}"
+        text += _size_line(latent, low_latent)
         return io.NodeOutput(latent, low_latent, ui=ui.PreviewText(text))

@@ -44,6 +44,11 @@ import comfy.model_management as mm
 import comfy.utils
 import folder_paths
 
+if __package__:
+    from . import luna_upscaler_2d as two_d
+else:
+    import luna_upscaler_2d as two_d
+
 LATENTS_MEAN = [
     0.858090341091156, -0.9606591463088989, 1.0661640167236328, -0.5090325474739075,
     -0.2727581858634949, -1.3675414323806763, -0.2553254961967468, -0.26907554268836975,
@@ -297,14 +302,16 @@ class LatentResizer3D(nn.Module):
 
 
 # ComfyUI integration. Cached models stay on CPU between calls.
-MODEL_CACHE: dict[str, LatentResizer3D] = {}
+MODEL_CACHE: dict[str, nn.Module] = {}
 _MODEL_LOCK = Lock()
 _MODEL_FOLDERS = ("latent_upscale_models", "upscale_models")
+# The 3D files come first in the list: a node that has no file of its own choice starts on one of them.
+_MODEL_STEMS = ("minimax_h3_latent_upscaler_3d", "minimax_h3_latent_upscaler_2d")
 
 
 def list_upscaler_models() -> list[str]:
-    """List compatible H3 3D checkpoints, including configured extra model paths."""
-    names = set()
+    """List the H3 3D and 2D checkpoints, 3D first, including configured extra model paths."""
+    names = {}
     for folder in _MODEL_FOLDERS:
         try:
             files = folder_paths.get_filename_list(folder)
@@ -313,9 +320,9 @@ def list_upscaler_models() -> list[str]:
         for name in files:
             name = name.replace("\\", "/")
             stem, ext = os.path.splitext(name.rsplit("/", 1)[-1].lower())
-            if stem.startswith("minimax_h3_latent_upscaler_3d") and ext in {".safetensors", ".sft", ".pth", ".pt"}:
-                names.add(name)
-    return ["none", *sorted(names)]
+            if stem.startswith(_MODEL_STEMS) and ext in {".safetensors", ".sft", ".pth", ".pt"}:
+                names[name] = next(i for i, kind in enumerate(_MODEL_STEMS) if stem.startswith(kind))
+    return ["none", *sorted(names, key=lambda name: (names[name], name))]
 
 
 def _extract_upscaler_sd(state):
@@ -380,23 +387,29 @@ def _detect_arch(state):
     raise ValueError("Unsupported 3D H3 upscaler block layout")
 
 
-def _model_from_state_dict(state) -> LatentResizer3D:
+def _model_from_state_dict(state) -> nn.Module:
     state = _extract_upscaler_sd(state)
-    config = _detect_arch(state)
-    # Avoid allocating a second full float32 copy of a large fp16 checkpoint.
-    with torch.device("meta"):
-        model = LatentResizer3D(**config)
     file_dtype = _file_dtype(state)
     state = {key: value.to(torch.float16) if value.dtype == torch.float8_e4m3fn else value
              for key, value in state.items()}
-    model.load_state_dict(state, strict=True, assign=True)
+    if two_d.is_2d(state):
+        model = two_d.model_from_state_dict(state)
+    else:
+        config = _detect_arch(state)
+        # Avoid allocating a second full float32 copy of a large fp16 checkpoint.
+        with torch.device("meta"):
+            model = LatentResizer3D(**config)
+        model.load_state_dict(state, strict=True, assign=True)
     model.file_dtype = file_dtype  # the cached model is cast for each run, so keep the checkpoint's own precision
     return model.eval().requires_grad_(False)
 
 
 def _file_dtype(state) -> torch.dtype:
     """The checkpoint's precision, read from conv_in (fp8 files are loaded as fp16)."""
-    dtype = state["conv_in.weight"].dtype
+    weight = state.get("resizer.conv_in.weight", state.get("conv_in.weight"))
+    if weight is None:
+        raise ValueError("Expected a 3D or 2D H3 upscaler checkpoint: it has no conv_in.weight")
+    dtype = weight.dtype
     if dtype in (torch.float16, torch.bfloat16, torch.float32):
         return dtype
     return torch.float32 if dtype == torch.float64 else torch.float16
@@ -415,7 +428,7 @@ def _run_dtype(file_dtype: torch.dtype, device: torch.device) -> torch.dtype:
     return file_dtype
 
 
-def _load_model(name: str) -> LatentResizer3D:
+def _load_model(name: str) -> nn.Module:
     if name in MODEL_CACHE:
         return MODEL_CACHE[name]
     path = None
@@ -434,12 +447,13 @@ def _load_model(name: str) -> LatentResizer3D:
     return model
 
 
-def learned_latent_lift(z: torch.Tensor, out_hw: tuple[int, int], model_name: str) -> torch.Tensor:
+def learned_latent_lift(z: torch.Tensor, out_hw: tuple[int, int], model_name: str, sharpness: int = 1) -> torch.Tensor:
     """VAE-space [B,24,T,h,w] -> [B,24,T,H,W], preserving dtype/device and T.
 
-    This backbone supports a variable spatial scale and explicit target_size.
-    Normalize for its learned space, infer with the source's temporal chunking,
-    and denormalize back to H3 VAE space. No audio enters this function.
+    Both backbones support a variable spatial scale and explicit target_size.
+    Normalize for the learned space, infer with temporal chunking, and denormalize
+    back to H3 VAE space. No audio enters this function. `sharpness` (1 to 6) reaches
+    a 2D checkpoint trained with it; the 3D network has no such control.
     """
     if z.ndim != 5 or z.shape[1] != 24 or not z.is_floating_point():
         raise ValueError("learned_latent_lift expects floating [B,24,T,h,w] H3 video")
@@ -460,15 +474,21 @@ def learned_latent_lift(z: torch.Tensor, out_hw: tuple[int, int], model_name: st
             if device.type != "cpu":
                 parameter_bytes = sum(p.numel() for p in model.parameters()) * torch.empty((), dtype=dtype).element_size()
                 # Reserve working space for several high-grid feature tensors.
-                features = getattr(getattr(model, "conv_in", None), "out_channels", 512)
-                activation_bytes = z.shape[0] * features * min(z.shape[2], 48) * out_hw[0] * out_hw[1] * 4 * 8
+                if isinstance(model, two_d.LatentResizer2D):
+                    features, window = model.features, model.window(z.shape[2])
+                    size = torch.empty((), dtype=dtype).element_size()
+                else:
+                    features = getattr(getattr(model, "conv_in", None), "out_channels", 512)
+                    window, size = min(z.shape[2], 48), 4
+                activation_bytes = z.shape[0] * features * window * out_hw[0] * out_hw[1] * size * 8
                 mm.free_memory(parameter_bytes + activation_bytes, device)
             model.to(device=device, dtype=dtype)
             with torch.inference_mode():
                 mean, std = _make_norm_tensors(device, dtype)
                 normalized = (z.to(device=device, dtype=dtype) - mean) / std
                 scale = (out_hw[0] / z.shape[-2] + out_hw[1] / z.shape[-1]) / 2
-                output = model(normalized, scale=scale, target_size=(z.shape[2], *out_hw), enable_chunking=True)
+                control = {"sharpness": int(sharpness)} if isinstance(model, two_d.LatentResizer2D) else {}
+                output = model(normalized, scale=scale, target_size=(z.shape[2], *out_hw), enable_chunking=True, **control)
                 if output.ndim != 5 or tuple(output.shape[:3]) != tuple(z.shape[:3]):
                     raise ValueError("H3 upscaler changed batch, channel or temporal dimensions")
                 if tuple(output.shape[-2:]) != out_hw:

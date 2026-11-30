@@ -173,11 +173,11 @@ class LiftVideoTests(unittest.TestCase):
         self.assertEqual(vae.decode_calls, 1)
         self.assertEqual(vae.encode_calls, 1)
 
-        # Manual pixel route: decode -> per-frame 2D bilinear resize -> encode.
+        # Manual pixel route: decode -> per-frame 2D bicubic resize -> encode.
         px_low = vae.decode(self.z0_low)
         b_px, f_px, h_px, w_px, c_px = px_low.shape
         frames_2d = px_low.reshape(b_px * f_px, h_px, w_px, c_px).movedim(-1, 1)
-        resized_2d = F.interpolate(frames_2d, size=(8 * 16, 12 * 16), mode="bilinear", align_corners=False)
+        resized_2d = F.interpolate(frames_2d, size=(8 * 16, 12 * 16), mode="bicubic", antialias=True).clamp(0.0, 1.0)
         px_high = resized_2d.movedim(1, -1).reshape(b_px, f_px, 8 * 16, 12 * 16, c_px)
         expected_pix = vae.encode(px_high[0])  # one video, frames as batch
         self.assertTrue(torch.allclose(out_pix, expected_pix, atol=1e-6))
@@ -223,9 +223,10 @@ class LiftVideoTests(unittest.TestCase):
             F.interpolate(
                 px_low.reshape(b_px * f_px, h_px, w_px, c_px).movedim(-1, 1),
                 size=(8 * 16, 12 * 16),
-                mode="bilinear",
-                align_corners=False,
+                mode="bicubic",
+                antialias=True,
             )
+            .clamp(0.0, 1.0)
             .movedim(1, -1)
             .reshape(b_px, f_px, 8 * 16, 12 * 16, c_px)
         )
@@ -345,18 +346,30 @@ class PixelRouteEncodeTests(unittest.TestCase):
 
 
 class ResizeFramesTests(unittest.TestCase):
-    """The pixel route resizes a chunk of frames at a time; each frame gets the same bilinear resize as one pass."""
+    """The pixel route resizes a chunk of frames at a time; each frame gets the same bicubic resize as one pass."""
 
     def test_chunked_equals_whole_video_resize(self):
         from luna_lift import _resize_frames, _RESIZE_CHUNK
 
         frames = torch.rand(2 * _RESIZE_CHUNK + 5, 6, 10, 3)
         out = _resize_frames(frames, (12, 20), object())
-        whole = F.interpolate(frames.movedim(-1, 1), size=(12, 20), mode="bilinear",
-                              align_corners=False).movedim(1, -1)
+        whole = F.interpolate(frames.movedim(-1, 1), size=(12, 20), mode="bicubic",
+                              antialias=True).clamp(0.0, 1.0).movedim(1, -1)
         self.assertEqual(out.shape, (2 * _RESIZE_CHUNK + 5, 12, 20, 3))
         self.assertEqual(out.dtype, frames.dtype)
         torch.testing.assert_close(out, whole)
+
+    def test_bicubic_is_sharper_than_bilinear_and_stays_in_range(self):
+        from luna_lift import _resize_frames
+
+        edge = torch.zeros(1, 8, 8, 3)
+        edge[:, :, 4:] = 1.0
+        out = _resize_frames(edge, (16, 16), object())
+        soft = F.interpolate(edge.movedim(-1, 1), size=(16, 16), mode="bilinear", align_corners=False).movedim(1, -1)
+        steepest = lambda x: float((x[:, :, 1:] - x[:, :, :-1]).abs().max())
+        self.assertGreater(steepest(out), steepest(soft))
+        self.assertGreaterEqual(float(out.min()), 0.0)
+        self.assertLessEqual(float(out.max()), 1.0)
 
     def test_cpu_vae_device_keeps_input_dtype(self):
         from luna_lift import _resize_frames

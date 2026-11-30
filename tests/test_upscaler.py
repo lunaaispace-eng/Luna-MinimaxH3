@@ -13,6 +13,7 @@ import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
 import luna_upscaler as up  # noqa: E402
+import luna_upscaler_2d as up2  # noqa: E402
 
 
 NAME = "minimax_h3_latent_upscaler_3d_fp16.safetensors"
@@ -142,6 +143,98 @@ class UpscalerTests(unittest.TestCase):
         with patch.object(up.folder_paths, "get_full_path", return_value=None):
             with self.assertRaises(FileNotFoundError):
                 up.learned_latent_lift(torch.zeros(1, 24, 2, 2, 2), (4, 4), NAME)
+
+
+NAME_2D = "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors"
+
+
+def small_2d(seed=0, **kwargs):
+    config = dict(channels=32, in_blocks=3, out_blocks=2, embed_dim=16)
+    config.update(kwargs)
+    torch.manual_seed(seed)
+    return up2.LatentResizer2D(**config).eval()
+
+
+class Upscaler2DTests(unittest.TestCase):
+    """The 2D network (2D Conv v1). Against LBH's own code on the real weights it is bit-identical (2026-11-30)."""
+
+    def setUp(self):
+        up.MODEL_CACHE.clear()
+
+    tearDown = setUp
+
+    def test_list_puts_the_3d_files_first(self):
+        names = [NAME_2D, "b/" + NAME, NAME, "minimax_h3_other.safetensors"]
+        with patch.object(up.folder_paths, "get_filename_list", return_value=names):
+            self.assertEqual(up.list_upscaler_models(), ["none", "b/" + NAME, NAME, NAME_2D])
+
+    def test_build_from_a_checkpoint_and_keep_time(self):
+        for width in (up2.SCALE_WIDTH, up2.SCALE_WIDTH + up2.SHARPNESS_WIDTH):
+            with self.subTest(width=width):
+                model = small_2d(embed_width=width)
+                state = {"upscaler." + k: v.to(torch.float16) for k, v in model.state_dict().items()}
+                back = up._model_from_state_dict(state)
+                self.assertIsInstance(back, up2.LatentResizer2D)
+                self.assertEqual(back.file_dtype, torch.float16)
+                self.assertFalse(back.training)
+                self.assertEqual(back.sharpness_levels, 6 if width > up2.SCALE_WIDTH else 1)
+                with torch.inference_mode():
+                    out = back.float()(torch.randn(2, 24, 3, 4, 6), target_size=(3, 5, 9))
+                self.assertEqual(out.shape, (2, 24, 3, 5, 9))
+                self.assertTrue(torch.isfinite(out).all())
+
+    def test_a_video_in_pieces_is_the_video_in_one_pass(self):
+        model = small_2d(in_blocks=4, out_blocks=4)
+        self.assertEqual(model.context, 2 * 4)
+        frames = up2.CHUNK * 2 + 7
+        self.assertEqual(model.window(frames), up2.CHUNK + 16)
+        self.assertEqual(model.window(9), 9)
+        x = torch.randn(1, 24, frames, 2, 3)
+        with torch.inference_mode():
+            whole = model(x, target_size=(frames, 3, 5), enable_chunking=False)
+            pieces = model(x, target_size=(frames, 3, 5))
+        torch.testing.assert_close(pieces, whole, rtol=1e-4, atol=1e-5)
+
+    def test_one_image_and_two_scales(self):
+        model = small_2d()
+        with torch.inference_mode():
+            out = model(torch.randn(1, 24, 1, 4, 6), target_size=(1, 7, 8))
+        self.assertEqual(out.shape, (1, 24, 1, 7, 8))
+
+    def test_sharpness_is_heard_and_held_to_its_levels(self):
+        x = torch.randn(1, 24, 2, 4, 4)
+        model = small_2d()
+        with torch.inference_mode():
+            run = lambda s: model(x, target_size=(2, 6, 6), sharpness=s)
+            self.assertFalse(torch.equal(run(1), run(5)))
+            self.assertTrue(torch.equal(run(6), run(60)))
+            self.assertTrue(torch.equal(run(1), run(0)))
+            plain = small_2d(embed_width=up2.SCALE_WIDTH)
+            self.assertTrue(torch.equal(plain(x, target_size=(2, 6, 6), sharpness=1),
+                                        plain(x, target_size=(2, 6, 6), sharpness=6)))
+
+    def test_lift_passes_sharpness_and_returns_the_exact_grid(self):
+        up.MODEL_CACHE[NAME_2D] = model = small_2d()
+        z = torch.randn(1, 24, 3, 4, 6, dtype=torch.float64)
+        with patch.object(up.mm, "get_torch_device", return_value=torch.device("cpu")), \
+                patch.object(up.mm, "soft_empty_cache"), patch.object(model, "forward", wraps=model.forward) as ran:
+            out = up.learned_latent_lift(z, (5, 9), NAME_2D, 3)
+            self.assertEqual(ran.call_args.kwargs["sharpness"], 3)
+        self.assertEqual((out.shape, out.dtype), ((1, 24, 3, 5, 9), torch.float64))
+
+    def test_other_layouts_are_refused_by_name(self):
+        good = small_2d().state_dict()
+        self.assertIsInstance(up._model_from_state_dict(dict(good)), up2.LatentResizer2D)
+        for change, words in (({"resizer.in_blocks.0.se.fc.2.weight": torch.zeros(1)}, "not known"),
+                              ({"resizer.embed.linear.0.weight": torch.zeros(16, 1)}, "older 2D release"),
+                              ({"resizer.conv_in.weight": torch.zeros(32, 26, 3, 3)}, "24 input")):
+            with self.subTest(words=words), self.assertRaisesRegex(ValueError, words):
+                up._model_from_state_dict({**good, **change})
+        for lost, words in (("resizer.norm_out.weight", "missing"), ("temporal_blocks.0.dwconv.weight", "temporal")):
+            with self.subTest(lost=lost), self.assertRaisesRegex(ValueError, words):
+                up._model_from_state_dict({k: v for k, v in good.items() if k != lost})
+        with self.assertRaisesRegex(ValueError, "3D or 2D"):
+            up._model_from_state_dict({"other.weight": torch.zeros(1)})
 
 
 class TemporalPadTests(unittest.TestCase):

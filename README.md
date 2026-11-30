@@ -73,7 +73,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   cfg 1, simple, denoise 1) and KSampler paints the remaining strokes, with this node's shift and `calm`; SamplerCustomAdvanced
   can also take its sigmas.
   **[Guide: how to set it](docs/Luna-H3-Image.md#3-luna-h3-imagestudy-step-by-step)**
-- Both need a `minimax_h3_latent_upscaler_3d` file in `models/latent_upscale_models`. The shift of H3 Image's own grid
+- Both need a `minimax_h3_latent_upscaler_3d` or `_2d` file in `models/latent_upscale_models`. The shift of H3 Image's own grid
   and `calm` follow ideas of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix).
 - **Luna-H3-Chain**: Many clips in one queue on a Luna-MetaBatch (Luna-Media-Tools) or VHS Meta Batch Manager; clip number, seed and song start per clip.
 - **Luna-H3-ChainContinue**: Puts the end of the clip before at the start of this clip's latent, locked.
@@ -100,8 +100,9 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - The audio runs as one trajectory through both passes.
 - Protected regions (a video prefix with mask 0, a locked song) come out exactly as they went in, so scenes can be chained.
 - Own code, written from the SelfLift paper (arXiv:2609.02036).
-- The learned latent upscaler `minimax_h3_latent_upscaler_3d_fp16.safetensors` is optional (`upscaler_model: none` lifts with
-  nearest).
+- The learned latent upscaler is optional (`upscaler_model: none` lifts with nearest). LBH-123-AI made two: the 3D one is
+  trained for exactly 2x (`lowres_scale` 0.5); the 2D one is the better one at the other sizes by its author's own
+  measurement, for example at 0.7 (1.43x), and has a sharpness control.
 
 ### Set it up, step by step
 
@@ -119,6 +120,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 | `minimax_h3_audio_vae_fp32` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/vae) |
 | A speed LoRA pair (see step 4) | `loras` | DMAD: [ZhengmingYu/DMAD](https://huggingface.co/ZhengmingYu/DMAD); Pika: [Pika-Labs/Pika-H3-Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex); lightx: [lightx2v/Minimax-h3-Turbo](https://huggingface.co/lightx2v/Minimax-h3-Turbo) |
 | `minimax_h3_latent_upscaler_3d_conv_v1_fp16`, optional (the same file as `..._3d_fp16` below) | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_3d_conv_v1) |
+| `minimax_h3_latent_upscaler_2d_conv_v1_fp16`, optional, for a `lowres_scale` other than 0.5 | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_2d_conv_v1) |
 
 **2. Start from an example**
 - In ComfyUI open Templates › Custom Nodes › Luna-MinimaxH3 › `Luna-H3-Sampler - Reference to Video`.
@@ -183,6 +185,10 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 | 2560x1440 | 3.5 | 0.5 | about 1 MP | no |
 | 3840x2176 | 8.0 | 0.35 | about 1 MP | no |
 
+- `keep_shape` (on): where plain rounding would stretch people by more than 1 %, pass 1's size moves a little (the area by
+  -10 to +20 %), for example 1536x864 at 0.5. 1344x768 at 0.5 and 1920x1088 at 0.7 do not move. The readout names pass 1's
+  size and the stretch. A chain keeps the size of its `low_res_head`. A call that leaves the field out keeps the plain
+  rounding.
 - Up to 1 MP: `lowres_scale` 0.5. Above 1 MP: pass 1 at about 1 MP, `lowres_scale` = √(1 MP ÷ final MP) in steps of 0.05.
   The ⚙ **Custom** tab computes that second rule from the final size.
 - For a 2K or 4K video: render at 1344x768 with 0.5, then upscale the video (tested: Luna-RelayVSR x2 to 2688x1536,
@@ -212,7 +218,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - Pass 1 runs the first `transition` steps on a grid of `lowres_scale` (0.5 = half size); pass 2 runs the rest at full size.
 - Each pass clones the model, adds its own LoRA and video and audio sigma shift.
 - Between the passes the video is lifted to full size (learned upscaler, optionally blended with the pixel route by `rho`,
-  `w_min`, `w_max`) and re-noised; the audio is handed over, not re-noised.
+  `w_min`, `w_max`; the pixel route enlarges with bicubic) and re-noised; the audio is handed over, not re-noised.
+- The working memory pass 1 planned on the GPU is given back before the lift.
 - Mask-0 regions of `latent_image` are restored exactly after each pass.
 - Measured on DOJO2 (12 steps, transition 9): pass 1 sets motion, face and skin; pass 2 refines detail.
 
@@ -227,7 +234,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - Shared: `total_steps`, `transition`, `highres_denoise`, `noise_seed`, `lowres_scale`, `upscaler_model`, `rho`, `w_min`,
   `w_max`.
 - Optional: `low_res_head` (previous scene's `low_res_latent`), `sigmas_low`, `sigmas_high`, `high_res_model`,
-  `positive_low`, `negative_low`, `handover_sigma` (a widget, default 0).
+  `positive_low`, `negative_low`, `handover_sigma` (a widget, default 0), `upscaler_sharpness` (a widget, 1 to 6, default 1:
+  the 2D upscaler's sharpness; 1 is the most faithful), `keep_shape` (a switch, on in a fresh node).
 - Outputs: `latent` (full size) and `low_res_latent` (pass 1 on the low grid, for the next scene's `low_res_head`).
 
 ### Settings in detail

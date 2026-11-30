@@ -27,6 +27,7 @@ INPUT_ORDER = [
     "total_steps", "transition", "highres_denoise", "noise_seed",
     "lowres_scale", "upscaler_model", "rho", "w_min", "w_max",
     "low_res_head", "sigmas_low", "sigmas_high", "high_res_model", "positive_low", "negative_low", "handover_sigma",
+    "upscaler_sharpness", "keep_shape",
 ]
 
 
@@ -96,6 +97,11 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(by_id["handover_sigma"].default, 0.0)
         self.assertEqual((by_id["handover_sigma"].min, by_id["handover_sigma"].max), (0.0, 0.95))
         self.assertIn("handover_sigma", schema.description)
+        self.assertTrue(by_id["upscaler_sharpness"].optional)
+        self.assertEqual(by_id["upscaler_sharpness"].default, 1)
+        self.assertEqual((by_id["upscaler_sharpness"].min, by_id["upscaler_sharpness"].max), (1, 6))
+        self.assertTrue(by_id["keep_shape"].optional)
+        self.assertIs(by_id["keep_shape"].default, True)
 
     def test_low_res_head_is_lazy_only_when_connected(self):
         self.assertEqual(LunaH3Sampler.check_lazy_status(low_res_head=None), ["low_res_head"])
@@ -128,11 +134,54 @@ class NodeTests(unittest.TestCase):
             plain = LunaH3Sampler.execute(**self.kwargs(upscaler_model="none"))
             learned.assert_not_called()
             selected = LunaH3Sampler.execute(**self.kwargs(upscaler_model=name))
-            learned.assert_called_once_with(z, (4, 4), name)
+            learned.assert_called_once_with(z, (4, 4), name, 1)
         self.assertIsNone(seen[0])
         self.assertTrue(callable(seen[1]))
         self.assertIn("upscaler: none (nearest)", plain.ui.as_dict()["text"][0])
         self.assertIn("upscaler: " + name, selected.ui.as_dict()["text"][0])
+
+    def test_upscaler_sharpness_reaches_the_lift_and_the_readout(self):
+        name = "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors"
+        z = torch.zeros(1, 24, 2, 2, 2)
+
+        def sample(*args, **kwargs):
+            kwargs["latent_lifter"](z, (4, 4))
+            return args[4], args[4]
+
+        with patch("luna_sampler.two_pass_sample", sample), \
+                patch("luna_sampler.learned_latent_lift", return_value=z) as learned:
+            text = LunaH3Sampler.execute(**self.kwargs(upscaler_model=name, upscaler_sharpness=4)).ui.as_dict()["text"][0]
+            learned.assert_called_once_with(z, (4, 4), name, 4)
+            self.assertIn(f"upscaler: {name}, sharpness 4", text)
+            args = self.kwargs(upscaler_model=name)
+            args.pop("upscaler_sharpness", None)  # an API prompt saved before the widget
+            self.assertIn("sharpness 1", LunaH3Sampler.execute(**args).ui.as_dict()["text"][0])
+
+    def test_default_upscaler_is_a_3d_file_when_there_is_one(self):
+        three = "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors"
+        two = "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors"
+        for names, expected in ((["none", three, two], three), (["none", two], two)):
+            with self.subTest(names=names), patch("luna_sampler.list_upscaler_models", return_value=names):
+                widget = next(item for item in self.schema().inputs if item.id == "upscaler_model")
+                self.assertEqual(widget.default, expected)
+
+    def test_keep_shape_is_on_in_a_fresh_node_and_off_in_a_call_without_it(self):
+        seen = []
+
+        def sample(*args, **kwargs):
+            seen.append(kwargs["keep_shape"])
+            return args[4], args[4]
+
+        with patch("luna_sampler.two_pass_sample", sample):
+            args = self.kwargs()
+            args.pop("keep_shape", None)  # an API prompt saved before the widget, Luna-Director-Suite's Builder
+            LunaH3Sampler.execute(**args)
+            LunaH3Sampler.execute(**self.kwargs(keep_shape=True))
+        self.assertEqual(seen, [False, True])
+
+    def test_readout_names_pass_1_size(self):
+        text = LunaH3Sampler.execute(**self.kwargs()).ui.as_dict()["text"][0]
+        self.assertRegex(text, r"pass 1 size \d+x\d+, final \d+x\d+, stretch [+-]\d+\.\d %")
 
     def test_learned_upscaler_runs_between_real_cpu_passes(self):
         import luna_upscaler
@@ -145,7 +194,7 @@ class NodeTests(unittest.TestCase):
                 patch("luna_sampler.learned_latent_lift", wraps=luna_upscaler.learned_latent_lift) as learned:
             result = LunaH3Sampler.execute(**self.kwargs(latent_image=source, upscaler_model=name))
         learned.assert_called_once()
-        self.assertEqual(learned.call_args.args[1:], ((4, 4), name))
+        self.assertEqual(learned.call_args.args[1:], ((4, 4), name, 1))
         video, audio = streams(result[0])
         low_video, low_audio = streams(result[1])
         self.assertEqual(video.shape, streams(source)[0].shape)

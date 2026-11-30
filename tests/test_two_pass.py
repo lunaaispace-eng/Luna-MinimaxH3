@@ -278,6 +278,69 @@ class TwoPassTests(unittest.TestCase):
         latent, low_latent = self.run_two_pass(scale=1.0)
         self.assertEqual(streams(low_latent)[0].shape, streams(latent)[0].shape)
 
+    def test_pass_1_keeps_the_final_shape(self):
+        # 54x96 cells at 0.5 rounds to 28x48, 3.7 % off; another even size is taken.
+        seen, (_, low_latent) = self.spy_sigmas(latent=av_latent(t=1, h=54, w=96), keep_shape=True)
+        self.assertEqual(tuple(seen[0][2].shape[-2:]), luna_two_pass.low_grid(54, 96, 0.5))
+        self.assertNotEqual(tuple(seen[0][2].shape[-2:]), (28, 48))
+        self.assertEqual(streams(low_latent)[0].shape[-2:], seen[0][2].shape[-2:])
+
+    def test_a_call_without_keep_shape_is_the_plain_rounding(self):
+        # Luna-Director-Suite's Builder computes this size itself and wires a head only when it matches.
+        seen, _ = self.spy_sigmas(latent=av_latent(t=1, h=54, w=96))
+        self.assertEqual(tuple(seen[0][2].shape[-2:]), (28, 48))
+
+    def test_a_chain_stays_on_its_heads_size(self):
+        mask = torch.ones((1, 1, 2, 54, 96))
+        mask[:, :, 0] = 0
+        source = av_latent(h=54, w=96, video_mask=mask)
+        head = {"samples": comfy.nested_tensor.NestedTensor((torch.zeros(1, 24, 1, 28, 48), streams(source)[1]))}
+        seen, _ = self.spy_sigmas(latent=source, low_res_head=head, keep_shape=True)
+        self.assertEqual(tuple(seen[0][2].shape[-2:]), (28, 48))
+
+    def test_conditioning_built_at_pass_1_size_keeps_that_size(self):
+        cond = [[c, {**extra, "minimax_keyframes": [{"latent": torch.zeros(1, 24, 1, 28, 48)}]}]
+                for c, extra in empty_cond()]
+        self.assertEqual(luna_two_pass._low_sizes(None, cond), {(28, 48)})
+        self.assertEqual(luna_two_pass._low_sizes(None, None), set())
+        audio_only = [[c, {**extra, "minimax_keyframes": [{"audio_latent": torch.zeros(1)}]}] for c, extra in empty_cond()]
+        self.assertEqual(luna_two_pass._low_sizes(None, audio_only), set())
+
+    def test_pass_1_memory_is_given_back_once_before_the_lift_and_changes_nothing(self):
+        order = []
+
+        def lift(*args, **kwargs):
+            order.append("lift")
+            return nearest_lift(*args, **kwargs)
+
+        plain, plain_low = self.run_two_pass()
+        with patch.object(luna_two_pass, "_release_pass_1_memory", side_effect=lambda: order.append("release")):
+            got, got_low = two_pass_sample(self.model, empty_cond(), empty_cond(), self.vae, av_latent(), sampler("euler"),
+                                           sampler("euler"), "simple", 4, 2, 0, 1.0, 1.0, 0.5, 0.0, 0.5, 1.0, lift=lift)
+        self.assertEqual(order, ["release", "lift"])
+        for a, b in ((plain, got), (plain_low, got_low)):
+            for x, y in zip(streams(a), streams(b)):
+                self.assertTrue(torch.equal(x, y))
+
+    def test_release_uses_comfyuis_own_cleanup_and_survives_without_it(self):
+        import threading
+
+        import comfy.model_prefetch as prefetch
+
+        class Plan:
+            physical_bytes = 3 * 10**9
+
+        with patch.object(prefetch, "cleanup_malloc_graph") as cleanup, \
+                patch.dict(prefetch.MALLOC_GRAPHS, {threading.get_ident(): Plan()}, clear=True):
+            luna_two_pass._release_pass_1_memory()
+            cleanup.assert_called_once_with()
+        with patch.object(prefetch, "cleanup_malloc_graph") as cleanup, patch.dict(prefetch.MALLOC_GRAPHS, {}, clear=True):
+            luna_two_pass._release_pass_1_memory()
+            cleanup.assert_not_called()
+        with patch.object(prefetch, "MALLOC_GRAPHS", {threading.get_ident(): Plan()}), \
+                patch.object(prefetch, "cleanup_malloc_graph", None):
+            luna_two_pass._release_pass_1_memory()  # an older or newer ComfyUI without it
+
     def low_head_setup(self, protect=True, grid=2):
         mask = torch.ones((1, 1, 2, 4, 4))
         if protect:

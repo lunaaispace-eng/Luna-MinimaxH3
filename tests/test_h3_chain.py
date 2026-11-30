@@ -209,6 +209,21 @@ class ChainTests(unittest.TestCase):
         self.assertTrue(torch.all(video[:, :, :1] == 1.0) and torch.all(video[:, :, 1:7] == 2.0))
         self.assertTrue(torch.all(low_head["samples"][:, :, :1] == 1.5) and torch.all(low_head["samples"][:, :, 1:] == 2.5))
 
+    def test_keep_look_leaves_a_pass_1_tail_of_another_size_alone(self):
+        # A chain begun before keep_shape, continued after it with low_res_head not wired: two pass 1 sizes on disk.
+        import safetensors.torch
+
+        (c0, _), (c1, _), (c2, _) = self.chain(0), self.chain(1), self.chain(2)
+        self.remember(c0[0], 1.0)
+        self.remember(c1[0], 2.0)
+        first = h3_chain.ending_path("t", 0)
+        data = {k: v.clone() for k, v in safetensors.torch.load_file(first).items()}
+        data["low_video"] = data["low_video"][..., :-2].contiguous()
+        safetensors.torch.save_file(data, first)
+        latent, low_head, _ = cont(c2[0], locked_song(av(0.0)), "t", True)
+        self.assertTrue(torch.all(latent["samples"].unbind()[0][:, :, :1] == 1.0))
+        self.assertTrue(torch.all(low_head["samples"] == 2.5))
+
     def test_missing_ending_and_size_change(self):
         (c1, _) = self.chain(1)
         with self.assertRaisesRegex(ValueError, "no saved ending"):

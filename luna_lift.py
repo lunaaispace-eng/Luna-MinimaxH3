@@ -61,9 +61,9 @@ def _pixel_route_vae(
     """Pixel-VAE re-encoding route Y = U^pix(D_L(z0_low)), z^pix = E_H(Y) in VAE space (Eq. 5).
 
     Decodes the low-resolution VAE-space latent, resizes each decoded frame
-    spatially to the target pixel grid using 2D bilinear interpolation
-    (align_corners=False), in chunks of frames (`_resize_frames`), and
-    re-encodes at the target resolution.
+    spatially to the target pixel grid using 2D bicubic interpolation, in
+    chunks of frames (`_resize_frames`), and re-encodes at the target
+    resolution. The paper leaves the pixel interpolation open.
     """
     b, c, t, h_low, w_low = z0_low_vae.shape
     h_out, w_out = out_hw
@@ -103,12 +103,16 @@ _RESIZE_CHUNK = 32  # frames per resize call
 
 
 def _resize_frames(frames: torch.Tensor, size: tuple[int, int], vae) -> torch.Tensor:
-    """Bilinear-resize [N, h, w, C] pixel frames to [N, H, W, C], a chunk of frames at a time.
+    """Bicubic-resize [N, h, w, C] pixel frames to [N, H, W, C], a chunk of frames at a time.
+
+    Bicubic (Catmull-Rom, a = -0.5, clamped to [0, 1]) since 2026-11-30, bilinear before: on six H3 frames it came 2 dB
+    closer to the original at 2x and at 1.43x and kept 81 % and 86 % of the sharpness against 74 % and 81 % (MEASURED
+    on pixels, before the VAE).
 
     One whole-video float32 resize held several full-size copies of every frame in RAM at once (tens of GB on a long
     2 MP clip, on a PC whose RAM is the tight limit). Here each chunk is resized in float32 on the VAE's device and
     written into one preallocated output: float16 when that device is a GPU (pixels lie in [0, 1], where float16 is
-    finer than an 8-bit frame), the input's dtype otherwise. The result per frame is the same bilinear resize.
+    finer than an 8-bit frame), the input's dtype otherwise. The result per frame is the same resize.
     """
     device = getattr(vae, "device", None)
     if not isinstance(device, torch.device):
@@ -118,7 +122,8 @@ def _resize_frames(frames: torch.Tensor, size: tuple[int, int], vae) -> torch.Te
     out = torch.empty((n, size[0], size[1], c), dtype=out_dtype, device=frames.device)
     for start in range(0, n, _RESIZE_CHUNK):
         chunk = frames[start:start + _RESIZE_CHUNK].to(device=device, dtype=torch.float32).movedim(-1, 1)
-        chunk = F.interpolate(chunk, size=size, mode="bilinear", align_corners=False)
+        # antialias selects the a = -0.5 kernel; enlarging, it filters nothing.
+        chunk = F.interpolate(chunk, size=size, mode="bicubic", antialias=True).clamp_(0.0, 1.0)
         out[start:start + _RESIZE_CHUNK] = chunk.movedim(1, -1).to(device=out.device, dtype=out_dtype)
         del chunk
     return out
