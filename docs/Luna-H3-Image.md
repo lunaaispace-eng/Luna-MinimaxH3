@@ -205,6 +205,7 @@ Then the dials, on a fixed seed, so you can compare.
 |---|---|
 | Hard skin, specks, dirty eyes or hair, an older face | The words. Then `shift_paint` up, 1.6 to 1.85. 1.75 is the usual value. |
 | Moles on skin, dots on a plain wall, specks in dark hair, with none of it in the words, at `shift_paint` 1.75 | ▸ `calm` **0.5**. It cleans the skin and takes fine detail from the rest of the picture (section 6). |
+| Flaky skin, specks or moles close up, and you like the composition | `mode` **T2I** in Luna-H3-ImageConditioning, `start` 0.25, `end` 1, same seed (section 8). |
 | Skin smooth like plastic | `calm` back to 0. Then `sampler_paint` **euler** instead of lcm. Then `shift_paint` lower, towards 1.0. |
 | The pose, face and light held more firmly | `handover` **stage 3** |
 | The big canvas freer to add its own detail | `handover` **stage 1** |
@@ -376,11 +377,16 @@ In API workflows four names differ: `noise_paint` is `lcm_noise`, `scheduler_pai
 | `mode` | What it does | `shift_study`, `shift_paint` | `calm` |
 |---|---|---|---|
 | **Text only** | The prompt alone. | 1.75 | 0, or up to 1 |
-| T2I | The prompt with a black picture in front on the first strokes (`start` 0, `end` 0.25 is strokes 1 and 2). | Start at 1. | 0 |
+| T2I | The prompt with a black picture in front on the late strokes (`start` 0.25, `end` 1 is strokes 3 to 6, where a fresh node opens). | 1.75 | 0 |
+| T2I, `start` 0, `end` 0.25 | The same on strokes 1 and 2: another picture than the words alone give. | Start at 1. | 0 |
 | Edit | The wired pictures, with the VAE, on every stroke. | 1.75 (section 11). | 0 |
 
-- The fault the shift and `calm` mend belongs to words alone. In T2I start with both shifts at 1; in Edit 1.75 painted clean. `calm` stays at 0
+- The fault the shift and `calm` mend belongs to words alone. In Edit, and in T2I at 0.25 to 1, 1.75 painted clean (section 11). `calm` stays at 0
   with a picture.
+- T2I at 0.25 to 1 keeps the words' own composition: the first two strokes run without the black picture, so at `handover` stage 2 the study is the
+  study of Text only. The black picture then cleans the skin. The idea is Alex240z's.
+- Its price: cheeks redden where the words ask for color in them, shadows go a little darker, hair in shadow and small prints on cloth lose some
+  detail, and a small thing in the distance can change.
 - In Edit give another seed than the one that painted the reference at the same size, or the picture breaks: hard outlines, cracked skin.
 - When an edit is fed back as the next edit's picture, its color drifts a step towards pink each time. ComfyUI's Color Transfer (`mkl_lab`, the
   picture before as `image_ref`) held it over five pictures. Never describe the face of a person who is on a reference picture: the words are
@@ -444,9 +450,13 @@ painting 3360x5024 (16.9 MP): euler, ...                               the paint
   - **Edit with a study.** The last picture and one or two references (a person's sheet, an empty room), `handover` stage 2, shift 1.75 on both
     passes, `calm` 0, a new seed each time: the same woman, the same room and clean skin over five pictures, once with the camera turned around.
     What an edit had changed in the room, a door left open, fell back to the room's reference.
+  - **The black picture in T2I.** Three prompts (the queen's close-up; a woman at a window and a market at 5472 x 3072), one seed each, shift 1.75 on both passes: words only,
+    0 to 0.25 and 0.25 to 1. At 0.25 to 1 the composition and the person held in all three, and the skin of the two close faces came clean; in the
+    market, whose words ask for creases, little changed. At 0 to 0.25 all three were other pictures: the queen's skin rougher, the market's woman
+    cut at the feet, light and objects often richer.
 
-Not tested yet: `calm` against 0 on one seed, `calm` with a lower shift, finals other than about 16 MP, `rho` above 0, a LoRA, a picture from another model (VAE Encode) in
-`study_in`. Three pictures were painted in T2I. On 2026-11-29 only one seed was used.
+Not tested yet: T2I at 0.25 to 1 on other seeds, with lcm, at shift 1, or against `calm`; `calm` against 0 on one seed, `calm` with a lower shift, finals other than about 16 MP, `rho` above 0, a LoRA, a picture from another model (VAE Encode) in
+`study_in`. On 2026-11-29 only one seed was used.
 
 ---
 
@@ -485,5 +495,5 @@ Not tested yet: `calm` against 0 on one seed, `calm` with a lower shift, finals 
   [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix). The code is ours.
 - The latent upscaler: [LBH-123-AI](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler).
 - The lift: the SelfLift paper, arXiv:2609.02036.
-- The black picture of the T2I mode: Kijai's "text with empty image", from [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (see `THIRD_PARTY_NOTICES.md`).
+- The black picture on the late strokes: Alex240z's idea. The black picture of the T2I mode itself: Kijai's "text with empty image", from [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (see `THIRD_PARTY_NOTICES.md`).
 - The H3 Image model: MiniMax.

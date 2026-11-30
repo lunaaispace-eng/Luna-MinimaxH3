@@ -63,16 +63,18 @@ class RangeTests(unittest.TestCase):
         self.assertEqual(steps_in(0.0, 0.25), [1, 2])
         self.assertEqual(steps_in(0.0, 1.0), [1, 2, 3, 4, 5, 6])
         self.assertEqual(steps_in(0.1, 1.0), [2, 3, 4, 5, 6])
+        self.assertEqual(steps_in(0.25, 1.0), [3, 4, 5, 6])
 
     def test_the_readout(self):
         self.assertEqual(range_text(0.0, 0.1), "black picture on step 1 of 6")
         self.assertEqual(range_text(0.0, 0.25), "black picture on steps 1 to 2 of 6")
+        self.assertEqual(range_text(0.25, 1.0), "black picture on steps 3 to 6 of 6")
         self.assertEqual(range_text(0.0, 0.0), "no black picture, plain prompt on all 6 steps")
 
     def test_the_steps_agree_with_comfyuis_own_sampling(self):
         ms = tiny_h3_image_model().get_model_object("model_sampling")
         grid = [float(s) for s in tiny_h3_image_model().get_model_object("diffusion_model").pdd_sigmas]
-        for start, end in ((0.0, 0.1), (0.0, 0.25), (0.1, 1.0), (0.2, 0.6)):
+        for start, end in ((0.0, 0.1), (0.0, 0.25), (0.25, 1.0), (0.1, 1.0), (0.2, 0.6)):
             hi, lo = ms.percent_to_sigma(start), ms.percent_to_sigma(end)
             by_comfy = [i + 1 for i, s in enumerate(grid[:6]) if lo <= s <= hi]
             self.assertEqual(steps_in(start, end), by_comfy, (start, end))
@@ -92,6 +94,12 @@ class T2ITests(unittest.TestCase):
         self.assertEqual((b["start_percent"], b["end_percent"]), (0.25, 1.0))
         self.assertEqual(tuple(latent["samples"].shape), (1, 24, 1, 314, 210))
         self.assertEqual(info, "T2I, black picture on steps 1 to 2 of 6")
+
+    def test_the_default_range_is_the_plain_prompt_first(self):
+        cond, _, info = run(start=hic.DEFAULT_START, end=hic.DEFAULT_END)
+        self.assertEqual([(d["start_percent"], d["end_percent"], c.shape[1]) for c, d in cond],
+                         [(0.25, 1.0, 7 + 3), (0.0, 0.25, 3)])
+        self.assertEqual(info, "T2I, black picture on steps 3 to 6 of 6")
 
     def test_a_range_in_the_middle_has_the_plain_prompt_on_both_sides(self):
         cond, _, _ = run(start=0.2, end=0.6)
@@ -225,7 +233,7 @@ class LazyTests(unittest.TestCase):
         by_id = {i.id: i for i in schema.inputs}
         self.assertTrue(by_id["vae"].lazy and by_id["vae"].optional)
         self.assertTrue(by_id["images"].optional and by_id["images"].template.input.lazy)
-        self.assertEqual((by_id["start"].default, by_id["end"].default, by_id["mode"].default), (0.0, 0.25, T2I))
+        self.assertEqual((by_id["start"].default, by_id["end"].default, by_id["mode"].default), (0.25, 1.0, T2I))
 
 
 class LcmDefaultTests(unittest.TestCase):

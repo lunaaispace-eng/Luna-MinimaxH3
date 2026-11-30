@@ -60,7 +60,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - **Luna-H3-Sampler**: Two-resolution H3 audio+video sampling in one node (see below).
 - **Luna-H3-ImageConditioning**: The prompt and canvas for MiniMax H3 Image. `mode` switches Text only, T2I and Edit with
   every wire left in place. Text only is the prompt alone. T2I puts a black picture in front of the prompt by itself (`start`
-  0 to `end` 0.25: steps 1 and 2; the two fields show only in T2I). Edit uses the wired pictures and VAE on every step.
+  0.25 to `end` 1: steps 3 to 6; the two fields show only in T2I). Edit uses the wired pictures and VAE on every step.
   `width` and `height` from Luna-ImageResolution.
 - **Luna-H3-ImageSampler**: MiniMax H3 Image on two canvases. A small study (`study_mp`, 8 MP) decides light, layout and the
   person, the learned H3 latent upscaler lifts it, and the painting finishes it at full size. `handover` is the stage where one

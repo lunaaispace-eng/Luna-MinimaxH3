@@ -174,16 +174,16 @@
         "A photograph of a young woman, 26 years old, standing at an open wooden window in an old stone house by the sea, seen from the waist up in the right third of the frame, her body toward the window at screen-left and her face turned three-quarter toward the camera, as if she has just heard someone come in. Morning light enters through the window at screen-left and falls soft across her face, throat and shoulder; the side of her face at screen-right passes slowly into a warm shade where her cheek and hair are still easy to see. She has an oval face, straight dark brows, brown eyes, fair skin with a little color in the cheeks, and dark brown wavy hair loosely tied back, a few strands moved by the air. She wears a cream linen shirt with the sleeves rolled to the elbow. One hand rests on the window sill; her other arm hangs easily at her side. Her lips are closed and one corner of her mouth is about to smile. Beyond the window, soft and bright, a calm blue bay with one white sail. Inside, a pale lime-washed wall, and on the sill a small clay pot of rosemary. Cream, pale stone, sea blue, dark brown.",
         5472,
         3072,
-        0.0,
-        0.25
+        0.25,
+        1.0
       ],
       "widgets_values_named": {
         "mode": "Text only",
         "prompt": "A photograph of a young woman, 26 years old, standing at an open wooden window in an old stone house by the sea, seen from the waist up in the right third of the frame, her body toward the window at screen-left and her face turned three-quarter toward the camera, as if she has just heard someone come in. Morning light enters through the window at screen-left and falls soft across her face, throat and shoulder; the side of her face at screen-right passes slowly into a warm shade where her cheek and hair are still easy to see. She has an oval face, straight dark brows, brown eyes, fair skin with a little color in the cheeks, and dark brown wavy hair loosely tied back, a few strands moved by the air. She wears a cream linen shirt with the sleeves rolled to the elbow. One hand rests on the window sill; her other arm hangs easily at her side. Her lips are closed and one corner of her mouth is about to smile. Beyond the window, soft and bright, a calm blue bay with one white sail. Inside, a pale lime-washed wall, and on the sill a small clay pot of rosemary. Cream, pale stone, sea blue, dark brown.",
         "width": 5472,
         "height": 3072,
-        "start": 0.0,
-        "end": 0.25
+        "start": 0.25,
+        "end": 1.0
       },
       "color": "#af3535",
       "bgcolor": "#070707"

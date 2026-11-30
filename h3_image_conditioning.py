@@ -2,10 +2,15 @@
 
 Text only is ComfyUI's own MiniMaxH3ImageConditioning with no picture, which is MiniMax's own text to image.
 
-T2I puts a black picture's rows in front of the prompt's rows on the first two of the six steps. MEASURED 2026-11-28 on
-one portrait prompt at 16 MP, same seed, size and words: the bare prompt came out harder, and the rows alone took that
-away (moving the prompt to their place, or keeping only the words that have read the picture, gave the hard picture
-back). The node makes those rows itself and nothing is wired for them.
+T2I puts a black picture's rows in front of the prompt's rows on a range of the six steps. MEASURED 2026-11-28 on one
+portrait prompt at 16 MP, same seed, size and words, steps 1 and 2: the bare prompt came out harder, and the rows alone
+took that away (moving the prompt to their place, or keeping only the words that have read the picture, gave the hard
+picture back). The node makes those rows itself and nothing is wired for them.
+
+The range opens on steps 3 to 6 (the user, 2026-11-30; the idea is Alex240z's): steps 1 and 2 are words only and decide
+the composition and the person. MEASURED 2026-11-30 on three prompts, one seed each, 16 MP, Luna-H3-ImageSampler at
+handover stage 2, euler, shift 1.75: the study is words only bit for bit, the composition held, and the skin of the two
+close faces came clean. On steps 1 and 2 the same three came out as other pictures.
 
 Edit hands the real pictures to ComfyUI's own MiniMaxH3ImageConditioning and changes nothing in it.
 
@@ -26,6 +31,7 @@ MODES = [TEXT, T2I, EDIT]
 BLACK_SIZE = 512
 T2I_SIZE = 4096            # H3 Image's own square, about 16 MP, when width or height is 0 (Text only and T2I)
 STEPS = 6                  # H3 Image's steps; a range point p is the step p * 6 (MiniMaxH3ImageModelSampling)
+DEFAULT_START, DEFAULT_END = 0.25, 1.0   # steps 3 to 6 (the user, 2026-11-30)
 MISSING = object()
 
 
@@ -81,7 +87,7 @@ The prompt and the canvas for MiniMax H3 Image, for text to image and for editin
 
 Text only: the prompt alone, on every step, the way MiniMax's own text to image works. Pictures and VAE stay wired and are not read.
 
-T2I: the prompt, with a black picture in front of it on the first steps. The node makes that picture itself. On the portrait it was tested on at 16 MP, steps 1 and 2 calmed the skin and steadied the framing, and the backdrop went darker. start and end set the range: 0 to 0.1 is step 1, 0 to 0.25 is steps 1 and 2, 0 to 1 is all six. end at or below start is the plain prompt. Pictures and VAE stay wired and are not read.
+T2I: the prompt, with a black picture in front of it on part of the steps. The node makes that picture itself. start and end set the range. 0.25 to 1, where it opens, is steps 3 to 6: the first two steps decide the composition and the person from the words alone, and the late steps paint cleaner skin. In its test at 16 MP the skin of close faces came clean; the price was redder cheeks where the words ask for color in them, darker shadows, and some fine detail in hair and cloth. 0 to 0.25 is steps 1 and 2: another picture than the words alone give, often darker and richer. 0 to 1 is all six. end at or below start is the plain prompt. Pictures and VAE stay wired and are not read.
 
 Edit: the wired pictures, read by the text encoder and held as reference latents by the VAE, on every step. The prompt names them <Picture 1>, <Picture 2> and so on. The black picture and the range are off. Give the edit another seed than the one that painted a reference of the same size: on that same noise H3 Image breaks the picture.
 
@@ -110,11 +116,12 @@ class LunaH3ImageConditioning(io.ComfyNode):
                 io.Int.Input("height", default=0, min=0, max=16384, step=32,
                              tooltip="From Luna-ImageResolution's height. 0: 4096 in Text only and T2I, image 1's own "
                                      "height in Edit."),
-                io.Float.Input("start", default=0.0, min=0.0, max=1.0, step=0.01,
-                               tooltip="T2I: where the black picture comes in, as a part of the schedule."),
-                io.Float.Input("end", default=0.25, min=0.0, max=1.0, step=0.01,
-                               tooltip="T2I: where the black picture goes out. 0.1 is step 1, 0.25 steps 1 and 2, 1 all "
-                                       "six."),
+                io.Float.Input("start", default=DEFAULT_START, min=0.0, max=1.0, step=0.01,
+                               tooltip="T2I: where the black picture comes in, as a part of the schedule. 0.25: from "
+                                       "step 3, after the composition is set. 0: from step 1."),
+                io.Float.Input("end", default=DEFAULT_END, min=0.0, max=1.0, step=0.01,
+                               tooltip="T2I: where the black picture goes out. 1: after the last step. 0.25: after step "
+                                       "2."),
                 io.Vae.Input("vae", optional=True, lazy=True,
                              tooltip="Edit: the H3 Image VAE, from Load VAE. It holds the pictures as reference "
                                      "latents."),
