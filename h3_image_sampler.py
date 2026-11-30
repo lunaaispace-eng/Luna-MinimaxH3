@@ -32,12 +32,14 @@ from comfy_execution.graph import ExecutionBlocker
 
 if __package__:
     from . import h3_image_canvas as canvas
-    from .h3_image_canvas import (DEFAULT_HANDOVER, DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_STUDY_MP, H3_GRID,
+    from .h3_image_canvas import (CALL_SAMPLER, CALL_SCHEDULER, CALL_SHIFT, CALL_STUDY_MP, DEFAULT_HANDOVER,
+                                  DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_SHIFT, DEFAULT_STUDY_MP, H3_GRID,
                                   HANDOVERS, OFF, SCHEDULERS, STUDY_KEY, core_heads, descends, image_grid,
                                   named_sampler, sample, schedule_for, stage_number)
 else:
     import h3_image_canvas as canvas
-    from h3_image_canvas import (DEFAULT_HANDOVER, DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_STUDY_MP, H3_GRID,
+    from h3_image_canvas import (CALL_SAMPLER, CALL_SCHEDULER, CALL_SHIFT, CALL_STUDY_MP, DEFAULT_HANDOVER,
+                                 DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_SHIFT, DEFAULT_STUDY_MP, H3_GRID,
                                  HANDOVERS, OFF, SCHEDULERS, STUDY_KEY, core_heads, descends, image_grid,
                                  named_sampler, sample, schedule_for, stage_number)
 
@@ -154,24 +156,24 @@ class StageHeadsWrapper:
     def __call__(self, executor, *args, **kwargs):
         self.counter["calls"] += 1
         layer = executor.class_obj.final_layer
-        had_own = "forward" in layer.__dict__
-        own = layer.__dict__.get("forward")
-        layer.forward = StageHeads(layer.forward, self.counter)
-        try:
+        with canvas.stand_in(layer, StageHeads(layer.forward, self.counter)):
             return executor(*args, **kwargs)
-        finally:
-            if had_own:
-                layer.forward = own
-            else:
-                layer.__dict__.pop("forward", None)   # an inner wrapper may already have removed it
 
 
-def refuse_hidden_layer(model):
-    """Raises when another object patch would hide the final layer from `by stage` or bypass it."""
+def refuse_hidden_layer(model, dial="head_rule 'by stage'", instead="Use 'core'"):
+    """Raises when another object patch would hide the final layer from a dial that needs it, or bypass it."""
     for key in model.object_patches:
         if any(key == guarded or guarded.startswith(key + ".") for guarded in GUARDED_PATCHES):
-            raise ValueError(f"Luna-H3-ImageSampler: another node already patches '{key}', so head_rule 'by stage' "
-                             "cannot reach the model's final layer. Use 'core', or remove that patch.")
+            raise ValueError(f"Luna-H3-Image: another node already patches '{key}', so {dial} cannot reach the model's "
+                             f"final layer. {instead}, or remove that patch.")
+
+
+def calm_for(model, calm: float) -> float:
+    """The calm a pass on `model` runs with: the dial's, or at 0 what is already on the model."""
+    amount = float(calm) or canvas.calm_of(model)
+    if amount:
+        refuse_hidden_layer(model, "calm", "Take calm off this model")
+    return amount
 
 
 def with_stage_heads(model) -> tuple:
@@ -211,6 +213,11 @@ class _Heads:
                                 "it).", wrapper.counter["calls"])
 
 
+def calm_lines(sigmas, grid, calm: float) -> list[str]:
+    """The readout's line on calm; nothing when it is off."""
+    return [f"  calm {float(calm):.2f}: " + canvas.calm_text(sigmas, grid, calm)] if calm else []
+
+
 def choose_sampler(wired, name: str, noise: float):
     """The sampler of a pass and what the readout says about it."""
     if wired is not None:
@@ -220,16 +227,22 @@ def choose_sampler(wired, name: str, noise: float):
     return named_sampler(name, 1.0), f"{name}, its noise has no dial"
 
 
+CALM_TIP = ("Calms the late strokes: strokes 4 to 6 are told the picture is noisier than it is, so they invent fewer "
+            "moles, specks and crust. Off the six strokes it fades in over stage 3. Made for words only; leave it at 0 with "
+            "a picture. 0: off, or the calm already on the model. 1: Alex240z's amounts.")
+
 DESCRIPTION = """\
 The painter's sampler for MiniMax H3 Image: a study on a small canvas, a lift, the painting at full size.
 
-The study runs H3 Image's first strokes at about 4 MP, in the final canvas's shape. Light, layout and the person are decided there. Its size does not depend on the final size, so the same seed, shape and prompt give the same study at any resolution. At the handover its clean prediction is lifted to the final canvas and the painting runs the remaining strokes there, on new noise.
+The study runs H3 Image's first strokes on a canvas of study_mp, 8 MP by default, in the final canvas's shape. Light, layout and the person are decided there. Its size does not depend on the final size, so the same seed, shape and prompt give the same study at any resolution. At the handover its clean prediction is lifted to the final canvas and the painting runs the remaining strokes there, on new noise.
 
 handover is the H3 Image stage where the study stops, 1 to 5 of its six strokes. off paints one canvas with the painting's settings. A final canvas no larger than the study is painted directly.
 
 mode "study only" finishes all six strokes on the small canvas: sketch seeds cheaply, then paint the one you like, or decode it and use it as a picture in Luna-H3-ImageConditioning's Edit for another shape.
 
 Each pass has its own sampler, shift and noise put back. A sampler wired to a pass takes the menu's place and keeps its own noise. The shift moves H3 Image's own grid and its output heads together: above 1 the late strokes run at higher noise. Noise put back is how much noise a sampler that adds noise puts back after each stroke (lcm, the ancestral and SDE samplers); on the others it does nothing.
+
+calm tells strokes 4 to 6 that the picture is noisier than it is, so the model invents less fine detail there: fewer moles and specks. The strokes keep their length and their heads. It goes by stage, in both passes, so at stage 1 and 2 the study does not change.
 
 study is the clean prediction the study handed over, soft and unfinished. Wire a study to study_in to paint it again with another seed or sampler. After Save Latent and Load Latent, set handover to the stage it was taken at.
 
@@ -267,7 +280,7 @@ class LunaH3ImageSampler(io.ComfyNode):
                                      "off it is the painting's seed."),
                 io.Combo.Input("sampler_study", options=samplers, default=DEFAULT_SAMPLER, optional=True,
                                tooltip="The study's sampler. A sampler wired to sampler_for_study takes its place."),
-                io.Float.Input("shift_study", default=1.0, min=0.2, max=5.0, step=0.05, optional=True,
+                io.Float.Input("shift_study", default=DEFAULT_SHIFT, min=0.2, max=5.0, step=0.05, optional=True,
                                tooltip="The study's shift of H3 Image's grid. 1: the checkpoint's own, or the shift "
                                        "already on the model."),
                 io.Float.Input("noise_study", default=1.0, min=0.0, max=2.0, step=0.01, optional=True,
@@ -275,7 +288,7 @@ class LunaH3ImageSampler(io.ComfyNode):
                                        "stroke."),
                 io.Combo.Input("sampler_paint", options=samplers, default=DEFAULT_SAMPLER, optional=True,
                                tooltip="The painting's sampler. A sampler wired to sampler takes its place."),
-                io.Float.Input("shift_paint", default=1.0, min=0.2, max=5.0, step=0.05, optional=True,
+                io.Float.Input("shift_paint", default=DEFAULT_SHIFT, min=0.2, max=5.0, step=0.05, optional=True,
                                tooltip="The painting's shift of H3 Image's grid. 1: the checkpoint's own, or the shift "
                                        "already on the model."),
                 io.Float.Input("lcm_noise", display_name="noise_paint", default=1.0, min=0.0, max=2.0, step=0.01, optional=True,
@@ -308,6 +321,8 @@ class LunaH3ImageSampler(io.ComfyNode):
                                tooltip="Weakest correction inside rho's share."),
                 io.Float.Input("w_max", default=1.0, min=0.0, max=1.0, step=0.01, optional=True, advanced=True,
                                tooltip="Strongest correction inside rho's share."),
+                io.Float.Input("calm", default=0.0, min=0.0, max=2.0, step=0.05, optional=True, advanced=True,
+                               tooltip=CALM_TIP),
                 io.Conditioning.Input("positive_study", optional=True,
                                       tooltip="A prompt for the study alone. Nothing wired: positive."),
                 io.Sampler.Input("sampler_for_study", optional=True,
@@ -326,13 +341,15 @@ class LunaH3ImageSampler(io.ComfyNode):
         )
 
     @classmethod
-    def execute(cls, model, positive, latent, sampler=None, scheduler=DEFAULT_SCHEDULER, steps=6, noise_seed=0,
-                head_rule=CORE, lcm_noise=1.0, mode=PAINT, handover=OFF, sampler_paint=DEFAULT_SAMPLER, shift_paint=1.0,
-                sampler_study=DEFAULT_SAMPLER, shift_study=1.0, noise_study=1.0, upscaler_model=None,
-                study_mp=DEFAULT_STUDY_MP, scheduler_study=DEFAULT_SCHEDULER, steps_study=6, rho=0.0, w_min=0.5,
-                w_max=1.0, positive_study=None, sampler_for_study=None, study_in=None, vae=None) -> io.NodeOutput:
+    def execute(cls, model, positive, latent, sampler=None, scheduler=CALL_SCHEDULER, steps=6, noise_seed=0,
+                head_rule=CORE, lcm_noise=1.0, mode=PAINT, handover=OFF, sampler_paint=CALL_SAMPLER, shift_paint=CALL_SHIFT,
+                sampler_study=CALL_SAMPLER, shift_study=CALL_SHIFT, noise_study=1.0, upscaler_model=None,
+                study_mp=CALL_STUDY_MP, scheduler_study=CALL_SCHEDULER, steps_study=6, rho=0.0, w_min=0.5,
+                w_max=1.0, positive_study=None, sampler_for_study=None, study_in=None, vae=None,
+                calm=0.0) -> io.NodeOutput:
         if head_rule == BY_STAGE:
             refuse_hidden_layer(model)
+        calm = calm_for(model, calm)
         stage = stage_number(handover)
         heads = _Heads(head_rule)
         paint_sampler, paint_says = choose_sampler(sampler, sampler_paint, lcm_noise)
@@ -348,12 +365,13 @@ class LunaH3ImageSampler(io.ComfyNode):
             study_model = canvas.shifted(model, shift_study)
             grid = image_grid(study_model)
             sigmas = schedule_for(study_model, scheduler_study, steps_study, grid)
-            out = sample(heads.on(study_model), study_prompt, canvas.empty_study(cells), study_sampler, sigmas, noise_seed)
+            out = sample(canvas.calmed(heads.on(study_model), calm), study_prompt, canvas.empty_study(cells), study_sampler,
+                         sigmas, noise_seed)
             heads.report()
             out[STUDY_KEY] = {"stage": len(grid) - 1, "finished": True}
             lines = [f"study only, finished: {canvas.size_text(cells)}",
                      f"sampler: {study_says}, shift {float(shift_study):.2f}",
-                     "strokes: " + canvas.strokes_text(sigmas, grid)]
+                     "strokes: " + canvas.strokes_text(sigmas, grid), *calm_lines(sigmas, grid, calm)]
             return cls._done(out, dict(out), lines)
 
         paint_model = canvas.shifted(model, shift_paint)
@@ -370,12 +388,12 @@ class LunaH3ImageSampler(io.ComfyNode):
             if study_in is not None:
                 raise ValueError("Luna-H3-ImageSampler: study_in is wired but handover is off; set handover to the "
                                  "stage the study was taken at")
-            out = sample(heads.on(paint_model), positive, latent, paint_sampler, schedule, noise_seed)
+            out = sample(canvas.calmed(heads.on(paint_model), calm), positive, latent, paint_sampler, schedule, noise_seed)
             heads.report()
             out.pop(STUDY_KEY, None)
             lines += [f"one canvas: {canvas.size_text(tuple(out['samples'].shape[-2:]))}",
                       f"sampler: {paint_says}, shift {float(shift_paint):.2f}",
-                      "strokes: " + canvas.strokes_text(schedule, grid)]
+                      "strokes: " + canvas.strokes_text(schedule, grid), *calm_lines(schedule, grid, calm)]
             return cls._done(out, ExecutionBlocker(None), lines)
 
         refuse_handed_over(model)
@@ -383,10 +401,10 @@ class LunaH3ImageSampler(io.ComfyNode):
             study_model = canvas.shifted(model, shift_study)
             study_grid = image_grid(study_model)
             study, study_sigmas = canvas.paint_study(
-                heads.on(study_model), study_prompt, study_sampler,
+                canvas.calmed(heads.on(study_model), calm), study_prompt, study_sampler,
                 schedule_for(study_model, scheduler_study, steps_study, study_grid), study_grid, stage, cells, noise_seed)
             lines += [f"study {canvas.size_text(cells)}: {study_says}, shift {float(shift_study):.2f}",
-                      "  " + canvas.strokes_text(study_sigmas, study_grid)]
+                      "  " + canvas.strokes_text(study_sigmas, study_grid), *calm_lines(study_sigmas, study_grid, calm)]
             sigma_study = f"{study_grid[stage]:.4f}"
         else:
             canvas.take_study(study_in, stage, final)
@@ -395,13 +413,13 @@ class LunaH3ImageSampler(io.ComfyNode):
             sigma_study = "wired"
         lifted = canvas.lift_study(study["samples"], final, paint_model, upscaler_model, vae, rho, w_min, w_max)
         sigmas = canvas.paint_part(schedule, grid, stage)
-        out = sample(heads.on(paint_model), positive, {**latent, "samples": lifted}, paint_sampler, sigmas,
-                     (int(noise_seed) + 1) % (1 << 64))
+        out = sample(canvas.calmed(heads.on(paint_model), calm), positive, {**latent, "samples": lifted}, paint_sampler,
+                     sigmas, (int(noise_seed) + 1) % (1 << 64))
         heads.report()
         lines += [f"handover stage {stage}: sigma {sigma_study} -> {grid[stage]:.4f}, lift {upscaler_model}"
                   + (f", rho {float(rho):.2f}" if float(rho) > 0 else ""),
                   f"painting {canvas.size_text(final)}: {paint_says}, shift {float(shift_paint):.2f}",
-                  "  " + canvas.strokes_text(sigmas, grid)]
+                  "  " + canvas.strokes_text(sigmas, grid), *calm_lines(sigmas, grid, calm)]
         return cls._done(out, study, lines)
 
     @staticmethod

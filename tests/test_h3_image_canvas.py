@@ -296,6 +296,19 @@ class SamplerTests(Base):
         self.assertTrue(torch.equal(old.args[0]["samples"], stock))
         self.assertIsInstance(old.args[1], ExecutionBlocker)
 
+    def test_a_call_that_names_nothing_still_runs_on_lcm_simple_and_no_shift(self):
+        old = LunaH3ImageSampler.execute(self.model, empty_cond(), image_latent(*FINAL), noise_seed=7)
+        stock = custom(self.model, sampler("lcm"), simple(self.model), image_latent(*FINAL), 7)[0]["samples"]
+        self.assertTrue(torch.equal(old.args[0]["samples"], stock))
+
+    def test_both_nodes_open_on_the_kept_settings(self):
+        kept = {"handover": "stage 2", "sampler_study": "euler", "sampler_paint": "euler", "shift_study": 1.75, "shift_paint": 1.75,
+                "study_mp": 8.0, "scheduler_study": "h3 grid", "scheduler": "h3 grid", "head_rule": "core", "rho": 0.0}
+        for cls, least in ((LunaH3ImageSampler, 10), (LunaH3ImageStudy, 7)):
+            opens = {i.id: i.default for i in cls.GET_SCHEMA().inputs if i.id in kept}
+            self.assertGreaterEqual(len(opens), least, cls.__name__)
+            self.assertEqual(opens, {k: kept[k] for k in opens}, cls.__name__)
+
     def test_off_is_stock_and_needs_no_upscaler(self):
         stock = custom(self.model, sampler("euler"), simple(self.model), image_latent(*FINAL), 7)[0]["samples"]
         with mock.patch.object(canvas, "learned_latent_lift", side_effect=AssertionError("loaded")):
@@ -397,6 +410,252 @@ class SamplerTests(Base):
         text = paint(self.model, "euler", "stage 2", shift_study=1.75).ui.as_dict()["text"][0]
         for part in ("0.9325 -> 0.8875", "1.0000 h1", "h2", "0.8875 h3", "0.7500 h4", "h6", "its noise has no dial"):
             self.assertIn(part, text)
+
+
+DM = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
+GRID_175 = [1.75 * g / (1 + 0.75 * g) for g in GRID]
+ALEX = {3: 0.25, 4: 0.49, 5: 0.05}                                                 # H3-ImageSigmaFix's defaults, step from 0
+KEPT = {"scheduler": canvas.H3_GRID, "scheduler_study": canvas.H3_GRID, "shift_study": 1.75, "shift_paint": 1.75}
+
+
+def alex(grid, calm=1.0):
+    """Alex240z's formula on a grid, step by step: what the model is told."""
+    return [g + calm * ALEX.get(k, 0.0) * (grid[k - 1] - g) if k else g for k, g in enumerate(grid[:-1])]
+
+
+class ToldSpy:
+    """Records the sigma the model's blocks are told, call by call."""
+
+    def __enter__(self):
+        self.calls, self._real, spy = [], h3.MiniMaxH3ImageModel._forward, self
+
+        def forward(model, x, timestep, *args, **kwargs):
+            spy.calls.append(float(timestep.flatten()[0]) / 1000.0)
+            return spy._real(model, x, timestep, *args, **kwargs)
+
+        h3.MiniMaxH3ImageModel._forward = forward
+        return self
+
+    def __exit__(self, *_):
+        h3.MiniMaxH3ImageModel._forward = self._real
+
+
+def told_by_table(model, grid, told):
+    """A stock clone told `told[k]` on stroke k, made without the code under test. For amounts under half, where core's
+    own head choice stays."""
+    patched = model.clone()
+
+    def tell(executor, x, timestep, *args, **kwargs):
+        k = min(range(len(grid)), key=lambda j: abs(grid[j] - float(timestep.flatten()[0]) / 1000.0))
+        return executor(x, torch.full_like(timestep, told[k] * 1000.0) if k in ALEX else timestep, *args, **kwargs)
+
+    patched.add_wrapper_with_key(DM, "table", tell)
+    return patched
+
+
+class CalmTests(Base):
+    def setUp(self):
+        super().setUp()
+        # The tiny model hardly looks at its timestep (a picture moves by 6e-6): make it look, or no picture proves anything.
+        generator = torch.Generator(device="cpu").manual_seed(3)
+        with torch.no_grad():
+            for name, parameter in self.model.model.diffusion_model.named_parameters():
+                if name.startswith("time_embedder") or "adaln_proj" in name:
+                    parameter.normal_(mean=0.0, std=0.7, generator=generator)
+
+    def near(self, got, want, places=6):
+        self.assertEqual(len(got), len(want), (got, want))
+        for a, b in zip(got, want):
+            self.assertAlmostEqual(a, b, places=places, msg=(got, want))
+
+    def test_on_the_grid_it_is_alexs_formula(self):
+        for grid in (GRID, GRID_175):
+            for calm in (0.3, 1.0, 1.5, 2.0):
+                self.near([canvas.told_sigma(g, grid, calm) for g in grid[:-1]], alex(grid, calm), 12)
+        for told, readme in zip((canvas.told_sigma(g, GRID_175, 1.0) for g in GRID_175[3:6]), (0.863, 0.751, 0.362)):
+            self.assertAlmostEqual(told, readme, delta=0.0006)                     # the numbers Alex240z's README gives
+
+    def test_the_first_strokes_the_end_and_zero_are_untouched(self):
+        for grid in (GRID, GRID_175):
+            for g in (*grid[:3], 0.0):
+                for s in (g, float(torch.tensor(g, dtype=torch.float32) * 1000.0) / 1000.0):
+                    self.assertEqual(canvas.told_sigma(s, grid, 2.0), s)
+            for i in range(101):
+                self.assertEqual(canvas.told_sigma(i / 100, grid, 0.0), i / 100)
+
+    def test_between_grid_points_it_is_never_cleaner_and_keeps_the_order(self):
+        for grid in (GRID, GRID_175):
+            for calm in (0.5, 1.0, 2.0):
+                last = -1.0
+                for i in range(2001):
+                    s = i / 2000
+                    told = canvas.told_sigma(s, grid, calm)
+                    self.assertTrue(s <= told <= 1.0, (s, told))
+                    self.assertGreaterEqual(told, last - 2e-3, (s, calm))           # the snap to a grid point is a tiny step
+                    last = told
+        half = (GRID[3] + GRID[4]) / 2                                             # half-way between 0.25 and 0.49: 0.37
+        self.assertAlmostEqual(canvas.told_sigma(half, GRID, 1.0), GRID[3] + (0.5 - 0.37) * (GRID[4] - GRID[3]), places=12)
+
+    def test_the_strokes_are_told_by_stage_at_every_handover(self):
+        for handover in canvas.HANDOVERS:
+            with ToldSpy() as spy:
+                paint(self.model, "euler", handover, calm=1.0, **KEPT)
+            self.near(spy.calls, alex(GRID_175))
+        with ToldSpy() as spy:
+            paint(self.model, "euler", mode=STUDY_ONLY, calm=1.0, **KEPT)
+        self.near(spy.calls, alex(GRID_175))
+
+    def test_simple_at_six_steps_is_told_the_same(self):
+        with ToldSpy() as spy:
+            paint(self.model, "euler", "stage 2", calm=1.0, shift_study=1.75, shift_paint=1.75)
+        self.near(spy.calls, alex(GRID_175), 2)
+
+    def test_each_pass_goes_by_its_own_shift(self):
+        with ToldSpy() as spy:
+            paint(self.model, "euler", "stage 4", calm=1.0, **{**KEPT, "shift_paint": 1.0})
+        self.near(spy.calls, alex(GRID_175)[:4] + alex(GRID)[4:])
+
+    def test_the_picture_is_the_stock_passes_told_by_a_table(self):
+        low = told_by_table(canvas.shifted(self.model, 1.75), GRID_175, alex(GRID_175))
+        for name in ("euler", "lcm", "euler_ancestral"):
+            want = custom(low, sampler(name), torch.FloatTensor(GRID_175), image_latent(*FINAL), 7)[0]["samples"]
+            got = paint(self.model, name, "off", calm=1.0, **KEPT).args[0]["samples"]
+            self.assertTrue(torch.allclose(got, want, rtol=0, atol=1e-5), name)    # float32 on values up to 9
+            plain = paint(self.model, name, "off", **KEPT).args[0]["samples"]
+            self.assertGreater(float((got - plain).abs().max()), 1e-2, name)       # and it does something
+
+    def test_the_heads_are_the_true_sigmas(self):
+        for rule in ("core", "by stage"):
+            for calm in (1.0, 2.0):                                                # at 2 the told sigma is nearer the stroke before
+                with HeadSpy() as spy:
+                    paint(self.model, "euler", "stage 2", head_rule=rule, calm=calm, **KEPT)
+                self.assertEqual([heads for _, heads in spy.calls], [[i] for i in range(6)], (rule, calm))
+
+    def test_by_stage_and_core_agree_on_the_grid(self):
+        for calm in (1.0, 2.0):
+            a, b = (paint(self.model, "euler", "stage 2", head_rule=r, calm=calm, **KEPT).args[0]["samples"]
+                    for r in ("core", "by stage"))
+            self.assertTrue(torch.equal(a, b), calm)
+
+    def test_by_stage_off_the_grid_weighs_the_true_stroke(self):
+        kw = {"scheduler": "simple", "steps": 10, "scheduler_study": "simple", "steps_study": 10, "shift_paint": 1.75,
+              "shift_study": 1.75}
+        for handover, mode in (("off", "paint"), ("stage 2", "paint"), ("stage 5", "paint"), ("off", STUDY_ONLY)):
+            runs = []
+            for calm in (0.0, 2.0):
+                with HeadSpy() as spy:
+                    paint(self.model, "euler", handover, mode=mode, head_rule="by stage", calm=calm, **kw)
+                runs.append([heads for _, heads in spy.calls])
+            self.assertGreater(len(runs[0]), 10)                                   # some strokes take two heads
+            self.assertEqual(runs[0], runs[1], (handover, mode))
+
+    def test_zero_is_the_picture_without_the_dial(self):
+        self.assertIs(canvas.calmed(self.model, 0.0), self.model)
+        for handover in ("off", "stage 2"):
+            a = paint(self.model, "lcm", handover, **KEPT)
+            b = paint(self.model, "lcm", handover, calm=0.0, **KEPT)
+            self.assertTrue(torch.equal(a.args[0]["samples"], b.args[0]["samples"]))
+            self.assertNotIn("calm", b.ui.as_dict()["text"][0])
+
+    def test_on_the_six_strokes_the_study_does_not_change_until_the_handover_is_past_stage_3(self):
+        for stage, same in (("stage 1", True), ("stage 2", True), ("stage 3", True), ("stage 4", False), ("stage 5", False)):
+            a, b = (paint(self.model, "euler", stage, calm=c, **KEPT).args for c in (0.0, 1.0))
+            self.assertEqual(torch.equal(a[1]["samples"], b[1]["samples"]), same, stage)
+            self.assertFalse(torch.equal(a[0]["samples"], b[0]["samples"]), stage)
+
+    def test_at_stage_1_and_2_no_scheduler_or_sampler_changes_the_study(self):
+        for stage in ("stage 1", "stage 2"):
+            for name, scheduler, steps in (("euler", "simple", 10), ("euler", "beta", 20), ("dpm_2", canvas.H3_GRID, 6)):
+                kw = {**KEPT, "scheduler_study": scheduler, "steps_study": steps}
+                a, b = (paint(self.model, name, stage, calm=c, **kw).args[1]["samples"] for c in (0.0, 2.0))
+                self.assertTrue(torch.equal(a, b), (stage, name, scheduler, steps))
+
+    def test_the_study_node_carries_it_to_any_sampler(self):
+        for handover, start in (("off", 0), ("stage 2", 2), ("stage 4", 4)):
+            kw = {"scheduler": canvas.H3_GRID, "shift_study": 1.75, "shift_paint": 1.75}
+            model, _, latent, sigmas, _ = study(self.model, "euler", handover, calm=1.0, **kw).args
+            with ToldSpy() as spy:
+                custom(model, sampler("euler"), sigmas, latent, 8)
+            self.near(spy.calls, alex(GRID_175)[start:])
+            with ToldSpy() as spy:
+                ksampler(model, latent)
+            self.near(spy.calls, alex(GRID_175)[start:], 2)
+
+    def test_the_study_node_tells_its_own_study(self):
+        kw = {"scheduler": canvas.H3_GRID, "shift_study": 1.75, "shift_paint": 1.75}
+        with ToldSpy() as spy:
+            study(self.model, "euler", "stage 5", calm=1.0, **kw)
+        self.near(spy.calls, alex(GRID_175)[:5])
+
+    def test_the_study_node_is_the_samplers_own_painting(self):
+        whole = paint(self.model, "lcm", "stage 4", calm=1.0, shift_study=1.75, shift_paint=1.75)
+        model, _, latent, _, made = study(self.model, "lcm", "stage 4", calm=1.0, shift_study=1.75, shift_paint=1.75).args
+        self.assertTrue(torch.equal(made["samples"], whole.args[1]["samples"]))
+        self.assertTrue(torch.equal(ksampler(model, latent, "lcm"), whole.args[0]["samples"]))
+
+    def test_it_replaces_never_stacks_and_zero_keeps_what_is_there(self):
+        once = canvas.calmed(self.model, 0.5)
+        twice = canvas.calmed(once, 1.0)
+        self.assertEqual([w.calm for w in twice.get_wrappers(DM, canvas.CALM_KEY)], [1.0])
+        self.assertEqual([w.calm for w in canvas.calmed(once, 0.0).get_wrappers(DM, canvas.CALM_KEY)], [0.5])
+        self.assertEqual(canvas.calm_of(once), 0.5)
+        self.assertEqual(self.model.get_wrappers(DM, canvas.CALM_KEY), [])         # the model it came from is untouched
+
+    def test_a_model_from_the_study_node_into_the_sampler_by_stage(self):
+        model = study(self.model, "euler", "off", calm=2.0, scheduler=canvas.H3_GRID, shift_paint=1.75).args[0]
+        with HeadSpy() as heads, ToldSpy() as told:
+            out = paint(model, "euler", "off", head_rule="by stage", **{**KEPT, "shift_paint": 1.0})
+        self.assertEqual([h for _, h in heads.calls], [[i] for i in range(6)])
+        self.near(told.calls, alex(GRID_175, 2.0))
+        self.assertIn("calm 2.00", out.ui.as_dict()["text"][0])
+
+    def test_the_model_afterwards_and_after_an_error(self):
+        layer = self.model.model.diffusion_model.final_layer
+        before = custom(self.model, sampler("euler"), simple(self.model), image_latent(*FINAL), 7)[0]["samples"]
+        paint(self.model, "euler", "stage 2", calm=1.0, head_rule="by stage", **KEPT)
+        self.assertNotIn("forward", layer.__dict__)
+        real, calls = h3.FinalLayer.forward, []
+
+        def stops_on_stroke_four(*args):
+            calls.append(1)
+            if len(calls) == 4:
+                raise RuntimeError("stop")
+            return real(*args)
+
+        with mock.patch.object(h3.FinalLayer, "forward", stops_on_stroke_four):
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                paint(self.model, "euler", "off", calm=1.0, **KEPT)
+        self.assertNotIn("forward", layer.__dict__)
+        after = custom(self.model, sampler("euler"), simple(self.model), image_latent(*FINAL), 7)[0]["samples"]
+        self.assertTrue(torch.equal(before, after))
+
+    def test_a_patch_that_hides_the_heads_is_refused(self):
+        patched = self.model.clone()
+        patched.add_object_patch("diffusion_model.final_layer.forward", object())
+        with self.assertRaisesRegex(ValueError, "calm cannot reach"):
+            paint(patched, "euler", "off", calm=0.5)
+        with self.assertRaisesRegex(ValueError, "calm cannot reach"):
+            study(patched, "euler", "off", calm=0.5)
+
+    def test_another_number_of_strokes_is_refused(self):
+        five = tiny_h3_image_model(grid=[1.0, 0.9, 0.75, 0.5, 0.2, 0.0])
+        with self.assertRaisesRegex(ValueError, "six strokes"):
+            canvas.calmed(five, 1.0)
+
+    def test_the_readout_says_what_the_strokes_are_told(self):
+        want = [f"{g:.4f} told {t:.4f}" for g, t in list(zip(GRID_175, alex(GRID_175)))[3:]]
+        one = paint(self.model, "euler", "stage 2", calm=1.0, **KEPT).ui.as_dict()["text"][0]
+        two = study(self.model, "euler", "stage 2", calm=1.0, scheduler=canvas.H3_GRID, shift_paint=1.75).ui.as_dict()["text"][0]
+        for text in (one, two):
+            for part in ("calm 1.00: no stroke of this pass", "calm 1.00: " + ", ".join(want)):
+                self.assertIn(part, text)
+
+    def test_the_field_is_the_last_one_off_by_default_and_an_older_call_works_without_it(self):
+        for cls in (LunaH3ImageSampler, LunaH3ImageStudy):
+            fields = [i for i in cls.GET_SCHEMA().inputs if hasattr(i, "default")]
+            self.assertEqual((fields[-1].id, fields[-1].default, fields[-1].optional, fields[-1].advanced),
+                             ("calm", 0.0, True, True), cls.__name__)
+            self.assertEqual(inspect.signature(cls.execute).parameters["calm"].default, 0.0)
 
 
 class StudyNodeTests(Base):

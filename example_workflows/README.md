@@ -1,11 +1,12 @@
 # Example workflows
 
-Three working examples. Each opens with its words and its picture: pick your model files once and queue.
+Four working examples. Each opens with its words and a guide inside it: pick your model files once and queue.
 ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
 
 | Workflow | What it makes | Time, RTX 4090 |
 |---|---|---|
 | `Luna-H3-ImageSampler - Text to Image.json` | A woman at a window by the sea, 5472x3072 (16 MP) | 34 s |
+| `Luna-H3-ImageStudy - Text to Image.json` | The same words, the painting by KSampler | 27 s |
 | `Luna-H3-Sampler - Image to Video.json` | That picture comes alive: 5 s, 1344x768, with sound | 87 s |
 | `Luna-H3-Sampler - Reference to Video.json` | The same woman in another scene: 5 s, 1344x768, with sound | 78 s |
 
@@ -25,8 +26,21 @@ CLIPLoader -> Luna-H3-ImageConditioning -> positive, latent ┘-> Luna-H3-ImageS
 latent -> VAEDecode (H3 Image VAE) -> SaveImage
 ```
 
-- Text only; euler and shift 1.75 on both passes, `h3 grid`, handover stage 2, study 8 MP.
+- Text only; euler and shift 1.75 on both passes, `h3 grid`, handover stage 2, study 8 MP, `calm` 0.
+- `calm` (▸ advanced) is for moles and dots the shift leaves: try 0.5, then 1, on the same seed.
 - Every field: [docs/Luna-H3-Image.md](../docs/Luna-H3-Image.md).
+
+## Text to Image with KSampler
+
+```
+UNETLoader -> model ┐
+CLIPLoader -> Luna-H3-ImageConditioning -> positive, latent ┘-> Luna-H3-ImageStudy -> model, positive, latent -> KSampler
+KSampler -> VAEDecode (H3 Image VAE) -> SaveImage
+```
+
+- euler and shift 1.75 for the study; `euler_ancestral`, `simple`, 6 steps, cfg 1, denoise 1 on KSampler. `calm` goes with the
+  model to KSampler.
+- Low VRAM Attention and Model Sparse Attention are in the graph, switched off; the note beside them says when to use them.
 
 ## Image to Video and Reference to Video
 
@@ -69,5 +83,5 @@ latent -> VAEDecode (video VAE) + VAEDecodeAudio (audio VAE) -> CreateVideo -> S
 - **Kijai** ([github.com/kijai](https://github.com/kijai)): the DMAD LoRAs used here, and KJNodes.
 - **LBH-123-AI**: the H3 latent upscaler model and code
   ([Comfyui_Minimax_h3_latent_Upscaler](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler)).
-- **Alex240z**: the idea of shifting H3 Image's own grid ([H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix)).
+- **Alex240z**: the ideas of shifting H3 Image's own grid and of `calm` ([H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix)).
 - These workflows contain settings, not code, from those projects.

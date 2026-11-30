@@ -11,8 +11,8 @@ const MODES = ["paint", STUDY_ONLY];
 // Folded away until asked for: the canvas does not fold ComfyUI's advanced fields. A Python test compares the lists.
 export const ADVANCED = {
     "Luna-H3-ImageSampler": ["upscaler_model", "study_mp", "scheduler_study", "steps_study", "scheduler", "steps", "head_rule",
-        "rho", "w_min", "w_max"],
-    "Luna-H3-ImageStudy": ["upscaler_model", "study_mp", "scheduler", "steps", "rho", "w_min", "w_max"],
+        "rho", "w_min", "w_max", "calm"],
+    "Luna-H3-ImageStudy": ["upscaler_model", "study_mp", "scheduler", "steps", "rho", "w_min", "w_max", "calm"],
 };
 export const OPEN = "luna_advanced_open";
 export const FIT = "luna_fitted";
@@ -26,6 +26,8 @@ export const SLOT_LABELS = { [SAMPLER]: { sampler: "sampler_for_paint" }, [STUDY
 
 // The sampler's orders before this one: the single-canvas node (the last field came later), and 2026-11-29's first build.
 const ONE_CANVAS = ["scheduler", "steps", "noise_seed", "control_after_generate", "head_rule", "lcm_noise"];
+// The single-canvas node had no field for these; an empty sampler socket was lcm, on the checkpoint's own grid.
+const ONE_CANVAS_RAN_ON = { sampler_paint: "lcm", shift_paint: 1 };
 const FIRST_BUILD = [...ONE_CANVAS, "mode", "handover", "sampler_paint", "shift_paint", "sampler_study", "shift_study",
     "noise_study", "upscaler_model", "study_mp", "scheduler_study", "steps_study", "rho", "w_min", "w_max"];
 
@@ -131,7 +133,13 @@ export function openOldGraph(node, type, saved, defaults = {}) {
         if (w) w.value = given;
     }
     const handover = field(node, "handover");
-    if (names === ONE_CANVAS && handover) handover.value = OFF;
+    if (names === ONE_CANVAS) {
+        if (handover) handover.value = OFF;
+        for (const [name, given] of Object.entries(ONE_CANVAS_RAN_ON)) {
+            const w = field(node, name);
+            if (w) w.value = given;
+        }
+    }
     names.forEach((name, i) => {
         const w = field(node, name) ?? (name === "control_after_generate" ? field(node, "control after generate") : undefined);
         if (w && saved[i] !== undefined && saved[i] !== null) w.value = saved[i];

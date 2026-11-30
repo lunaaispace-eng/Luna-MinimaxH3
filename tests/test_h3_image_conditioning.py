@@ -252,9 +252,9 @@ class LcmDefaultTests(unittest.TestCase):
         self.assertTrue(torch.equal(self.node(lcm_noise=0.95), self.node(stock)))
         self.assertTrue(torch.equal(self.node(lcm_sampler(1.0)), self.node(sampler("lcm"))))
 
-    def test_the_defaults_are_the_recipe(self):
+    def test_the_node_opens_on_the_kept_settings(self):
         by_id = {i.id: i for i in LunaH3ImageSampler.GET_SCHEMA().inputs}
-        self.assertEqual((by_id["scheduler"].default, by_id["steps"].default, by_id["lcm_noise"].default), ("simple", 6, 1.0))
+        self.assertEqual((by_id["scheduler"].default, by_id["steps"].default, by_id["lcm_noise"].default), ("h3 grid", 6, 1.0))
         self.assertTrue(by_id["sampler"].optional)
         self.assertIn("lcm_noise", by_id)                                  # the id older graphs and scripts use
 

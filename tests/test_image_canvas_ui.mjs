@@ -10,9 +10,9 @@ const ROW = 24;
 const FIELDS = {
     [SAMPLER]: ["mode", "handover", "noise_seed", "control_after_generate", "sampler_study", "shift_study", "noise_study",
         "sampler_paint", "shift_paint", "lcm_noise", "upscaler_model", "study_mp", "scheduler_study", "steps_study", "scheduler",
-        "steps", "head_rule", "rho", "w_min", "w_max"],
+        "steps", "head_rule", "rho", "w_min", "w_max", "calm"],
     [STUDY]: ["handover", "noise_seed", "sampler_study", "shift_study", "noise_study", "shift_paint", "upscaler_model", "study_mp",
-        "scheduler", "steps", "rho", "w_min", "w_max"],
+        "scheduler", "steps", "rho", "w_min", "w_max", "calm"],
 };
 const SOCKETS = { [SAMPLER]: ["sampler", "sampler_for_study"], [STUDY]: ["sampler_for_study"] };
 
@@ -144,6 +144,14 @@ test("a graph from before the study opens as one canvas with its own values", ()
     }
 });
 
+test("a single-canvas graph keeps lcm and the checkpoint's grid, whatever a fresh node opens on", () => {
+    const opens = { mode: "paint", handover: "stage 2", sampler_paint: "euler", shift_paint: 1.75, sampler_study: "euler", scheduler: "h3 grid" };
+    const node = makeNode(SAMPLER);
+    assert.equal(openOldGraph(node, SAMPLER, ["simple", 6, 5, "fixed", "core"], opens), true);
+    const got = ["handover", "sampler_paint", "shift_paint", "scheduler", "steps", "noise_seed"];
+    assert.deepEqual(got.map((n) => w(node, n).value), ["off", "lcm", 1, "simple", 6, 5]);
+});
+
 test("the first build of 2026-11-29 opens with its own values", () => {
     const saved = ["simple", 6, 999, "fixed", "core", 0.9, "paint", "stage 3", "euler", 1.1, "lcm", 1.2, 0.8, "up.safetensors", 5,
         "beta", 7, 0.25, 0.4, 0.6];
@@ -161,6 +169,21 @@ test("a graph in this order is left as it was saved", () => {
     assert.equal(openOldGraph(node, SAMPLER, undefined), false);
     assert.equal(openOldGraph(makeNode(STUDY), STUDY, ["stage 2", 5]), false);
     assert.equal(w(node, "handover").value, "stage 3");
+});
+
+test("calm is shown in every mode, and an older graph opens with it off", () => {
+    for (const [type, values] of [[SAMPLER, {}], [SAMPLER, { handover: "off" }], [SAMPLER, { mode: "study only" }], [STUDY, {}],
+        [STUDY, { handover: "off" }]]) {
+        const node = makeNode(type, values);
+        syncFields(node, type);
+        assert.ok(!w(node, "calm").hidden && !w(node, "calm").disabled, `${type} ${JSON.stringify(values)}`);
+    }
+    for (const saved of [["beta", 8, 5, "fixed", "by stage"], ["simple", 6, 999, "fixed", "core", 0.9, "paint", "stage 3", "euler", 1.1,
+        "lcm", 1.2, 0.8, "up.safetensors", 5, "beta", 7, 0.25, 0.4, 0.6]]) {
+        const node = makeNode(SAMPLER, { calm: 1 });
+        openOldGraph(node, SAMPLER, saved, { calm: 0 });
+        assert.equal(w(node, "calm").value, 0);
+    }
 });
 
 test("defaults come from the node's definition", () => {

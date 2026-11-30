@@ -13,14 +13,14 @@ from comfy_execution.graph import ExecutionBlocker
 
 if __package__:
     from . import h3_image_canvas as canvas
-    from .h3_image_canvas import (DEFAULT_HANDOVER, DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_STUDY_MP, HANDOVERS,
-                                  SCHEDULERS, image_grid, schedule_for, stage_number)
-    from .h3_image_sampler import choose_sampler, refuse_handed_over
+    from .h3_image_canvas import (DEFAULT_HANDOVER, DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_SHIFT, DEFAULT_STUDY_MP,
+                                  HANDOVERS, SCHEDULERS, image_grid, schedule_for, stage_number)
+    from .h3_image_sampler import CALM_TIP, calm_for, calm_lines, choose_sampler, refuse_handed_over
 else:
     import h3_image_canvas as canvas
-    from h3_image_canvas import (DEFAULT_HANDOVER, DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_STUDY_MP, HANDOVERS,
-                                 SCHEDULERS, image_grid, schedule_for, stage_number)
-    from h3_image_sampler import choose_sampler, refuse_handed_over
+    from h3_image_canvas import (DEFAULT_HANDOVER, DEFAULT_SAMPLER, DEFAULT_SCHEDULER, DEFAULT_SHIFT, DEFAULT_STUDY_MP,
+                                 HANDOVERS, SCHEDULERS, image_grid, schedule_for, stage_number)
+    from h3_image_sampler import CALM_TIP, calm_for, calm_lines, choose_sampler, refuse_handed_over
 
 
 DESCRIPTION = """\
@@ -30,7 +30,9 @@ Wire model, positive and latent into KSampler and leave it at 6 steps, cfg 1, si
 
 The sampler you use sets the painting's sampler and seed. This node sets the study's sampler, shift and noise, the handover and the painting's shift. ComfyUI keeps the study while you change only the painting.
 
-handover off passes everything through with the painting's shift: the one-canvas control. A final canvas no larger than the study is passed through the same way.
+calm tells strokes 4 to 6 that the picture is noisier than it is, so the model invents less fine detail there: fewer moles and specks. The model carries it to your sampler. It goes by stage, so at stage 1 and 2 the study does not change.
+
+handover off passes everything through with the painting's shift and calm: the one-canvas control. A final canvas no larger than the study is passed through the same way.
 
 The study's size does not depend on the final size: the same seed, shape and prompt give the same study at any resolution. study is its clean prediction, soft and unfinished; wire one to study_in to use it again.
 """
@@ -56,13 +58,13 @@ class LunaH3ImageStudy(io.ComfyNode):
                              tooltip="Seed of the study. Your sampler has its own."),
                 io.Combo.Input("sampler_study", options=comfy.samplers.KSAMPLER_NAMES, default=DEFAULT_SAMPLER,
                                tooltip="The study's sampler. A sampler wired to sampler_for_study takes its place."),
-                io.Float.Input("shift_study", default=1.0, min=0.2, max=5.0, step=0.05,
+                io.Float.Input("shift_study", default=DEFAULT_SHIFT, min=0.2, max=5.0, step=0.05,
                                tooltip="The study's shift of H3 Image's grid. 1: the checkpoint's own, or the shift "
                                        "already on the model."),
                 io.Float.Input("noise_study", default=1.0, min=0.0, max=2.0, step=0.01,
                                tooltip="Noise put back in the study: how much noise sampler_study puts back after each "
                                        "stroke. Off for samplers whose noise has no dial."),
-                io.Float.Input("shift_paint", default=1.0, min=0.2, max=5.0, step=0.05,
+                io.Float.Input("shift_paint", default=DEFAULT_SHIFT, min=0.2, max=5.0, step=0.05,
                                tooltip="The shift your sampler paints on."),
                 io.Combo.Input("upscaler_model", options=upscalers, default=upscaler, advanced=True,
                                tooltip="The learned H3 latent upscaler that lifts the study, from "
@@ -81,6 +83,8 @@ class LunaH3ImageStudy(io.ComfyNode):
                                tooltip="Weakest correction inside rho's share."),
                 io.Float.Input("w_max", default=1.0, min=0.0, max=1.0, step=0.01, advanced=True,
                                tooltip="Strongest correction inside rho's share."),
+                io.Float.Input("calm", default=0.0, min=0.0, max=2.0, step=0.05, optional=True, advanced=True,
+                               tooltip=CALM_TIP),
                 io.Conditioning.Input("positive_study", optional=True,
                                       tooltip="A prompt for the study alone. Nothing wired: positive."),
                 io.Sampler.Input("sampler_for_study", optional=True,
@@ -105,10 +109,11 @@ class LunaH3ImageStudy(io.ComfyNode):
     @classmethod
     def execute(cls, model, positive, latent, handover, noise_seed, sampler_study, shift_study, noise_study, shift_paint,
                 upscaler_model, study_mp, scheduler, steps, rho, w_min, w_max, positive_study=None,
-                sampler_for_study=None, study_in=None, vae=None) -> io.NodeOutput:
+                sampler_for_study=None, study_in=None, vae=None, calm=0.0) -> io.NodeOutput:
         stage = stage_number(handover)
         refuse_handed_over(model)
-        paint_model = canvas.shifted(model, shift_paint)
+        calm = calm_for(model, calm)
+        paint_model = canvas.calmed(canvas.shifted(model, shift_paint), calm)
         grid = image_grid(paint_model)
         schedule = schedule_for(paint_model, scheduler, steps, grid)
         lines = []
@@ -122,18 +127,19 @@ class LunaH3ImageStudy(io.ComfyNode):
             if study_in is not None:
                 raise ValueError("Luna-H3-ImageStudy: study_in is wired but handover is off; set handover to the stage "
                                  "the study was taken at")
-            lines += ["no study: one canvas", f"your sampler, shift {float(shift_paint):.2f}"]
+            lines += ["no study: one canvas", f"your sampler, shift {float(shift_paint):.2f}",
+                      *calm_lines(schedule, grid, calm)]
             return cls._done(paint_model, positive, latent, schedule, ExecutionBlocker(None), lines)
 
         if study_in is None:
             sampler, says = choose_sampler(sampler_for_study, sampler_study, noise_study)
-            study_model = canvas.shifted(model, shift_study)
+            study_model = canvas.calmed(canvas.shifted(model, shift_study), calm)
             study_grid = image_grid(study_model)
             study, study_sigmas = canvas.paint_study(
                 study_model, positive if positive_study is None else positive_study, sampler,
                 schedule_for(study_model, scheduler, steps, study_grid), study_grid, stage, cells, noise_seed)
             lines += [f"study {canvas.size_text(cells)}: {says}, shift {float(shift_study):.2f}",
-                      "  " + canvas.strokes_text(study_sigmas, study_grid)]
+                      "  " + canvas.strokes_text(study_sigmas, study_grid), *calm_lines(study_sigmas, study_grid, calm)]
             sigma_study = f"{study_grid[stage]:.4f}"
         else:
             canvas.take_study(study_in, stage, final)
@@ -145,7 +151,7 @@ class LunaH3ImageStudy(io.ComfyNode):
         lines += [f"handover stage {stage}: sigma {sigma_study} -> {grid[stage]:.4f}, lift {upscaler_model}"
                   + (f", rho {float(rho):.2f}" if float(rho) > 0 else ""),
                   f"your sampler paints {canvas.size_text(final)}, shift {float(shift_paint):.2f}",
-                  "  sigmas output: " + canvas.strokes_text(sigmas, grid)]
+                  "  sigmas output: " + canvas.strokes_text(sigmas, grid), *calm_lines(sigmas, grid, calm)]
         return cls._done(canvas.with_handover(paint_model, grid, stage), positive, {**latent, "samples": lifted}, sigmas,
                          study, lines)
 

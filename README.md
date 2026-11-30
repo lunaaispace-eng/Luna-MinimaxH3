@@ -15,7 +15,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 |---|---|
 | **Luna-H3-ImageSampler** and **Luna-H3-ImageStudy** (pictures) | **[docs/Luna-H3-Image.md](docs/Luna-H3-Image.md)**: files, wiring, the values to set, every field |
 | **Luna-H3-Sampler** (video) | [Set it up, step by step](#set-it-up-step-by-step) |
-| Working examples | [example_workflows](example_workflows/README.md): text to image, image to video, reference to video |
+| Working examples | [example_workflows](example_workflows/README.md): text to image (two), image to video, reference to video |
 
 ## Every node
 
@@ -62,16 +62,18 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   every wire left in place. Text only is the prompt alone. T2I puts a black picture in front of the prompt by itself (`start`
   0 to `end` 0.25: steps 1 and 2; the two fields show only in T2I). Edit uses the wired pictures and VAE on every step.
   `width` and `height` from Luna-ImageResolution.
-- **Luna-H3-ImageSampler**: MiniMax H3 Image on two canvases. A study at about 4 MP decides light, layout and the person, the
-  learned H3 latent upscaler lifts it, and the painting finishes it at full size. `handover` is the stage where one becomes
-  the other; `off` paints one canvas. Each pass has its sampler, shift and noise; the readout shows every stroke. `study only`
-  finishes the small picture. The study has the same size for every final size of a shape.
+- **Luna-H3-ImageSampler**: MiniMax H3 Image on two canvases. A small study (`study_mp`, 8 MP) decides light, layout and the
+  person, the learned H3 latent upscaler lifts it, and the painting finishes it at full size. `handover` is the stage where one
+  becomes the other; `off` paints one canvas. Each pass has its sampler, shift and noise; the readout shows every stroke. `calm`
+  (off by default) is for moles and specks: strokes 4 to 6 are told a noisier level. `study only` finishes the small picture. The
+  study has the same size for every final size of a shape. A fresh node opens on the settings we kept.
   **[Guide: how to set it](docs/Luna-H3-Image.md#2-luna-h3-imagesampler-step-by-step)**
 - **Luna-H3-ImageStudy**: The same study and lift for any sampler. Wire its model, positive and latent into KSampler (6 steps,
-  cfg 1, simple, denoise 1) and KSampler paints the remaining strokes; SamplerCustomAdvanced can also take its sigmas.
+  cfg 1, simple, denoise 1) and KSampler paints the remaining strokes, with this node's shift and `calm`; SamplerCustomAdvanced
+  can also take its sigmas.
   **[Guide: how to set it](docs/Luna-H3-Image.md#3-luna-h3-imagestudy-step-by-step)**
-- Both need a `minimax_h3_latent_upscaler_3d` file in `models/latent_upscale_models`. The shift of H3 Image's own grid follows
-  an idea of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix).
+- Both need a `minimax_h3_latent_upscaler_3d` file in `models/latent_upscale_models`. The shift of H3 Image's own grid
+  and `calm` follow ideas of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix).
 - **Luna-H3-Chain**: Many clips in one queue on a Luna-MetaBatch (Luna-Media-Tools) or VHS Meta Batch Manager; clip number, seed and song start per clip.
 - **Luna-H3-ChainContinue**: Puts the end of the clip before at the start of this clip's latent, locked.
 - **Luna-H3-ChainRemember**: Saves the end of this clip, full size and pass 1, for the next clip.
@@ -115,7 +117,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 | `minimax_h3_video_vae_int8_convrot` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/vae) |
 | `minimax_h3_audio_vae_fp32` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/vae) |
 | A speed LoRA pair (see step 4) | `loras` | DMAD: [ZhengmingYu/DMAD](https://huggingface.co/ZhengmingYu/DMAD); Pika: [Pika-Labs/Pika-H3-Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex); lightx: [lightx2v/Minimax-h3-Turbo](https://huggingface.co/lightx2v/Minimax-h3-Turbo) |
-| `minimax_h3_latent_upscaler_3d_fp16`, optional | `latent_upscale_models` | [Open-H3-Regenerate-2K](https://huggingface.co/Efficient-Large-Model/Open-H3-Regenerate-2K) |
+| `minimax_h3_latent_upscaler_3d_conv_v1_fp16`, optional (the same file as `..._3d_fp16` below) | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_3d_conv_v1) |
 
 **2. Start from an example**
 - In ComfyUI open Templates › Custom Nodes › Luna-MinimaxH3 › `Luna-H3-Sampler - Reference to Video`.
@@ -295,8 +297,9 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 
 ### Example workflows and tools
 
-- `example_workflows/` holds three working examples, each with its words and its picture: pick your model files and queue.
+- `example_workflows/` holds four working examples, each with its words and a guide inside: pick your model files and queue.
   - **Text to Image**: Luna-H3-ImageSampler, 5472x3072.
+  - **Text to Image with KSampler**: Luna-H3-ImageStudy, the same picture size, painted by KSampler.
   - **Image to Video** and **Reference to Video**: Luna-H3-Sampler, 5 s at 1344x768 with sound.
 - ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
 - Their picture is in `example_workflows/assets`. At start the pack copies it into ComfyUI's `input` folder if it is not there.

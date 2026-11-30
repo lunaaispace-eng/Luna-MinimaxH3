@@ -9,10 +9,16 @@ for the handover stage. Each pass keeps to its own grid, so on the checkpoint's 
 
 The shift is the rectified-flow shift applied to the checkpoint's grid with the output heads moved along with it. The
 idea of shifting H3 Image's own grid is Alex240z's (github.com/Alex240z/H3-ImageSigmaFix); the code is ours.
+
+Calm is Alex240z's lying sigmas, from the same place: on strokes 4 to 6 the model is told a noisier sigma than the true
+one, so it invents less fine detail. Keyed to the stage a call is in, not to its step, so a painting that starts at a
+handover, another scheduler or another step count each get the amount of where they are; a call between two grid points
+gets one between theirs, so off the six strokes calm fades in over stage 3.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 import math
@@ -37,18 +43,28 @@ else:
 
 H3_GRID = "h3 grid"
 SCHEDULERS = [H3_GRID, *comfy.samplers.SCHEDULER_NAMES]
-DEFAULT_SCHEDULER = "simple"   # with lcm and 6 steps: the recipe the user chose for H3 Image (2026-11-28)
-DEFAULT_SAMPLER = "lcm"
+# What the two nodes open on: the settings the user kept (2026-11-30).
+DEFAULT_SCHEDULER = H3_GRID
+DEFAULT_SAMPLER = "euler"
+DEFAULT_SHIFT = 1.75
+DEFAULT_STUDY_MP = 8.0
+# What a call that leaves a field out runs on: a graph or script from before the field keeps its picture.
+CALL_SCHEDULER = "simple"
+CALL_SAMPLER = "lcm"
+CALL_SHIFT = 1.0
+CALL_STUDY_MP = 4.0          # the reference pipeline's default minimum generation area, 2048 x 2048
 STAGES = 6
 OFF = "off"
 HANDOVERS = [OFF, *(f"stage {k}" for k in range(1, STAGES))]
 DEFAULT_HANDOVER = "stage 2"
-DEFAULT_STUDY_MP = 4.0          # the reference pipeline's default minimum generation area, 2048 x 2048
 CELL = 16                       # pixels per latent cell
 PATCH = 2                       # latent cells per model patch: canvas sides are multiples of 32 px
 TABLE = 1000                    # ComfyUI's schedulers read sigmas from a table of this many steps
 STUDY_KEY = "luna_h3_study"     # what an intermediate study latent says about itself
 START_KEY = "luna_h3_image_handover"
+CALM_KEY = "luna_h3_image_calm"
+# Alex240z's amounts at calm 1: how far back towards the stage before, at each grid point and at the end of the grid.
+CALM = (0.0, 0.0, 0.0, 0.25, 0.49, 0.05, 0.0)
 DEFAULT_UPSCALER = "minimax_h3_latent_upscaler_3d_bf16.safetensors"
 # Named shapes: a final canvas within 1% of one takes its study from the exact ratio, so every final size of a shape
 # has the same study (3360 x 5024 is 0.6688, 2304 x 3456 is 0.6667).
@@ -175,6 +191,95 @@ def study_cells(final_hw: tuple[int, int], study_mp: float) -> tuple[int, int]:
 def needs_study(final_hw: tuple[int, int], cells: tuple[int, int]) -> bool:
     """A final canvas no larger than the study is painted directly."""
     return final_hw[0] > cells[0] and final_hw[1] > cells[1]
+
+
+# --- Calm: the late strokes told a noisier sigma. ---
+
+def told_sigma(sigma: float, grid: list[float], calm: float) -> float:
+    """What the model is told at `sigma`. On a grid point: the point, moved its amount of the way to the point before.
+
+    Between two grid points the amount is between theirs. Where the amount is 0 the sigma comes back untouched.
+    """
+    position = grid_position(sigma, grid)
+    at = round(position)
+    if abs(position - at) <= _notch(grid):
+        amount = CALM[at]
+    else:
+        low = int(position)
+        amount = CALM[low] + (position - low) * (CALM[low + 1] - CALM[low])
+    back = min(float(calm) * amount, position)
+    if back <= 0.0:
+        return sigma
+    low = min(int(position - back), len(grid) - 2)
+    return grid[low] + (position - back - low) * (grid[low + 1] - grid[low])
+
+
+@contextlib.contextmanager
+def stand_in(layer, forward):
+    """`forward` in place of the layer's own, for as long as the block runs."""
+    had_own = "forward" in layer.__dict__
+    own = layer.__dict__.get("forward")
+    layer.forward = forward
+    try:
+        yield
+    finally:
+        if had_own:
+            layer.forward = own
+        else:
+            layer.__dict__.pop("forward", None)   # an inner wrapper may already have removed it
+
+
+class Calm:
+    """DIFFUSION_MODEL wrapper: the blocks see the told sigma, the output heads are chosen by the true one.
+
+    The sampler keeps the true sigma for its own step, so the stroke's length does not change.
+    """
+
+    def __init__(self, calm: float):
+        self.calm = float(calm)
+
+    def __call__(self, executor, x, timestep, *args, **kwargs):
+        model = executor.class_obj
+        true = float(timestep.flatten()[0]) / 1000.0
+        told = told_sigma(true, [float(s) for s in model.pdd_sigmas], self.calm)
+        if told == true:
+            return executor(x, timestep, *args, **kwargs)
+        forward = model.final_layer.forward
+
+        def at_true_sigma(x, t_emb, video_seg, audio_seg, sigma, sample_sigmas, grids):
+            return forward(x, t_emb, video_seg, audio_seg, true, sample_sigmas, grids)
+
+        with stand_in(model.final_layer, at_true_sigma):
+            return executor(x, torch.full_like(timestep, told * 1000.0), *args, **kwargs)
+
+
+def calm_of(model) -> float:
+    """The calm already on a model."""
+    found = model.get_wrappers(comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL, CALM_KEY)
+    return found[-1].calm if found else 0.0
+
+
+def calmed(model, calm: float):
+    """A clone of `model` with calm. 0 returns the model as it came; another amount replaces, never stacks.
+
+    Put on last: calm has to run inside the stage heads, which are to see the true sigma.
+    """
+    if not float(calm):
+        return model
+    strokes = len(image_grid(model)) - 1
+    if strokes != len(CALM) - 1:
+        raise ValueError(f"calm is for H3 Image's six strokes; this model has {strokes}. Set calm to 0")
+    patched = model.clone()
+    kind = comfy.patcher_extension.WrappersMP.DIFFUSION_MODEL
+    patched.remove_wrappers_with_key(kind, CALM_KEY)
+    patched.add_wrapper_with_key(kind, CALM_KEY, Calm(calm))
+    return patched
+
+
+def calm_text(sigmas, grid: list[float], calm: float) -> str:
+    """The strokes calm changes, true sigma and told: `0.8400 told 0.8630`."""
+    told = [(float(s), told_sigma(float(s), grid, calm)) for s in list(sigmas)[:-1]]
+    return ", ".join(f"{s:.4f} told {t:.4f}" for s, t in told if t != s) or "no stroke of this pass"
 
 
 # --- Samplers. ---

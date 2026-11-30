@@ -61,18 +61,18 @@ Load VAE (H3 Image VAE) ──────────────────�
 
 ### Step 3. Set Luna-H3-ImageSampler
 
-The node does not open on these values. Set them once:
+A fresh node opens on these values. Check the seed and, under ▸ advanced, your upscaler file:
 
 | Field | Set to | The node opens on |
 |---|---|---|
 | `mode` | **paint** | paint |
 | `handover` | **stage 2** | stage 2 |
 | `noise_seed` | any number, `control after generate` **fixed** | 0 |
-| `sampler_study` | **euler** | lcm |
-| `shift_study` | **1.75** | 1.00 |
+| `sampler_study` | **euler** | euler |
+| `shift_study` | **1.75** | 1.75 |
 | `noise_study` | grey with euler, leave it | 1.00 |
-| `sampler_paint` | **euler** | lcm |
-| `shift_paint` | **1.75** | 1.00 |
+| `sampler_paint` | **euler** | euler |
+| `shift_paint` | **1.75** | 1.75 |
 | `noise_paint` | grey with euler, leave it | 1.00 |
 
 Open **▸ advanced**:
@@ -80,13 +80,14 @@ Open **▸ advanced**:
 | Field | Set to | The node opens on |
 |---|---|---|
 | `upscaler_model` | **your fp16 file** | the bf16 file, or the first one found |
-| `study_mp` | **8** for a 16 MP picture | 4 |
-| `scheduler_study` | **h3 grid** | simple |
+| `study_mp` | **8** for a 16 MP picture | 8 |
+| `scheduler_study` | **h3 grid** | h3 grid |
 | `steps_study` | 6 (h3 grid ignores it) | 6 |
-| `scheduler_paint` | **h3 grid** | simple |
+| `scheduler_paint` | **h3 grid** | h3 grid |
 | `steps_paint` | 6 (h3 grid ignores it) | 6 |
 | `head_rule` | **core** | core |
 | `rho`, `w_min`, `w_max` | **0**, 0.5, 1 | 0, 0.5, 1 |
+| `calm` | **0** first. Moles or specks left: 0.5, then 1 (section 6) | 0 |
 
 ### Step 4. Queue and read the readout
 
@@ -129,14 +130,15 @@ Luna-H3-ImageConditioning ── positive ───┤
 |---|---|---|
 | `handover` | **stage 2** | stage 2 |
 | `noise_seed` | any number, **fixed** | 0 |
-| `sampler_study` | **euler** | lcm |
-| `shift_study` | **1.75** | 1.00 |
+| `sampler_study` | **euler** | euler |
+| `shift_study` | **1.75** | 1.75 |
 | `noise_study` | grey with euler, leave it | 1.00 |
-| `shift_paint` | **1.75** | 1.00 |
+| `shift_paint` | **1.75** | 1.75 |
 | ▸ `upscaler_model` | **your file** | the bf16 file, or the first one found |
-| ▸ `study_mp` | **8** for a 16 MP picture | 4 |
-| ▸ `scheduler`, `steps` | **simple**, **6** | simple, 6 |
+| ▸ `study_mp` | **8** for a 16 MP picture | 8 |
+| ▸ `scheduler`, `steps` | **h3 grid**, 6 (h3 grid ignores it) | h3 grid, 6 |
 | ▸ `rho`, `w_min`, `w_max` | **0**, 0.5, 1 | 0, 0.5, 1 |
+| ▸ `calm` | **0** first. Moles or specks left: 0.5, then 1. It goes with the model to your sampler | 0 |
 
 ### Step 3. Set KSampler
 
@@ -149,6 +151,7 @@ Luna-H3-ImageConditioning ── positive ───┤
 | `scheduler` | **simple** |
 | `denoise` | **1** |
 
+- KSampler has no `h3 grid`; its `simple` at 6 steps is the same grid to the third decimal, so the two go together.
 - **Leave `steps` at 6 and `denoise` at 1.** The model coming out of ImageStudy starts KSampler at the handover by itself, so KSampler
   runs only the remaining four strokes. Its progress bar starts at stroke 3 of 6.
 - While the study fields do not change, ComfyUI keeps the study and repaints only. That is this node's advantage: try another
@@ -187,7 +190,8 @@ Luna-H3-ImageConditioning ── positive ───┤
 | You see, or you want | Change |
 |---|---|
 | Hard skin, specks, dirty eyes or hair, an older face | `shift_paint` up, 1.6 to 1.85. 1.75 is the usual value. |
-| Skin smooth like plastic | `sampler_paint` **euler** instead of lcm. Then `shift_paint` lower, towards 1.0. |
+| Moles on skin, dots on a plain wall, specks in dark hair, still there at `shift_paint` 1.75 | ▸ `calm` **0.5**, then **1**. Same seed, so you can compare. |
+| Skin smooth like plastic | `calm` back to 0. Then `sampler_paint` **euler** instead of lcm. Then `shift_paint` lower, towards 1.0. |
 | The pose, face and light held more firmly | `handover` **stage 3** |
 | The big canvas freer to add its own detail | `handover` **stage 1** |
 | Try many seeds quickly | `mode` **study only** |
@@ -248,6 +252,30 @@ picture. When you like a seed, set `mode` back to **paint**: with `h3 grid` the 
 - 1 leaves the model as it came, so a shift from another node stays. Any other value replaces that shift; the two never add up.
 - It needs a scheduler that follows H3's grid (section 9).
 
+**Calm** (under ▸ advanced)
+
+- The shift moves the strokes. What words alone still leave behind after it is small: a mole, a dot on a wall, a speck in dark hair.
+- `calm` tells the model, on strokes 4 to 6, that the picture is noisier than it is, so it invents less fine detail there. The stroke
+  keeps its true length and its true head; only what the model is told changes.
+- **0**: off. **1**: Alex240z's amounts, 0.25, 0.49 and 0.05 of the way to the stroke before. Up to 2.
+
+| Shift 1.75 | Stroke 4 | Stroke 5 | Stroke 6 |
+|---|---|---|---|
+| true noise level, and `calm` 0 | 0.840 | 0.666 | 0.346 |
+| told at `calm` 0.5 | 0.852 | 0.709 | 0.354 |
+| told at `calm` 1 | 0.863 | 0.751 | 0.362 |
+| told at `calm` 2 | 0.886 | 0.837 | 0.378 |
+
+- It goes by stage, in both passes, so the amounts are right at every `handover`, scheduler and step count. At `handover` stage 1 and 2
+  the study does not change, only the painting. Strokes 1 to 3 are never touched on the six strokes; with more steps, or with a sampler
+  that looks between the strokes, it fades in over stage 3.
+- Made for words only. With a picture in the conditioning (T2I, Edit) leave it at 0.
+- 0 leaves the model as it came: a `calm` already on it (from ImageStudy, with `handover` off here) stays. Any other value replaces it.
+- Use it in place of the lying sigmas of H3-ImageSigmaFix: that node counts strokes from where the sampler starts, and the painting
+  starts at the handover, so its amounts would land on other strokes. With both on (its heads locked, as it opens), our node stops and
+  says so.
+- No picture has been judged with it yet (section 11).
+
 **Noise put back**
 
 - Only some samplers put noise back: lcm, the ancestral ones, the SDE ones, er_sde, seeds_2, seeds_3, sa_solver. For those the field is
@@ -265,6 +293,7 @@ picture. When you like a seed, set `mode` back to **paint**: with `h3 grid` the 
 | `head_rule` | core, by stage | Which of H3's six output heads a stroke uses. **core**: ComfyUI's own choice. **by stage**: each stroke takes the heads of the stages it passes through, by its share in each. With euler on `h3 grid` both give the same picture. |
 | `rho` | 0 to 1 | Corrects the share of the lifted study where the upscaler and the VAE disagree most. **0: off.** Above 0, wire `vae`. |
 | `w_min`, `w_max` | 0 to 1 | Weakest and strongest correction inside `rho`'s share. Grey at `rho` 0. `w_min` must not be above `w_max`. |
+| `calm` | 0 to 2 | Strokes 4 to 6 told a noisier level than the true one: fewer moles and specks (above). **0: off.** |
 
 The fold says when something inside is not at its default: `▸ advanced · 2 changed`.
 
@@ -302,19 +331,20 @@ In API workflows four names differ: `noise_paint` is `lcm_noise`, `scheduler_pai
 
 | Field | What it does |
 |---|---|
-| `handover` | As in the sampler. **off**: everything passes through on `shift_paint`, for one canvas. |
+| `handover` | As in the sampler. **off**: everything passes through on `shift_paint` and `calm`, for one canvas. |
 | `noise_seed` | The study's seed. Your sampler has its own. |
 | `sampler_study`, `shift_study`, `noise_study` | As in the sampler. |
 | `shift_paint` | The shift your sampler paints on. It is put on the `model` output. |
 | ▸ `upscaler_model`, `study_mp`, `rho`, `w_min`, `w_max` | As in the sampler. |
 | ▸ `scheduler`, `steps` | For the study and for the `sigmas` output. KSampler has its own. |
+| ▸ `calm` | As in the sampler. It is put on the `model` output too, so any sampler paints with it. |
 
 - The painting's sampler, seed and noise are set on your sampler, so this node has no `sampler_paint`, `noise_paint` or `head_rule`.
 - Inputs `model`, `positive`, `latent`, `positive_study`, `sampler_for_study`, `study_in`, `vae`: as in the sampler.
 
 | Output | Goes to |
 |---|---|
-| `model` | KSampler `model`, or a guider's. On the painting's shift, and it starts any sampler at the handover. |
+| `model` | KSampler `model`, or a guider's. On the painting's shift and `calm`, and it starts any sampler at the handover. |
 | `positive` | KSampler `positive`. Unchanged. |
 | `latent` | KSampler `latent_image`. The lifted study on the final canvas. |
 | `sigmas` | SamplerCustomAdvanced `sigmas`. The remaining strokes. KSampler does not need it. |
@@ -327,13 +357,14 @@ In API workflows four names differ: `noise_paint` is `lcm_noise`, `scheduler_pai
 
 ## 8. Luna-H3-ImageConditioning, what these nodes need from it
 
-| `mode` | What it does | `shift_study`, `shift_paint` |
-|---|---|---|
-| **Text only** | The prompt alone. | 1.75 |
-| T2I | The prompt with a black picture in front on the first strokes (`start` 0, `end` 0.25 is strokes 1 and 2). | Start at 1. |
-| Edit | The wired pictures, with the VAE, on every stroke. | Start at 1. |
+| `mode` | What it does | `shift_study`, `shift_paint` | `calm` |
+|---|---|---|---|
+| **Text only** | The prompt alone. | 1.75 | 0, or up to 1 |
+| T2I | The prompt with a black picture in front on the first strokes (`start` 0, `end` 0.25 is strokes 1 and 2). | Start at 1. | 0 |
+| Edit | The wired pictures, with the VAE, on every stroke. | Start at 1. | 0 |
 
-- The fault the shift mends belongs to words alone, so with a picture in the conditioning start with both shifts at 1.
+- The fault the shift and `calm` mend belongs to words alone, so with a picture in the conditioning start with both shifts at 1 and
+  `calm` at 0.
 - In Edit give another seed than the one that painted the reference at the same size, or the picture breaks.
 
 ---
@@ -365,6 +396,8 @@ painting 3360x5024 (16.9 MP): euler, ...                               the paint
   0.9325 h3, 0.8400 h4, 0.6662 h5, 0.3458 h6                           its strokes
 ```
 
+- With `calm` on, each pass has one more line: `calm 1.00: no stroke of this pass` under the study, and
+  `calm 1.00: 0.8400 told 0.8631, 0.6662 told 0.7513, 0.3458 told 0.3619` under the painting: the true level, and what the model is told.
 - `h1` to `h6` are H3's six heads. One head per stroke is right. `h3+h4` means a stroke runs over two stages.
 - Two different numbers after `sigma` are normal when `shift_study` and `shift_paint` differ.
 - The same text is in ComfyUI's console, marked `[Luna-H3-Image]`.
@@ -382,9 +415,10 @@ painting 3360x5024 (16.9 MP): euler, ...                               the paint
   - lcm on both passes with `shift_paint` 1.75: smooth like plastic, no skin texture.
   - `study_mp` 4, 6, 8 and 16 were tried for a 16 MP picture; 8 was kept.
 - Checked by tests on a small CPU model: both nodes give the same picture; the study is the same for every final size; every stroke gets
-  one head at every handover; handover off is ComfyUI's own sampler, bit for bit.
+  one head at every handover; handover off is ComfyUI's own sampler, bit for bit; `calm` tells each stroke Alex240z's amount at every
+  handover and under both head rules, and at 0 the picture is the one without the dial, bit for bit.
 
-Not tested yet: Edit with a study, finals other than about 16 MP, `rho` above 0, a LoRA, a picture from another model (VAE Encode) in
+Not tested yet: `calm` above 0 on a real picture, Edit with a study, finals other than about 16 MP, `rho` above 0, a LoRA, a picture from another model (VAE Encode) in
 `study_in`. Three pictures were painted in T2I. Only one seed was used.
 
 ---
@@ -411,13 +445,17 @@ Not tested yet: Edit with a study, finals other than about 16 MP, `rho` above 0,
 | `the study has no stroke before stage N`, `the painting has no stroke after stage N` | Too few steps for that handover. Use `h3 grid`, or 6 steps. |
 | `this sampler reported no prediction` | Choose another `sampler_study`. |
 | `head_rule 'by stage' cannot reach the model's final layer` | Set `head_rule` to core. |
+| `calm cannot reach the model's final layer` | Another node patches the model's output layer (H3-ImageSigmaFix with its lies on does). Set `calm` to 0, or remove that node. |
+| `Take calm off this model` | The model carries `calm` from a Luna-H3-ImageStudy before it, and another node patches the output layer. Remove one of the two. |
+| `calm is for H3 Image's six strokes` | The checkpoint has another number of strokes. Set `calm` to 0. |
 | The readout says `one canvas` and you wanted a study | The final is not larger than the study. Lower `study_mp` or raise the size. |
 
 ---
 
 ## Credits
 
-- The shift of H3 Image's own grid: the idea of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix). The code is ours.
+- The shift of H3 Image's own grid, and `calm` (the per-step lying sigmas and their amounts): the ideas of Alex240z's
+  [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix). The code is ours.
 - The latent upscaler: [LBH-123-AI](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler).
 - The lift: the SelfLift paper, arXiv:2609.02036.
 - The black picture of the T2I mode: Kijai's "text with empty image", from [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (see `THIRD_PARTY_NOTICES.md`).

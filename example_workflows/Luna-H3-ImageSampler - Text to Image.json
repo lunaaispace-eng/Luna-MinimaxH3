@@ -286,7 +286,8 @@
         "core",
         0.0,
         0.5,
-        1.0
+        1.0,
+        0.0
       ],
       "widgets_values_named": {
         "mode": "paint",
@@ -405,7 +406,7 @@
       ],
       "size": [
         630,
-        405
+        445
       ],
       "flags": {},
       "order": 99,
@@ -414,7 +415,7 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "## Text to Image\n\n**Pick your files, press Queue.** It paints the woman at the window, 5472x3072 (16 MP, 16:9).\n\n| Loader | File |\n|---|---|\n| Load Diffusion Model | `minimax_h3_image_pruned_int8_convrot` |\n| Load CLIP | `qwen3vl_32b_minimax_h3_int8_convrot` |\n| Load VAE | `minimax_h3_image_vae_fp16` |\n| ▸ advanced, `upscaler_model` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16` |\n\nAnother picture: change `noise_seed`. Another shape: `width` and `height`.\nEvery field: `docs/Luna-H3-Image.md`.\n\nA red loader only means the file sits under another name or folder on your PC: pick it once.\nWhere to download each file: `example_workflows/README.md`.\n"
+        "## Text to Image\n\n**Pick your files, press Queue.** It paints the woman at the window, 5472x3072 (16 MP, 16:9).\n\n| Loader | File |\n|---|---|\n| Load Diffusion Model | `minimax_h3_image_pruned_int8_convrot` |\n| Load CLIP | `qwen3vl_32b_minimax_h3_int8_convrot` |\n| Load VAE | `minimax_h3_image_vae_fp16` |\n| ▸ advanced, `upscaler_model` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16` |\n\nAnother picture: change `noise_seed`. Another shape: `width` and `height`.\n\nMoles on skin, dots on a wall, specks in dark hair: ▸ advanced, `calm` 0.5, then 1, on the same seed. Skin too smooth: back to 0.\n\nEvery field: `docs/Luna-H3-Image.md`.\n\nA red loader only means the file sits under another name or folder on your PC: pick it once.\nWhere to download each file: `example_workflows/README.md`.\n"
       ],
       "color": "#af3535",
       "bgcolor": "#070707"
@@ -486,7 +487,7 @@
         -660,
         2,
         670,
-        490
+        530
       ],
       "color": "#a1309b",
       "font_size": 24,
