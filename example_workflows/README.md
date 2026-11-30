@@ -27,7 +27,8 @@ latent -> VAEDecode (H3 Image VAE) -> SaveImage
 ```
 
 - Text only; euler and shift 1.75 on both passes, `h3 grid`, handover stage 2, study 8 MP, `calm` 0.
-- `calm` (▸ advanced) is for moles and dots the shift leaves: try 0.5, then 1, on the same seed.
+- Moles, grain or an older face: first take the skin and texture words out of the prompt; H3 Image paints every word. Then `calm` (▸ advanced)
+  0.5, on the same seed: it cleans the skin and takes detail from the rest.
 - Every field: [docs/Luna-H3-Image.md](../docs/Luna-H3-Image.md).
 
 ## Text to Image with KSampler

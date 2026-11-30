@@ -65,7 +65,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - **Luna-H3-ImageSampler**: MiniMax H3 Image on two canvases. A small study (`study_mp`, 8 MP) decides light, layout and the
   person, the learned H3 latent upscaler lifts it, and the painting finishes it at full size. `handover` is the stage where one
   becomes the other; `off` paints one canvas. Each pass has its sampler, shift and noise; the readout shows every stroke. `calm`
-  (off by default) is for moles and specks: strokes 4 to 6 are told a noisier level. `study only` finishes the small picture. The
+  (off by default) is for moles and specks: strokes 4 to 6 are told a noisier level; it takes detail from the rest, so look at
+  **[the words first](docs/Luna-H3-Image.md#5-what-to-change-when)**: H3 Image paints every one. `study only` finishes the small picture. The
   study has the same size for every final size of a shape. A fresh node opens on the settings we kept.
   **[Guide: how to set it](docs/Luna-H3-Image.md#2-luna-h3-imagesampler-step-by-step)**
 - **Luna-H3-ImageStudy**: The same study and lift for any sampler. Wire its model, positive and latent into KSampler (6 steps,

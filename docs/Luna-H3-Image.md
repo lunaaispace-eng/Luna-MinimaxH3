@@ -87,7 +87,7 @@ Open **▸ advanced**:
 | `steps_paint` | 6 (h3 grid ignores it) | 6 |
 | `head_rule` | **core** | core |
 | `rho`, `w_min`, `w_max` | **0**, 0.5, 1 | 0, 0.5, 1 |
-| `calm` | **0** first. Moles or specks left: 0.5, then 1 (section 6) | 0 |
+| `calm` | **0**. Moles or specks left: the words first (section 5), then 0.5 | 0 |
 
 ### Step 4. Queue and read the readout
 
@@ -138,7 +138,7 @@ Luna-H3-ImageConditioning ── positive ───┤
 | ▸ `study_mp` | **8** for a 16 MP picture | 8 |
 | ▸ `scheduler`, `steps` | **h3 grid**, 6 (h3 grid ignores it) | h3 grid, 6 |
 | ▸ `rho`, `w_min`, `w_max` | **0**, 0.5, 1 | 0, 0.5, 1 |
-| ▸ `calm` | **0** first. Moles or specks left: 0.5, then 1. It goes with the model to your sampler | 0 |
+| ▸ `calm` | **0**. Moles or specks left: the words first (section 5), then 0.5. It goes with the model to your sampler | 0 |
 
 ### Step 3. Set KSampler
 
@@ -187,10 +187,24 @@ Luna-H3-ImageConditioning ── positive ───┤
 
 ## 5. What to change when
 
+**First the words.** H3 Image is extremely literal: it paints every word, and a word about texture is an order. "A fine natural grain" comes out as
+grain, "one small mole" as moles, "visible pores" as an older, rougher face, "a low door" as a door for a cat. No dial takes out what the
+words ask for.
+
+- **Take the word out.** Do not deny it: a word after "no" or "without" is painted too.
+- **Skin by its tone and the light on it**: "warm ivory skin, the window light lying softly on the cheek". Not its grain, its pores, its softness
+  or its perfection; smooth and flawless paint plastic.
+- **Say each thing once**, as it looks. What is said twice grows.
+- **One job for a small figure.** "Shoppers choosing produce, a boy carrying a crate" gave one boy both jobs, and an arm too many. The crowd
+  goes in one sentence.
+- If a language model writes your prompt, read what it wrote: it likes to add these words.
+
+Then the dials, on a fixed seed, so you can compare.
+
 | You see, or you want | Change |
 |---|---|
-| Hard skin, specks, dirty eyes or hair, an older face | `shift_paint` up, 1.6 to 1.85. 1.75 is the usual value. |
-| Moles on skin, dots on a plain wall, specks in dark hair, still there at `shift_paint` 1.75 | ▸ `calm` **0.5**, then **1**. Same seed, so you can compare. |
+| Hard skin, specks, dirty eyes or hair, an older face | The words. Then `shift_paint` up, 1.6 to 1.85. 1.75 is the usual value. |
+| Moles on skin, dots on a plain wall, specks in dark hair, with none of it in the words, at `shift_paint` 1.75 | ▸ `calm` **0.5**. It cleans the skin and takes fine detail from the rest of the picture (section 6). |
 | Skin smooth like plastic | `calm` back to 0. Then `sampler_paint` **euler** instead of lcm. Then `shift_paint` lower, towards 1.0. |
 | The pose, face and light held more firmly | `handover` **stage 3** |
 | The big canvas freer to add its own detail | `handover` **stage 1** |
@@ -274,7 +288,9 @@ picture. When you like a seed, set `mode` back to **paint**: with `h3 grid` the 
 - Use it in place of the lying sigmas of H3-ImageSigmaFix: that node counts strokes from where the sampler starts, and the painting
   starts at the handover, so its amounts would land on other strokes. With both on (its heads locked, as it opens), our node stops and
   says so.
-- No picture has been judged with it yet (section 11).
+- **Its price:** it repairs the skin and lowers the detail of everything else, cloth, hair and the place. Judged on real pictures on
+  2026-11-30. Alex240z's advice is a lower shift when it is on, or less of it; we have not tried that yet.
+- It does not take out what the words ask for (section 5).
 
 **Noise put back**
 
@@ -361,11 +377,14 @@ In API workflows four names differ: `noise_paint` is `lcm_noise`, `scheduler_pai
 |---|---|---|---|
 | **Text only** | The prompt alone. | 1.75 | 0, or up to 1 |
 | T2I | The prompt with a black picture in front on the first strokes (`start` 0, `end` 0.25 is strokes 1 and 2). | Start at 1. | 0 |
-| Edit | The wired pictures, with the VAE, on every stroke. | Start at 1. | 0 |
+| Edit | The wired pictures, with the VAE, on every stroke. | 1.75 (section 11). | 0 |
 
-- The fault the shift and `calm` mend belongs to words alone, so with a picture in the conditioning start with both shifts at 1 and
-  `calm` at 0.
-- In Edit give another seed than the one that painted the reference at the same size, or the picture breaks.
+- The fault the shift and `calm` mend belongs to words alone. In T2I start with both shifts at 1; in Edit 1.75 painted clean. `calm` stays at 0
+  with a picture.
+- In Edit give another seed than the one that painted the reference at the same size, or the picture breaks: hard outlines, cracked skin.
+- When an edit is fed back as the next edit's picture, its color drifts a step towards pink each time. ComfyUI's Color Transfer (`mkl_lab`, the
+  picture before as `image_ref`) held it over five pictures. Never describe the face of a person who is on a reference picture: the words are
+  painted on top of it.
 
 ---
 
@@ -418,8 +437,16 @@ painting 3360x5024 (16.9 MP): euler, ...                               the paint
   one head at every handover; handover off is ComfyUI's own sampler, bit for bit; `calm` tells each stroke Alex240z's amount at every
   handover and under both head rules, and at 0 the picture is the one without the dial, bit for bit.
 
-Not tested yet: `calm` above 0 on a real picture, Edit with a study, finals other than about 16 MP, `rho` above 0, a LoRA, a picture from another model (VAE Encode) in
-`study_in`. Three pictures were painted in T2I. Only one seed was used.
+- Painted 2026-11-30, 5024 x 3360, with the settings of section 2:
+  - **The words.** One portrait prompt with "a fine natural grain, soft down along the jaw, one small mole": eight pictures, eight seeds, `calm` 0,
+    0.5 and 1, crusty skin in all eight. The same prompt with "her ivory skin is alive" in its place: four pictures on one other seed, `calm` 1,
+    clean. The two groups do not share a seed.
+  - **Edit with a study.** The last picture and one or two references (a person's sheet, an empty room), `handover` stage 2, shift 1.75 on both
+    passes, `calm` 0, a new seed each time: the same woman, the same room and clean skin over five pictures, once with the camera turned around.
+    What an edit had changed in the room, a door left open, fell back to the room's reference.
+
+Not tested yet: `calm` against 0 on one seed, `calm` with a lower shift, finals other than about 16 MP, `rho` above 0, a LoRA, a picture from another model (VAE Encode) in
+`study_in`. Three pictures were painted in T2I. On 2026-11-29 only one seed was used.
 
 ---
 
