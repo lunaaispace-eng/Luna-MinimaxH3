@@ -1,0 +1,944 @@
+{
+  "id": "e2c1e466-7e71-43ba-9191-1b1dacca7579",
+  "revision": 0,
+  "last_node_id": 12,
+  "last_link_id": 13,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        50,
+        65
+      ],
+      "size": [
+        450,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "minimax_h3_image_pruned_int8_convrot.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_image_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 2,
+      "type": "CLIPLoader",
+      "pos": [
+        50,
+        207
+      ],
+      "size": [
+        450,
+        106
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 3,
+      "type": "VAELoader",
+      "pos": [
+        50,
+        373
+      ],
+      "size": [
+        450,
+        58
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            10
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "minimax_h3_image_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_image_vae_fp16.safetensors"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 4,
+      "type": "Luna-H3-ImageConditioning",
+      "pos": [
+        1120,
+        65
+      ],
+      "size": [
+        460,
+        700
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 1
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "info",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-ImageConditioning"
+      },
+      "widgets_values": [
+        "Text only",
+        "A photograph of a young woman, 26 years old, standing at an open wooden window in an old stone house by the sea, seen from the waist up in the right third of the frame, her body toward the window at screen-left and her face turned three-quarter toward the camera, as if she has just heard someone come in. Morning light enters through the window at screen-left and falls soft across her face, throat and shoulder; the side of her face at screen-right passes slowly into a warm shade where her cheek and hair are still easy to see. She has an oval face, straight dark brows, brown eyes, fair skin with a little color in the cheeks, and dark brown wavy hair loosely tied back, a few strands moved by the air. She wears a cream linen shirt with the sleeves rolled to the elbow. One hand rests on the window sill; her other arm hangs easily at her side. Her lips are closed and one corner of her mouth is about to smile. Beyond the window, soft and bright, a calm blue bay with one white sail. Inside, a pale lime-washed wall, and on the sill a small clay pot of rosemary. Cream, pale stone, sea blue, dark brown.",
+        5472,
+        3072,
+        0.0,
+        0.25
+      ],
+      "widgets_values_named": {
+        "mode": "Text only",
+        "prompt": "A photograph of a young woman, 26 years old, standing at an open wooden window in an old stone house by the sea, seen from the waist up in the right third of the frame, her body toward the window at screen-left and her face turned three-quarter toward the camera, as if she has just heard someone come in. Morning light enters through the window at screen-left and falls soft across her face, throat and shoulder; the side of her face at screen-right passes slowly into a warm shade where her cheek and hair are still easy to see. She has an oval face, straight dark brows, brown eyes, fair skin with a little color in the cheeks, and dark brown wavy hair loosely tied back, a few strands moved by the air. She wears a cream linen shirt with the sleeves rolled to the elbow. One hand rests on the window sill; her other arm hangs easily at her side. Her lips are closed and one corner of her mouth is about to smile. Beyond the window, soft and bright, a calm blue bay with one white sail. Inside, a pale lime-washed wall, and on the sill a small clay pot of rosemary. Cream, pale stone, sea blue, dark brown.",
+        "width": 5472,
+        "height": 3072,
+        "start": 0.0,
+        "end": 0.25
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 5,
+      "type": "Luna-H3-ImageStudy",
+      "pos": [
+        1640,
+        65
+      ],
+      "size": [
+        500,
+        700
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 13
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 3
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 4
+        },
+        {
+          "name": "positive_study",
+          "shape": 7,
+          "type": "CONDITIONING",
+          "link": null
+        },
+        {
+          "name": "sampler_for_study",
+          "shape": 7,
+          "type": "SAMPLER",
+          "link": null
+        },
+        {
+          "name": "study_in",
+          "shape": 7,
+          "type": "LATENT",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            5
+          ]
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            6,
+            7
+          ]
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            8
+          ]
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "links": null
+        },
+        {
+          "name": "study",
+          "type": "LATENT",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-ImageStudy"
+      },
+      "widgets_values": [
+        "stage 2",
+        999,
+        "fixed",
+        "euler",
+        1.75,
+        1.0,
+        1.75,
+        "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        8.0,
+        "simple",
+        6,
+        0.0,
+        0.5,
+        1.0
+      ],
+      "widgets_values_named": {
+        "handover": "stage 2",
+        "noise_seed": 999,
+        "control_after_generate": "fixed",
+        "sampler_study": "euler",
+        "shift_study": 1.75,
+        "noise_study": 1.0,
+        "shift_paint": 1.75,
+        "upscaler_model": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        "study_mp": 8.0,
+        "scheduler": "simple",
+        "steps": 6,
+        "rho": 0.0,
+        "w_min": 0.5,
+        "w_max": 1.0
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 6,
+      "type": "KSampler",
+      "pos": [
+        2200,
+        65
+      ],
+      "size": [
+        360,
+        262
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 5
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 6
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 7
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            9
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSampler"
+      },
+      "widgets_values": [
+        1000,
+        "fixed",
+        6,
+        1.0,
+        "euler_ancestral",
+        "simple",
+        1.0
+      ],
+      "widgets_values_named": {
+        "seed": 1000,
+        "control_after_generate": "fixed",
+        "steps": 6,
+        "cfg": 1.0,
+        "sampler_name": "euler_ancestral",
+        "scheduler": "simple",
+        "denoise": 1.0
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 7,
+      "type": "VAEDecode",
+      "pos": [
+        2620,
+        65
+      ],
+      "size": [
+        230,
+        46
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 9
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": [],
+      "widgets_values_named": {},
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 8,
+      "type": "SaveImage",
+      "pos": [
+        2910,
+        65
+      ],
+      "size": [
+        1100,
+        830
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Luna_H3_ImageStudy"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "Luna_H3_ImageStudy"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 9,
+      "type": "MiniMaxLowVRAMAttention",
+      "pos": [
+        580,
+        65
+      ],
+      "size": [
+        450,
+        58
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 4,
+      "inputs": [
+        {
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "localized_name": "head_chunks",
+          "name": "head_chunks",
+          "type": "INT",
+          "widget": {
+            "name": "head_chunks"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            12
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxLowVRAMAttention"
+      },
+      "widgets_values": [
+        2
+      ],
+      "widgets_values_named": {
+        "head_chunks": 2
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 10,
+      "type": "BlockSparseAttention",
+      "pos": [
+        580,
+        183
+      ],
+      "size": [
+        450,
+        274
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 4,
+      "inputs": [
+        {
+          "label": "model",
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": 12
+        },
+        {
+          "label": "selection",
+          "localized_name": "method",
+          "name": "selection",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "selection"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "tau",
+          "name": "selection.tau",
+          "type": "FLOAT",
+          "widget": {
+            "name": "selection.tau"
+          },
+          "link": null
+        },
+        {
+          "label": "start_percent",
+          "localized_name": "start_percent",
+          "name": "start_percent",
+          "type": "FLOAT",
+          "widget": {
+            "name": "start_percent"
+          },
+          "link": null
+        },
+        {
+          "label": "end_percent",
+          "localized_name": "end_percent",
+          "name": "end_percent",
+          "type": "FLOAT",
+          "widget": {
+            "name": "end_percent"
+          },
+          "link": null
+        },
+        {
+          "label": "dense_blocks",
+          "localized_name": "dense_blocks",
+          "name": "dense_blocks",
+          "type": "STRING",
+          "widget": {
+            "name": "dense_blocks"
+          },
+          "link": null
+        },
+        {
+          "label": "min_tokens",
+          "localized_name": "min_tokens",
+          "name": "min_tokens",
+          "type": "INT",
+          "widget": {
+            "name": "min_tokens"
+          },
+          "link": null
+        },
+        {
+          "label": "extra_tokens",
+          "localized_name": "extra_tokens",
+          "name": "extra_tokens",
+          "type": "INT",
+          "widget": {
+            "name": "extra_tokens"
+          },
+          "link": null
+        },
+        {
+          "label": "sink_conditioning",
+          "localized_name": "sink_conditioning",
+          "name": "sink_conditioning",
+          "type": "COMBO",
+          "widget": {
+            "name": "sink_conditioning"
+          },
+          "link": null
+        },
+        {
+          "label": "verbose",
+          "localized_name": "verbose",
+          "name": "verbose",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "verbose"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "model",
+          "localized_name": "model",
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            13
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BlockSparseAttention"
+      },
+      "widgets_values": [
+        "sol-attn",
+        1.3,
+        0.2,
+        1,
+        "",
+        12288,
+        256,
+        "exact_kv_and_rows",
+        false
+      ],
+      "widgets_values_named": {
+        "selection": "sol-attn",
+        "selection.tau": 1.3,
+        "start_percent": 0.2,
+        "end_percent": 1,
+        "dense_blocks": "",
+        "min_tokens": 12288,
+        "extra_tokens": 256,
+        "sink_conditioning": "exact_kv_and_rows",
+        "verbose": false
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 11,
+      "type": "MarkdownNote",
+      "pos": [
+        -800,
+        65
+      ],
+      "size": [
+        800,
+        1290
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "# Luna-H3-ImageStudy: the guide\n\n**What it does.** MiniMax H3 Image paints in six strokes. Luna-H3-ImageStudy runs the first ones on a small canvas (the study), enlarges it, and hands it to **your own sampler**, which paints the rest at full size. Here your sampler is KSampler.\n\n## 1. Pick your files, press Queue\n\n| Loader | File |\n|---|---|\n| Load Diffusion Model | `minimax_h3_image_pruned_int8_convrot` |\n| Load CLIP | `qwen3vl_32b_minimax_h3_int8_convrot` |\n| Load VAE | `minimax_h3_image_vae_fp16` |\n| ImageStudy ▸ advanced, `upscaler_model` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16` |\n\nIt paints 5472x3072 (16 MP). A red loader only means the file sits under another name or folder: pick it once.\n\n## 2. How the two nodes are set\n\n**Luna-H3-ImageStudy**\n\n| Field | Set to |\n|---|---|\n| `handover` | **stage 2**: 2 strokes on the study, 4 on the painting |\n| `noise_seed` | the study's seed: light, layout, pose, the person. Keep it **fixed** |\n| `sampler_study`, `shift_study` | **euler**, **1.75** |\n| `shift_paint` | **1.75**, goes with the model to your sampler |\n| ▸ `study_mp` | **8** for a 16 MP picture. The final must be larger than the study |\n| ▸ `scheduler`, `steps` | **simple**, **6** |\n\n**KSampler**\n\n| Field | Set to |\n|---|---|\n| `steps`, `cfg`, `denoise` | **6, 1, 1**. Leave them: it starts at the handover by itself |\n| `scheduler` | **simple** |\n| `sampler_name` | **euler_ancestral** (here) or **euler** |\n| `seed` | the painting's seed |\n\n`negative` takes the same `positive`: at cfg 1 it is never read.\n\n## 3. What to change when\n\n| You want | Change |\n|---|---|\n| The same woman, painted again | KSampler `seed` only: the study is kept, only the painting runs |\n| Another picture | `noise_seed` |\n| Hard skin, specks | `shift_paint` up, to 1.85 |\n| Skin too smooth | `shift_paint` down, to 1.5 |\n| Pose and face held more firmly | `handover` stage 3 |\n| Another shape | `width`, `height` (multiples of 32) |\n| No study, to compare | `handover` off |\n\n## 4. Another sampler\n\n**Any sampler node works**: wire `model`, `positive` and `latent` from Luna-H3-ImageStudy into it, the way KSampler is wired.\n**SamplerCustomAdvanced**: `model` and `positive` into BasicGuider, `latent` into `latent_image`, and the `sigmas` output into `sigmas`.\n\nEvery field: `docs/Luna-H3-Image.md` in the pack.\n"
+      ],
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 12,
+      "type": "MarkdownNote",
+      "pos": [
+        580,
+        517
+      ],
+      "size": [
+        450,
+        378
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "## Use when needed. Both are OFF\n\nSwitch one on: click the node, then **Ctrl+B**. Ctrl+B again switches it off.\n\n**MiniMax H3 Low VRAM Attention**: use it when you run out of VRAM. The picture is as good, not the same pixel for pixel, and the run is slower (36 s instead of 27 s). Still too much: raise `head_chunks` to 4.\n\n**Model Sparse Attention (sol-attn)**: use it when a picture larger than this one is too slow. At this size it gained no time (31 s), and it changed the eyes and the hair for the worse close up. Look at them before you keep it.\n\nMeasured at 5472x3072 on an RTX 4090. Low VRAM goes before sol-attn when both are on.\nNeeds ComfyUI-KJNodes for the first one; without it, delete that node and wire around it.\n"
+      ],
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      4,
+      0,
+      "CLIP"
+    ],
+    [
+      3,
+      4,
+      0,
+      5,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      4,
+      4,
+      1,
+      5,
+      2,
+      "LATENT"
+    ],
+    [
+      5,
+      5,
+      0,
+      6,
+      0,
+      "MODEL"
+    ],
+    [
+      6,
+      5,
+      1,
+      6,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      7,
+      5,
+      1,
+      6,
+      2,
+      "CONDITIONING"
+    ],
+    [
+      8,
+      5,
+      2,
+      6,
+      3,
+      "LATENT"
+    ],
+    [
+      9,
+      6,
+      0,
+      7,
+      0,
+      "LATENT"
+    ],
+    [
+      10,
+      3,
+      0,
+      7,
+      1,
+      "VAE"
+    ],
+    [
+      11,
+      7,
+      0,
+      8,
+      0,
+      "IMAGE"
+    ],
+    [
+      2,
+      1,
+      0,
+      9,
+      0,
+      "MODEL"
+    ],
+    [
+      12,
+      9,
+      0,
+      10,
+      0,
+      "MODEL"
+    ],
+    [
+      13,
+      10,
+      0,
+      5,
+      0,
+      "MODEL"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Read me first",
+      "bounding": [
+        -820,
+        2,
+        840,
+        1373
+      ],
+      "color": "#a1309b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "1 · Models",
+      "bounding": [
+        30,
+        2,
+        490,
+        913
+      ],
+      "color": "#b06634",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "USE WHEN NEEDED · VRAM and speed (off)",
+      "bounding": [
+        560,
+        2,
+        490,
+        913
+      ],
+      "color": "#b58b2a",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "2 · Prompt and size",
+      "bounding": [
+        1100,
+        2,
+        500,
+        913
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "3 · Study",
+      "bounding": [
+        1620,
+        2,
+        540,
+        913
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 6,
+      "title": "4 · Painting: any sampler",
+      "bounding": [
+        2180,
+        2,
+        400,
+        913
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 7,
+      "title": "5 · Decode",
+      "bounding": [
+        2600,
+        2,
+        270,
+        913
+      ],
+      "color": "#8A8",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 8,
+      "title": "6 · Save",
+      "bounding": [
+        2890,
+        2,
+        1140,
+        913
+      ],
+      "color": "#8A8",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.5,
+      "offset": [
+        900,
+        120
+      ]
+    }
+  },
+  "version": 0.4
+}
