@@ -420,3 +420,5 @@ Not tested yet: Edit with a study, finals other than about 16 MP, `rho` above 0,
 - The shift of H3 Image's own grid: the idea of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix). The code is ours.
 - The latent upscaler: [LBH-123-AI](https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler).
 - The lift: the SelfLift paper, arXiv:2609.02036.
+- The black picture of the T2I mode: Kijai's "text with empty image", from [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (see `THIRD_PARTY_NOTICES.md`).
+- The H3 Image model: MiniMax.
