@@ -476,11 +476,13 @@ def learned_latent_lift(z: torch.Tensor, out_hw: tuple[int, int], model_name: st
                 # Reserve working space for several high-grid feature tensors.
                 if isinstance(model, two_d.LatentResizer2D):
                     features, window = model.features, model.window(z.shape[2])
-                    size = torch.empty((), dtype=dtype).element_size()
+                    # 11 feature tensors cover the measured peaks: 4.1, 5.5 and 7.2 GB for 37, 62 and 107 latents of 68x120
+                    # (RTX 4090, 2026-11-30).
+                    size, tensors = torch.empty((), dtype=dtype).element_size(), 11
                 else:
                     features = getattr(getattr(model, "conv_in", None), "out_channels", 512)
-                    window, size = min(z.shape[2], 48), 4
-                activation_bytes = z.shape[0] * features * window * out_hw[0] * out_hw[1] * size * 8
+                    window, size, tensors = min(z.shape[2], 48), 4, 8
+                activation_bytes = z.shape[0] * features * window * out_hw[0] * out_hw[1] * size * tensors
                 mm.free_memory(parameter_bytes + activation_bytes, device)
             model.to(device=device, dtype=dtype)
             with torch.inference_mode():

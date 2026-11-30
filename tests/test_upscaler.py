@@ -201,6 +201,23 @@ class Upscaler2DTests(unittest.TestCase):
             out = model(torch.randn(1, 24, 1, 4, 6), target_size=(1, 7, 8))
         self.assertEqual(out.shape, (1, 24, 1, 7, 8))
 
+    def test_one_frame_reaches_every_convolution_with_standard_strides(self):
+        # A transposed one-frame tensor is "contiguous" with an odd stride on time; cuDNN's depthwise Conv3d reads outside
+        # it and ComfyUI dies (2026-11-30). The CPU does not mind, so the strides themselves are checked.
+        model = small_2d()
+        seen = []
+        for module in model.modules():
+            if isinstance(module, (torch.nn.Conv2d, torch.nn.Conv3d)):
+                module.register_forward_pre_hook(lambda m, args: seen.append((type(m).__name__, args[0])))
+        odd = torch.randn(1, 1, 24, 4, 6).movedim(2, 1)
+        self.assertNotEqual(odd.stride(), torch.empty(odd.shape).stride())
+        for x in (odd, torch.randn(2, 24, 3, 4, 6)):
+            with torch.inference_mode():
+                seen.append(("output", model(x, target_size=(x.shape[2], 6, 9))))
+        self.assertIn("Conv3d", {name for name, _ in seen})
+        for name, tensor in seen:
+            self.assertEqual(tensor.stride(), torch.empty(tensor.shape).stride(), name)
+
     def test_sharpness_is_heard_and_held_to_its_levels(self):
         x = torch.randn(1, 24, 2, 4, 4)
         model = small_2d()

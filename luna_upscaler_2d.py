@@ -48,6 +48,17 @@ TEMPORAL_EVERY = 2                   # fixed by the training; the shared blocks 
 CHUNK = 32                           # latent frames written per piece of a long clip
 
 
+def _plain(x):
+    """A copy with the standard strides on every axis, the axes of size 1 too.
+
+    A one-frame clip that comes out of a transpose keeps an odd stride on its time axis. PyTorch calls such a tensor
+    contiguous, so `.contiguous()` leaves it, and cuDNN's depthwise Conv3d then reads outside it: an illegal memory access
+    that ends ComfyUI (MEASURED 2026-11-30, RTX 4090, torch 2.9.1+cu130, cuDNN 9.12; correct with standard strides, and at
+    two frames or more). A clip of several frames is copied inside the convolution anyway.
+    """
+    return x.clone(memory_format=torch.contiguous_format)
+
+
 def _norm(channels):
     return nn.GroupNorm(32, channels)
 
@@ -102,7 +113,7 @@ class TemporalConv2D(nn.Module):
         self.pwconv = nn.Conv3d(channels, channels, 1)
 
     def forward(self, x, batch):
-        h = F.silu(self.norm(x)).unflatten(0, (batch, -1)).movedim(2, 1)  # [B*T, C, H, W] -> [B, C, T, H, W]
+        h = _plain(F.silu(self.norm(x)).unflatten(0, (batch, -1)).movedim(2, 1))  # [B*T, C, H, W] -> [B, C, T, H, W]
         return x + self.pwconv(self.dwconv(h)).movedim(1, 2).flatten(0, 1)
 
 
@@ -167,13 +178,13 @@ class LatentResizer2D(nn.Module):
         batch = x.shape[0]
         net = self.resizer
         emb = net.embed(size[0] / x.shape[-2], size[1] / x.shape[-1], min(max(1, sharpness), self.sharpness_levels))
-        out = net.conv_in(x.movedim(2, 1).flatten(0, 1))
+        out = net.conv_in(_plain(x.movedim(2, 1).flatten(0, 1)))
         emb = emb.expand(out.shape[0], -1)
         out = self._blocks(net.in_blocks, self.temporal_blocks[0], out, emb, batch)
         out = F.interpolate(out, size=size, mode="bilinear")
         out = self._blocks(net.out_blocks, self.temporal_blocks[1], out, emb, batch)
         out = net.conv_out(F.silu(net.norm_out(out)))
-        return out.unflatten(0, (batch, -1)).movedim(2, 1)
+        return _plain(out.unflatten(0, (batch, -1)).movedim(2, 1))
 
     @staticmethod
     def _blocks(blocks, temporal, out, emb, batch):
