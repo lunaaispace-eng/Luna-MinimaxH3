@@ -15,6 +15,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 |---|---|
 | **Luna-H3-ImageSampler** and **Luna-H3-ImageStudy** (pictures) | **[docs/Luna-H3-Image.md](docs/Luna-H3-Image.md)**: files, wiring, the values to set, every field |
 | **Luna-H3-Sampler** (video) | [Set it up, step by step](#set-it-up-step-by-step) |
+| Working examples | [example_workflows](example_workflows/README.md): text to image, image to video, reference to video |
 
 ## Every node
 
@@ -294,15 +295,13 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 
 ### Example workflows and tools
 
-- `example_workflows/` holds five small workflows (reference to video, image to video, LoRA on pass 1 only, 1 MP and 2 MP to
-  2K), built from ComfyUI core nodes and KJNodes.
-- ComfyUI lists them under Templates › Custom Nodes.
-- The 2K ones need ComfyUI 0.43 nightly (2026-10-28) or newer.
-- Tested 2026-10-29 on an RTX 4090: 166 s from 1 MP, 259 s from 2 MP.
-- **Limit (24 GB card):** the 2K stage is proven only for 5 s clips (124 frames); at 14.4 s it did not finish its first step in
-  12.5 minutes.
+- `example_workflows/` holds three working examples, each with its words and its picture: pick your model files and queue.
+  - **Text to Image**: Luna-H3-ImageSampler, 5472x3072.
+  - **Image to Video** and **Reference to Video**: Luna-H3-Sampler, 5 s at 1344x768 with sound.
+- ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
+- Their picture is in `example_workflows/assets`. At start the pack copies it into ComfyUI's `input` folder if it is not there.
 - Details and credits: `example_workflows/README.md`.
-- `tools/` holds the scripts that build and test these workflows; ComfyUI does not load them.
+- `tools/` holds scripts that build and test workflows; ComfyUI does not load them.
 
 ## Tests
 

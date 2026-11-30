@@ -19,6 +19,9 @@ Luna-H3-Sampler came from the separate Luna-H3-Sampler pack (2026-10-29). Its re
 (GET /luna_sampler/recipes) is registered here at import, because the V1 path has no `on_load`.
 """
 
+import folder_paths
+
+from .example_assets import place_assets as _place_example_assets
 from .h3_canvas import LunaMiniMaxH3Canvas
 from .h3_latent import LunaH3ConcatAVLatent
 from .h3_loop import LunaH3LoopEnd, LunaH3LoopStart
@@ -67,6 +70,7 @@ for _c, _d in ((_LOADER_C, _LOADER_D), (_REFS_C, _REFS_D), (_OUT_C, _OUT_D), (_S
     NODE_DISPLAY_NAME_MAPPINGS.update(_d)
 
 _register_sampler_routes()
+_place_example_assets(folder_paths.get_input_directory())    # the example workflows' pictures
 
 WEB_DIRECTORY = "./web"
 

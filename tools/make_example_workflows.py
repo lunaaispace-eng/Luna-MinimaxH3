@@ -1,4 +1,6 @@
-"""Build the graphs behind example_workflows/ (API format).
+"""The five graphs example_workflows/ held until 2026-11-30 (API format); make_r2v_2k.py uses their parts.
+
+Today's examples are kept as they are in example_workflows/ and are not built by this script.
 
 To UI files (2026-10-29): open ComfyUI, run `await comfyAPI.app.app.loadApiJson(graph, title)` in the page, place
 the nodes, set `noise_seed` to fixed, then save `JSON.stringify(app.rootGraph.serialize())` as

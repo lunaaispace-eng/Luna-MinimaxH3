@@ -1,18 +1,18 @@
 {
   "id": "1620d7be-cea5-4ae2-bd93-82bc4e39d014",
   "revision": 0,
-  "last_node_id": 43,
+  "last_node_id": 44,
   "last_link_id": 20,
   "nodes": [
     {
       "id": 1,
       "type": "UNETLoader",
       "pos": [
-        100,
-        100
+        50,
+        65
       ],
       "size": [
-        270,
+        450,
         82
       ],
       "flags": {},
@@ -49,32 +49,31 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "UNETLoader"
+        "Node name for S&R": "UNETLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
         "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
         "default"
       ],
-      "widgets_values_named": {
-        "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
-        "weight_dtype": "default"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 2,
       "type": "MiniMaxChunkFeedForward",
       "pos": [
-        450,
-        100
+        50,
+        207
       ],
       "size": [
-        316.38046875,
+        450,
         82
       ],
       "flags": {},
@@ -117,32 +116,31 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfyui-kjnodes",
         "ver": "37ca7aff7ed14dde6ba3c0b25713e21c18b28dcb",
-        "Node name for S&R": "MiniMaxChunkFeedForward"
+        "Node name for S&R": "MiniMaxChunkFeedForward",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
         2,
         4096
       ],
-      "widgets_values_named": {
-        "chunks": 2,
-        "seq_threshold": 4096
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 3,
       "type": "CLIPLoader",
       "pos": [
-        100,
-        250
+        50,
+        349
       ],
       "size": [
-        270,
+        450,
         106
       ],
       "flags": {},
@@ -189,34 +187,32 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "CLIPLoader"
+        "Node name for S&R": "CLIPLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
         "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
         "minimax",
         "default"
       ],
-      "widgets_values_named": {
-        "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
-        "type": "minimax",
-        "device": "default"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 4,
       "type": "VAELoader",
       "pos": [
-        100,
-        400
+        50,
+        515
       ],
       "size": [
-        270,
+        450,
         58
       ],
       "flags": {},
@@ -246,30 +242,30 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "VAELoader"
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
         "minimax_h3_video_vae_int8_convrot.safetensors"
       ],
-      "widgets_values_named": {
-        "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 5,
       "type": "VAELoader",
       "pos": [
-        100,
-        500
+        50,
+        633
       ],
       "size": [
-        270,
+        450,
         58
       ],
       "flags": {},
@@ -298,31 +294,31 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "VAELoader"
+        "Node name for S&R": "VAELoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
         "minimax_h3_audio_vae_fp32.safetensors"
       ],
-      "widgets_values_named": {
-        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 10,
       "type": "LoadImage",
       "pos": [
-        100,
-        600
+        560,
+        555
       ],
       "size": [
-        282.798828125,
-        314
+        460,
+        395
       ],
       "flags": {},
       "order": 4,
@@ -364,33 +360,32 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "LoadImage"
+        "Node name for S&R": "LoadImage",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
-        "example.png",
+        "luna_h3_example_woman.jpg",
         "image"
       ],
-      "widgets_values_named": {
-        "image": "example.png",
-        "upload": "image"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 11,
       "type": "MiniMaxH3ReferenceToVideo",
       "pos": [
-        450,
-        250
+        560,
+        65
       ],
       "size": [
-        400,
-        324
+        460,
+        430
       ],
       "flags": {},
       "order": 8,
@@ -517,38 +512,34 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "MiniMaxH3ReferenceToVideo"
+        "Node name for S&R": "MiniMaxH3ReferenceToVideo",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
-        "Cinematic, natural light, shallow depth of field. <Picture 1> stands in a sunlit courtyard and turns toward the camera, then speaks calmly: \"We start again tomorrow.\" A light breeze moves her hair and the leaves behind her. Medium shot, slow push-in. Audio: her voice, soft wind, distant birds.",
-        1920,
-        1088,
+        "<Picture 1> is the woman. She sits at a small table on a terrace above the sea, in the same cream linen shirt, her hair loosely tied back as in the picture. Soft morning light falls from the front onto her face. She lifts a white cup, looks over it into the camera, smiles and says: \"See? I told you it would be worth it.\" Medium close-up, steady camera, the blue bay soft behind her. Audio: her warm, close voice, light wind, waves far below.",
+        1344,
+        768,
         124,
         "match"
       ],
-      "widgets_values_named": {
-        "prompt": "Cinematic, natural light, shallow depth of field. <Picture 1> stands in a sunlit courtyard and turns toward the camera, then speaks calmly: \"We start again tomorrow.\" A light breeze moves her hair and the leaves behind her. Medium shot, slow push-in. Audio: her voice, soft wind, distant birds.",
-        "width": 1920,
-        "height": 1088,
-        "length": 124,
-        "ref_image_size": "match"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 12,
       "type": "ConditioningZeroOut",
       "pos": [
-        450,
-        620
+        1080,
+        65
       ],
       "size": [
-        204.134765625,
+        290,
         26
       ],
       "flags": {},
@@ -573,24 +564,27 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "ConditioningZeroOut"
-      }
+        "Node name for S&R": "ConditioningZeroOut",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 20,
       "type": "KSamplerSelect",
       "pos": [
-        450,
-        700
+        1080,
+        151
       ],
       "size": [
-        270,
+        290,
         58
       ],
       "flags": {},
@@ -618,30 +612,30 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "KSamplerSelect"
+        "Node name for S&R": "KSamplerSelect",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
-        "euler"
+        "lcm"
       ],
-      "widgets_values_named": {
-        "sampler_name": "euler"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 21,
       "type": "KSamplerSelect",
       "pos": [
-        450,
-        800
+        1080,
+        269
       ],
       "size": [
-        270,
+        290,
         58
       ],
       "flags": {},
@@ -669,31 +663,31 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "KSamplerSelect"
+        "Node name for S&R": "KSamplerSelect",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
-        "euler"
+        "er_sde"
       ],
-      "widgets_values_named": {
-        "sampler_name": "euler"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 30,
       "type": "Luna-H3-Sampler",
       "pos": [
-        920,
-        100
+        1400,
+        65
       ],
       "size": [
-        520,
-        798
+        540,
+        885
       ],
       "flags": {},
       "order": 10,
@@ -770,6 +764,20 @@
           "link": null
         },
         {
+          "localized_name": "positive_low",
+          "name": "positive_low",
+          "shape": 7,
+          "type": "CONDITIONING",
+          "link": null
+        },
+        {
+          "localized_name": "negative_low",
+          "name": "negative_low",
+          "shape": 7,
+          "type": "CONDITIONING",
+          "link": null
+        },
+        {
           "localized_name": "lora_low",
           "name": "lora_low",
           "type": "COMBO",
@@ -811,6 +819,15 @@
           "type": "FLOAT",
           "widget": {
             "name": "cfg_low"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "scheduler_low",
+          "name": "scheduler_low",
+          "type": "COMBO",
+          "widget": {
+            "name": "scheduler_low"
           },
           "link": null
         },
@@ -860,11 +877,11 @@
           "link": null
         },
         {
-          "localized_name": "scheduler",
-          "name": "scheduler",
+          "localized_name": "scheduler_high",
+          "name": "scheduler_high",
           "type": "COMBO",
           "widget": {
-            "name": "scheduler"
+            "name": "scheduler_high"
           },
           "link": null
         },
@@ -948,6 +965,16 @@
             "name": "w_max"
           },
           "link": null
+        },
+        {
+          "localized_name": "handover_sigma",
+          "name": "handover_sigma",
+          "shape": 7,
+          "type": "FLOAT",
+          "widget": {
+            "name": "handover_sigma"
+          },
+          "link": null
         }
       ],
       "outputs": [
@@ -968,69 +995,50 @@
         }
       ],
       "properties": {
+        "Node name for S&R": "Luna-H3-Sampler",
         "ue_properties": {
           "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
-        "Node name for S&R": "Luna-H3-Sampler"
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
-        "minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors",
-        0.6,
+        "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors",
+        1,
         12,
-        3,
+        2,
         1,
         "simple",
-        "minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors",
-        0.8,
+        "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
+        1,
         12,
-        3,
+        2,
         1,
         "simple",
-        12,
-        9,
+        6,
+        4,
         1,
-        1111,
+        999,
         "fixed",
         0.5,
-        "minimax_h3_latent_upscaler_3d_fp16.safetensors",
+        "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
         0,
         0.5,
-        1
+        1,
+        0.923077
       ],
-      "widgets_values_named": {
-        "lora_low": "minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors",
-        "strength_low": 0.6,
-        "shift_low": 12,
-        "audio_shift_low": 3,
-        "cfg_low": 1,
-        "lora_high": "minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors",
-        "strength_high": 0.8,
-        "shift_high": 12,
-        "audio_shift_high": 3,
-        "cfg_high": 1,
-        "scheduler": "simple",
-        "total_steps": 12,
-        "transition": 9,
-        "highres_denoise": 1,
-        "noise_seed": 1111,
-        "control_after_generate": "fixed",
-        "lowres_scale": 0.5,
-        "upscaler_model": "minimax_h3_latent_upscaler_3d_fp16.safetensors",
-        "rho": 0,
-        "w_min": 0.5,
-        "w_max": 1
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 40,
       "type": "VAEDecode",
       "pos": [
-        1500,
-        100
+        2000,
+        65
       ],
       "size": [
-        140,
+        250,
         46
       ],
       "flags": {},
@@ -1061,24 +1069,27 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "VAEDecode"
-      }
+        "Node name for S&R": "VAEDecode",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 41,
       "type": "VAEDecodeAudio",
       "pos": [
-        1500,
-        200
+        2000,
+        171
       ],
       "size": [
-        164.2388671875,
+        250,
         46
       ],
       "flags": {},
@@ -1109,25 +1120,28 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "VAEDecodeAudio"
-      }
+        "Node name for S&R": "VAEDecodeAudio",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 42,
       "type": "CreateVideo",
       "pos": [
-        1720,
-        100
+        2310,
+        65
       ],
       "size": [
-        270,
-        150
+        310,
+        174
       ],
       "flags": {},
       "order": 13,
@@ -1176,6 +1190,16 @@
           "link": null
         },
         {
+          "localized_name": "chroma_subsampling",
+          "name": "chroma_subsampling",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "chroma_subsampling"
+          },
+          "link": null
+        },
+        {
           "localized_name": "codec",
           "name": "codec",
           "shape": 7,
@@ -1197,37 +1221,35 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "CreateVideo"
+        "Node name for S&R": "CreateVideo",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
         24,
         "auto",
         "sRGB",
+        "auto",
         "none"
       ],
-      "widgets_values_named": {
-        "fps": 24,
-        "bit_depth": "auto",
-        "color_space": "sRGB",
-        "codec": "none"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
     },
     {
       "id": 43,
       "type": "SaveVideo",
       "pos": [
-        2020,
-        100
+        2650,
+        65
       ],
       "size": [
-        270,
-        106
+        700,
+        885
       ],
       "flags": {},
       "order": 14,
@@ -1265,16 +1287,6 @@
             "name": "format.codec"
           },
           "link": null
-        },
-        {
-          "localized_name": "codec",
-          "name": "codec",
-          "shape": 7,
-          "type": "COMFY_DYNAMICCOMBO_V3",
-          "widget": {
-            "name": "codec"
-          },
-          "link": null
         }
       ],
       "outputs": [
@@ -1286,26 +1298,45 @@
         }
       ],
       "properties": {
-        "ue_properties": {
-          "widget_ue_connectable": {},
-          "input_ue_unconnectable": {}
-        },
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
-        "Node name for S&R": "SaveVideo"
+        "Node name for S&R": "SaveVideo",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
       },
       "widgets_values": [
-        "video/Luna_H3_Sampler",
-        "auto",
+        "video/Luna_H3_Ref2VA",
         "auto",
         "auto"
       ],
-      "widgets_values_named": {
-        "filename_prefix": "video/Luna_H3_Sampler",
-        "format": "auto",
-        "format.codec": "auto",
-        "codec": "auto"
-      }
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 44,
+      "type": "MarkdownNote",
+      "pos": [
+        -640,
+        65
+      ],
+      "size": [
+        630,
+        440
+      ],
+      "flags": {},
+      "order": 99,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "## Reference to Video\n\n**Pick your files, press Queue.** 5 seconds at 1344x768 with sound. The picture comes with the pack.\n\n| Loader | File |\n|---|---|\n| Load Diffusion Model | `minimax_h3_ref2va_pruned_int8_convrot` |\n| Load CLIP | `qwen3vl_32b_minimax_h3_nvfp4_awq` |\n| first Load VAE | `minimax_h3_video_vae_int8_convrot` |\n| second Load VAE | `minimax_h3_audio_vae_fp32` |\n| `lora_low` | `minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16` |\n| `lora_high` | `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16` |\n| `upscaler_model` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16` |\n\nThe picture is who she is, `<Picture 1>` in the words; the scene is new.\nThe upper KSamplerSelect is pass 1, the lower one pass 2. At 1920x1088 set `lowres_scale` to 0.7.\n\nA red loader only means the file sits under another name or folder on your PC: pick it once.\nWhere to download each file: `example_workflows/README.md`.\n"
+      ],
+      "color": "#af3535",
+      "bgcolor": "#070707"
     }
   ],
   "links": [
@@ -1316,6 +1347,62 @@
       2,
       0,
       "MODEL"
+    ],
+    [
+      6,
+      11,
+      0,
+      12,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      14,
+      30,
+      0,
+      40,
+      0,
+      "LATENT"
+    ],
+    [
+      15,
+      4,
+      0,
+      40,
+      1,
+      "VAE"
+    ],
+    [
+      16,
+      30,
+      0,
+      41,
+      0,
+      "LATENT"
+    ],
+    [
+      17,
+      5,
+      0,
+      41,
+      1,
+      "VAE"
+    ],
+    [
+      18,
+      40,
+      0,
+      42,
+      0,
+      "IMAGE"
+    ],
+    [
+      19,
+      41,
+      0,
+      42,
+      1,
+      "AUDIO"
     ],
     [
       2,
@@ -1348,14 +1435,6 @@
       11,
       3,
       "IMAGE"
-    ],
-    [
-      6,
-      11,
-      0,
-      12,
-      0,
-      "CONDITIONING"
     ],
     [
       7,
@@ -1414,54 +1493,6 @@
       "SAMPLER"
     ],
     [
-      14,
-      30,
-      0,
-      40,
-      0,
-      "LATENT"
-    ],
-    [
-      15,
-      4,
-      0,
-      40,
-      1,
-      "VAE"
-    ],
-    [
-      16,
-      30,
-      0,
-      41,
-      0,
-      "LATENT"
-    ],
-    [
-      17,
-      5,
-      0,
-      41,
-      1,
-      "VAE"
-    ],
-    [
-      18,
-      40,
-      0,
-      42,
-      0,
-      "IMAGE"
-    ],
-    [
-      19,
-      41,
-      0,
-      42,
-      1,
-      "AUDIO"
-    ],
-    [
       20,
       42,
       0,
@@ -1470,15 +1501,93 @@
       "VIDEO"
     ]
   ],
-  "groups": [],
+  "groups": [
+    {
+      "id": 6,
+      "title": "Read me first",
+      "bounding": [
+        -660,
+        2,
+        670,
+        523
+      ],
+      "color": "#a1309b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 1,
+      "title": "1 · Models",
+      "bounding": [
+        30,
+        2,
+        490,
+        968
+      ],
+      "color": "#b06634",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "2 · Prompt and picture",
+      "bounding": [
+        540,
+        2,
+        500,
+        968
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "3 · Sampling",
+      "bounding": [
+        1060,
+        2,
+        900,
+        968
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "4 · Decode",
+      "bounding": [
+        1980,
+        2,
+        290,
+        235
+      ],
+      "color": "#8A8",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "5 · Save",
+      "bounding": [
+        2290,
+        2,
+        1080,
+        968
+      ],
+      "color": "#8A8",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
   "config": {},
   "extra": {
-    "ue_links": [],
     "ds": {
-      "scale": 0.33,
+      "scale": 0.6,
       "offset": [
-        110,
-        260
+        760,
+        160
       ]
     }
   },

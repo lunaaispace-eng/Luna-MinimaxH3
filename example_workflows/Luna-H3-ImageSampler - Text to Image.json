@@ -1,0 +1,572 @@
+{
+  "id": "672a8a33-eebb-43c1-8f81-aa2ca29515a5",
+  "revision": 0,
+  "last_node_id": 8,
+  "last_link_id": 7,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        50,
+        65
+      ],
+      "size": [
+        450,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "minimax_h3_image_pruned_int8_convrot.safetensors",
+        "default"
+      ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_image_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 2,
+      "type": "CLIPLoader",
+      "pos": [
+        50,
+        207
+      ],
+      "size": [
+        450,
+        106
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "minimax",
+        "default"
+      ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 3,
+      "type": "VAELoader",
+      "pos": [
+        50,
+        373
+      ],
+      "size": [
+        450,
+        58
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            6
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "minimax_h3_image_vae_fp16.safetensors"
+      ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_image_vae_fp16.safetensors"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 4,
+      "type": "Luna-H3-ImageConditioning",
+      "pos": [
+        560,
+        65
+      ],
+      "size": [
+        460,
+        700
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 1
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            3
+          ]
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "info",
+          "type": "STRING",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-ImageConditioning"
+      },
+      "widgets_values": [
+        "Text only",
+        "A photograph of a young woman, 26 years old, standing at an open wooden window in an old stone house by the sea, seen from the waist up in the right third of the frame, her body toward the window at screen-left and her face turned three-quarter toward the camera, as if she has just heard someone come in. Morning light enters through the window at screen-left and falls soft across her face, throat and shoulder; the side of her face at screen-right passes slowly into a warm shade where her cheek and hair are still easy to see. She has an oval face, straight dark brows, brown eyes, fair skin with a little color in the cheeks, and dark brown wavy hair loosely tied back, a few strands moved by the air. She wears a cream linen shirt with the sleeves rolled to the elbow. One hand rests on the window sill; her other arm hangs easily at her side. Her lips are closed and one corner of her mouth is about to smile. Beyond the window, soft and bright, a calm blue bay with one white sail. Inside, a pale lime-washed wall, and on the sill a small clay pot of rosemary. Cream, pale stone, sea blue, dark brown.",
+        5472,
+        3072,
+        0.0,
+        0.25
+      ],
+      "widgets_values_named": {
+        "mode": "Text only",
+        "prompt": "A photograph of a young woman, 26 years old, standing at an open wooden window in an old stone house by the sea, seen from the waist up in the right third of the frame, her body toward the window at screen-left and her face turned three-quarter toward the camera, as if she has just heard someone come in. Morning light enters through the window at screen-left and falls soft across her face, throat and shoulder; the side of her face at screen-right passes slowly into a warm shade where her cheek and hair are still easy to see. She has an oval face, straight dark brows, brown eyes, fair skin with a little color in the cheeks, and dark brown wavy hair loosely tied back, a few strands moved by the air. She wears a cream linen shirt with the sleeves rolled to the elbow. One hand rests on the window sill; her other arm hangs easily at her side. Her lips are closed and one corner of her mouth is about to smile. Beyond the window, soft and bright, a calm blue bay with one white sail. Inside, a pale lime-washed wall, and on the sill a small clay pot of rosemary. Cream, pale stone, sea blue, dark brown.",
+        "width": 5472,
+        "height": 3072,
+        "start": 0.0,
+        "end": 0.25
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 5,
+      "type": "Luna-H3-ImageSampler",
+      "pos": [
+        1080,
+        65
+      ],
+      "size": [
+        540,
+        700
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 3
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 4
+        },
+        {
+          "name": "sampler",
+          "shape": 7,
+          "type": "SAMPLER",
+          "link": null
+        },
+        {
+          "name": "positive_study",
+          "shape": 7,
+          "type": "CONDITIONING",
+          "link": null
+        },
+        {
+          "name": "sampler_for_study",
+          "shape": 7,
+          "type": "SAMPLER",
+          "link": null
+        },
+        {
+          "name": "study_in",
+          "shape": 7,
+          "type": "LATENT",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "shape": 7,
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            5
+          ]
+        },
+        {
+          "name": "study",
+          "type": "LATENT",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-ImageSampler"
+      },
+      "widgets_values": [
+        "paint",
+        "stage 2",
+        999,
+        "fixed",
+        "euler",
+        1.75,
+        1.0,
+        "euler",
+        1.75,
+        1.0,
+        "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        8.0,
+        "h3 grid",
+        6,
+        "h3 grid",
+        6,
+        "core",
+        0.0,
+        0.5,
+        1.0
+      ],
+      "widgets_values_named": {
+        "mode": "paint",
+        "handover": "stage 2",
+        "noise_seed": 999,
+        "control_after_generate": "fixed",
+        "sampler_study": "euler",
+        "shift_study": 1.75,
+        "noise_study": 1.0,
+        "sampler_paint": "euler",
+        "shift_paint": 1.75,
+        "lcm_noise": 1.0,
+        "upscaler_model": "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
+        "study_mp": 8.0,
+        "scheduler_study": "h3 grid",
+        "steps_study": 6,
+        "scheduler": "h3 grid",
+        "steps": 6,
+        "head_rule": "core",
+        "rho": 0.0,
+        "w_min": 0.5,
+        "w_max": 1.0
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 6,
+      "type": "VAEDecode",
+      "pos": [
+        1680,
+        65
+      ],
+      "size": [
+        250,
+        46
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 5
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 6
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            7
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": [],
+      "widgets_values_named": {},
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 7,
+      "type": "SaveImage",
+      "pos": [
+        1990,
+        65
+      ],
+      "size": [
+        1100,
+        700
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveImage"
+      },
+      "widgets_values": [
+        "Luna_H3_Image"
+      ],
+      "widgets_values_named": {
+        "filename_prefix": "Luna_H3_Image"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 8,
+      "type": "MarkdownNote",
+      "pos": [
+        -640,
+        65
+      ],
+      "size": [
+        630,
+        405
+      ],
+      "flags": {},
+      "order": 99,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "## Text to Image\n\n**Pick your files, press Queue.** It paints the woman at the window, 5472x3072 (16 MP, 16:9).\n\n| Loader | File |\n|---|---|\n| Load Diffusion Model | `minimax_h3_image_pruned_int8_convrot` |\n| Load CLIP | `qwen3vl_32b_minimax_h3_int8_convrot` |\n| Load VAE | `minimax_h3_image_vae_fp16` |\n| ▸ advanced, `upscaler_model` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16` |\n\nAnother picture: change `noise_seed`. Another shape: `width` and `height`.\nEvery field: `docs/Luna-H3-Image.md`.\n\nA red loader only means the file sits under another name or folder on your PC: pick it once.\nWhere to download each file: `example_workflows/README.md`.\n"
+      ],
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    }
+  ],
+  "links": [
+    [
+      1,
+      2,
+      0,
+      4,
+      0,
+      "CLIP"
+    ],
+    [
+      2,
+      1,
+      0,
+      5,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      4,
+      0,
+      5,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      4,
+      4,
+      1,
+      5,
+      2,
+      "LATENT"
+    ],
+    [
+      5,
+      5,
+      0,
+      6,
+      0,
+      "LATENT"
+    ],
+    [
+      6,
+      3,
+      0,
+      6,
+      1,
+      "VAE"
+    ],
+    [
+      7,
+      6,
+      0,
+      7,
+      0,
+      "IMAGE"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 6,
+      "title": "Read me first",
+      "bounding": [
+        -660,
+        2,
+        670,
+        490
+      ],
+      "color": "#a1309b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 1,
+      "title": "1 · Models",
+      "bounding": [
+        30,
+        2,
+        490,
+        783
+      ],
+      "color": "#b06634",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "2 · Prompt and size",
+      "bounding": [
+        540,
+        2,
+        500,
+        783
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "3 · Painting",
+      "bounding": [
+        1060,
+        2,
+        580,
+        783
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "4 · Decode",
+      "bounding": [
+        1660,
+        2,
+        290,
+        160
+      ],
+      "color": "#8A8",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 5,
+      "title": "5 · Save",
+      "bounding": [
+        1970,
+        2,
+        1140,
+        783
+      ],
+      "color": "#8A8",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.6,
+      "offset": [
+        760,
+        160
+      ]
+    }
+  },
+  "version": 0.4
+}
