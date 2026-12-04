@@ -359,11 +359,26 @@ def test_guide_audio_from_the_previous_scene_tail(tmp_path):
 
 def test_nodes_build_and_pass_through_when_off():
     apply_schema, clip_schema = hg.LunaH3GuideApply.GET_SCHEMA(), hg.LunaH3GuideClip.GET_SCHEMA()
-    assert [i.id for i in apply_schema.inputs] == ["positive", "latent", "guide", "vae", "audio_vae"]
-    assert [i.id for i in clip_schema.inputs] == ["clip", "guide", "width", "height"]
+    assert [i.id for i in apply_schema.inputs] == ["positive", "latent", "guide", "vae", "audio_vae", "timeline"]
+    assert [i.id for i in clip_schema.inputs] == ["clip", "guide", "width", "height", "image"]
     base, clip = positive(), FakeClip()
     off = {"mode": "off", "keyframes": []}
     assert hg.LunaH3GuideApply.execute(base, latent(7), off).result[0] is base
     assert hg.LunaH3GuideClip.execute(clip, off, 96, 64).result[0] is clip
+    # A clip chain: the start picture comes after the references, and nothing is done without one.
+    assert hg.LunaH3GuideClip.execute(clip, None, 96, 64, None).result[0] is clip
+    shown = hg.LunaH3GuideClip.execute(clip, None, 96, 64, torch.ones(2, 8, 8, 3)).result[0]
+    sheet, sound = {"type": "image", "data": "sheet"}, {"type": "audio"}
+    shown.tokenize("p", minimax_ref_items=[sheet, sound])
+    items = clip.calls[-1][1]["minimax_ref_items"]
+    assert [items[0], items[2]] == [sheet, sound] and items[1]["data"].shape == (1, 64, 96, 3)
     out = hg.LunaH3GuideApply.execute(base, latent(7), guide("add_guide", kf(2, 1)), vae=FakeVAE()).result[0]
     assert out[0][1]["minimax_keyframes"][0]["resolved_frame_index"] == 2
+
+def test_shotlist_timeline_resolves_the_courier_guide_on_the_render():
+    timeline = {"version": 3, "space": "visible", "scene": "B", "visible_start": 39, "visible_end": 175,
+                "items": [{"at": 48, "kind": "picture", "image": frames(1)[0]}]}
+    base = positive()
+    out = hg.LunaH3GuideApply.execute(base, latent(52), vae=FakeVAE(), timeline=timeline).result[0]
+    assert out[0][1]["minimax_keyframes"][0]["resolved_frame_index"] == 87
+    assert hg.LunaH3GuideApply.execute(base, latent(), timeline=dict(timeline, items=[])).result[0] is base

@@ -38,6 +38,8 @@ handover_sigma splits the schedule at a noise level instead of a step number: pa
 
 Audio is one trajectory across both passes and finishes in pass 2, next to the full-size video. A locked song (audio mask 0) stays exact in both outputs. When sigmas_low ends at 0.01 or below, pass 1 has finished and pass 2 draws fresh noise for the audio too, as a native second pass does.
 
+audio_from_pass_1 keeps that finished pass 1 sound instead: pass 2 gets it clean and locked and only draws the video to it. It needs a sigmas_low that ends at 0.01 or below; otherwise the node stops and says so. Off, the sound goes through both passes as before.
+
 positive_low and negative_low are optional: conditioning built at pass 1's size, used by pass 1 only.
 
 latent is the full-grid result. Connect it to a save node, or to the next scene as latent_image. low_res_latent is the low-grid video with that same finished audio. Connect it to the next scene's low_res_head.
@@ -385,6 +387,12 @@ class LunaH3Sampler(io.ComfyNode):
                     optional=True,
                     tooltip="On: pass 1 keeps the final shape, so its size moves a little (the area by -10 to +20 %) when plain rounding would stretch people by more than 1 %. A size that fits does not move. Off: plain rounding. A low_res_head decides the size of its chain.",
                 ),
+                io.Boolean.Input(
+                    "audio_from_pass_1",
+                    default=False,
+                    optional=True,
+                    tooltip="On: the sound is pass 1's own, kept whole; pass 2 only draws the video to it. Needs a pass 1 that finishes: sigmas_low ending at 0.01 or below. Off: the sound goes through both passes.",
+                ),
             ],
             outputs=[
                 io.Latent.Output(
@@ -445,6 +453,7 @@ class LunaH3Sampler(io.ComfyNode):
         handover_sigma=HANDOVER_DEFAULT,
         upscaler_sharpness=1,
         keep_shape=KEEP_SHAPE_CALL,
+        audio_from_pass_1=False,
     ):
         low_arm = {
             "lora": lora_low,
@@ -518,11 +527,13 @@ class LunaH3Sampler(io.ComfyNode):
             negative_low=negative_low,
             handover_sigma=handover,
             keep_shape=bool(keep_shape),
+            audio_from_pass_1=bool(audio_from_pass_1),
         )
         both_wired = sigmas_low is not None and sigmas_high is not None
         text = _readout(low_arm, high_arm, used_low, used_high, total_steps, transition, denoise, warnings,
                         None if both_wired else handover)
         text += "\npass 1 conditioning: " + ("positive" if positive_low is None else "positive_low")
+        text += "\nsound: " + ("pass 1, kept" if audio_from_pass_1 else "both passes")
         text += "\npass 2 model: " + ("model" if high_res_model is None else "high_res_model")
         text += f"\nupscaler: {upscaler_model}" + (" (nearest)" if upscaler_model == "none" else "")
         if "upscaler_2d" in upscaler_model.lower():

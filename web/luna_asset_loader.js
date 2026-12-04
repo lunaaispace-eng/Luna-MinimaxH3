@@ -2,7 +2,7 @@
 //
 // Two jobs in one file:
 //   1. keep the node's outputs exactly Python's: the ten fixed outputs, image_1..image_9
-//      whatever the number of picture cards, then fps and vocals (SPEC § 2), and bring
+//      whatever the number of picture cards, then fps, vocals, start_picture and end_picture (SPEC § 2), and bring
 //      older saves to that order without moving a saved link (the output migration block)
 //   2. a card UI that owns the image_paths field: upload, reorder, remove
 //
@@ -15,10 +15,13 @@
 // The upload flow uses ComfyUI's stock /upload/image endpoint, the same one Load Image posts to.
 
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 import { LUNA } from "./luna_theme.mjs";
 import { keepNodeWidth } from "./luna_widget_width.mjs";
 
 const NODE = "Luna-H3-AssetLoader";
+const LIBRARY = "Luna-H3-AssetLoaderV2";
+import { outputMenu } from "./luna_film_ports.mjs";
 const MAX = 9;
 const PATHS_WIDGET = "image_paths";
 const COUNT_WIDGET = "image_count";
@@ -83,7 +86,7 @@ const CSS = `
 .luna-al-pvlbl { position:absolute; left:6px; bottom:5px; padding:1px 6px; border-radius:5px;
                  background:rgba(20,21,26,.82); font-size:10px; color:var(--luna-text); }
 .luna-al-empty { opacity:.55; padding:10px 4px; }
-.luna-al-warn { color:var(--luna-accent); padding:2px 4px; }
+.luna-al-warn { color:var(--luna-accent); padding:2px 4px; font-size:10px; line-height:14px; }
 .luna-al-card.sel { border-color:var(--luna-accent); box-shadow:0 0 0 1px var(--luna-accent) inset; }
 
 /* Resize panel. The state schema behind it — the key names, their defaults and
@@ -108,6 +111,8 @@ const CSS = `
 .luna-al-opt.on { background:var(--luna-accent); border-color:var(--luna-accent); color:var(--luna-bg); }
 .luna-al-num { width:64px; padding:3px 5px; border-radius:5px; background:var(--luna-bg);
                border:1px solid var(--luna-border); color:var(--luna-text); font-size:10px; }
+.luna-al-txt { padding:3px 5px; border-radius:5px; background:var(--luna-bg); border:1px solid var(--luna-border);
+               color:var(--luna-text); font-size:10px; }
 .luna-al-io { opacity:.75; font-size:10px; }
 .luna-al-io b { color:var(--luna-accent); font-weight:600; }
 
@@ -115,6 +120,8 @@ const CSS = `
    colour ComfyUI gives AUDIO sockets, so a sound card cannot be mistaken for a
    picture. Still no backticks in here. */
 .luna-al-card.snd { cursor:pointer; }
+.luna-al-card.snd.expanded { min-height:72px; }
+.luna-al-card.snd .scene-play { position:absolute; top:4px; left:34px; cursor:pointer; }
 .luna-al-snd { display:block; width:100%; aspect-ratio:1/1; background:var(--luna-bg); }
 .luna-al-pic.snd { background:#e07bb4; }
 .luna-al-aed { display:flex; flex-direction:column; gap:6px; border:1px solid var(--luna-border);
@@ -250,11 +257,7 @@ function injectCSS() {
 const widget = (node, name) => node.widgets?.find((w) => w.name === name);
 
 function readPaths(node) {
-    const w = widget(node, PATHS_WIDGET);
-    return String(w?.value ?? "")
-        .replace(/\r/g, "\n").split("\n")
-        .map((s) => s.trim().replace(/^"|"$/g, ""))
-        .filter(Boolean);
+    return splitPaths(widget(node, PATHS_WIDGET)?.value);   // the one rule, shared with the library block
 }
 
 // Set while writePaths fires the widget callback, so the hand-edit hook on
@@ -337,7 +340,12 @@ const viewURL = (name) => {
 };
 // Stable URL for sound files: the waveform decode and the player share the
 // browser's cache instead of downloading a song twice.
-const soundURL = (name) => `/view?filename=${encodeURIComponent(name)}&type=input&subfolder=`;
+function soundURL(name) {
+    const type = /\s*\[(input|output|temp)\]$/.exec(name);
+    const parts = (type ? name.slice(0, type.index) : name).replaceAll("\\", "/").split("/");
+    const filename = parts.pop();
+    return api.apiURL("/view?" + new URLSearchParams({filename, subfolder: parts.join("/"), type: type?.[1] || "input"}));
+}
 
 /* ------------------------------------------------------------- sound cards */
 
@@ -454,8 +462,8 @@ function mediaJSON(m) {
     const out = {};
     if (m.audio?.length) out.audio = m.audio;
     if (m.video?.length) out.video = m.video;
-    // Picture roles only matter once one of them is not a plain reference.
-    if (m.pictures?.some((p) => p?.role === "key")) out.pictures = m.pictures;
+    // A picture card is kept once it has anything to keep: a key role, or its id, name, @ name or file.
+    if (m.pictures?.some((p) => p && (p.role === "key" || p.id || p.name || p.alias || p.file))) out.pictures = m.pictures;
     if (m.shot?.frames) out.shot = m.shot;
     // A "continuation" key from an older save is dropped here: the card is gone and the backend ignores it.
     if (m.settings && Object.keys(m.settings).length) out.settings = m.settings;
@@ -487,8 +495,9 @@ function soundLengthPatch(index, seconds, shot) {
 // then the standalone reference sounds.
 //   pics: "ref" | "key" per picture card; clips: { role: "ref" | "guide", sound: bool } per clip card;
 //   sounds: "ref" | "lock" | "guide" per sound card.
-// names: each card's @ name (its card number) with what H3 receives: its tag, or its part on the shot.
-function cardTags(pics, clips, sounds) {
+// names: each card's @ name with what H3 receives: its tag, or its part on the shot. aliases {p, v, a}: the cards' real
+// @ names (the library's); without them a card's @ name is its card number.
+function cardTags(pics, clips, sounds, aliases = {}) {
     const out = { pictures: {}, videos: {}, videoAudio: {}, sounds: {}, names: {} };
     let p = 0, v = 0, a = 0;
     pics.forEach((role, i) => { if (role === "ref") out.pictures[i] = `<Picture ${++p}>`; });
@@ -499,23 +508,261 @@ function cardTags(pics, clips, sounds) {
     });
     sounds.forEach((role, j) => { if (role === "ref") out.sounds[j] = `<Audio ${++a}>`; });
     const onShot = (role, j) => (role === "lock" ? "song lock" : j === 0 ? "song guide" : "guide");
+    const at = (list, kind, i) => list?.[i] ?? `@${kind}${i + 1}`;
+    out.alias = { p: pics.map((_, i) => at(aliases.p, "image", i)), v: clips.map((_, k) => at(aliases.v, "video", k)),
+                  a: sounds.map((_, j) => at(aliases.a, "audio", j)) };
     out.names = {
-        p: pics.map((_, i) => `@image${i + 1} · ${out.pictures[i] || "keyframe"}`),
-        v: clips.map((_, k) => `@video${k + 1} · ${out.videos[k] || "guide clip"}`),
-        a: sounds.map((role, j) => `@audio${j + 1} · ${out.sounds[j] || onShot(role, j)}`),
+        p: pics.map((_, i) => `${at(aliases.p, "image", i)} · ${out.pictures[i] || "keyframe"}`),
+        v: clips.map((_, k) => `${at(aliases.v, "video", k)} · ${out.videos[k] || "guide clip"}`),
+        a: sounds.map((role, j) => `${at(aliases.a, "audio", j)} · ${out.sounds[j] || onShot(role, j)}`),
     };
     return out;
 }
 // --- naming rule: end ---
 
+// --- library: begin (pure; tests\test_asset_library.mjs runs this block against asset_library.py) ---
+// The film's library: one ENTRY per picture, clip and sound card, with a stable id, a display name and an @ name.
+// Mirror of asset_library.py (picture_cards, _identify, entries): the same two field texts give the same ids, aliases,
+// names and roles on both sides. The operations below (stamp, add, remove, move, retype, identity) are what the cards do
+// to media_state; `data` is the editor's state {pictures, video, audio}, `paths` the lines of image_paths.
+const LIB_KINDS = ["image", "video", "audio"];
+// Keys are saved on picture cards; shortcuts retain their Builder reference type in the catalog.
+const IMAGE_TYPES = {
+    performer: ["Performer", "character"], instrument: ["Instrument", "prop"], setting: ["Setting", "location"],
+    character: ["Character / person", "character"], prop: ["Prop", "prop"], object: ["Object", "object"],
+    vehicle: ["Vehicle", "vehicle"], creature: ["Creature", "creature"], outfit: ["Outfit / clothing", "outfit"],
+    style: ["Style reference", "style"], environment: ["Environment detail", "environment"],
+    location: ["Location", "location"], other: ["Other", "other"],
+};
+function pictureFunction(card) {
+    if (typeof card.image_function !== "string" || !hasKey(IMAGE_TYPES, card.image_function)) return {};
+    const type = IMAGE_TYPES[card.image_function][1];
+    const meta = {image_function: card.image_function, reference_type: type};
+    if (typeof card.holder_id === "string" && card.holder_id && ["outfit", "prop", "object", "vehicle", "other"].includes(type)) {
+        meta.holder_id = card.holder_id;
+        meta.relationship = type === "outfit" ? "worn_by" : "used_by";
+    }
+    return meta;
+}
+const LIB_CARD_ROLES = {
+    image: { ref: "reference", key: "guide" },
+    video: { ref: "reference", guide: "guide" },
+    audio: { ref: "reference", lock: "master", guide: "guide" },
+};
+const hasKey = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+function aliasNumber(alias, kind) {
+    const m = /^@(image|video|audio)([1-9][0-9]*)$/.exec(String(alias ?? "").trim().toLowerCase());
+    return m && m[1] === kind ? Number(m[2]) : 0;
+}
+function oneLine(text) {
+    return Array.from(String(text || "").replace(/[\s<>]+/g, " ").trim()).slice(0, 80).join("").trim();
+}
+function fileStem(file) {
+    const base = String(file).replace(/\s*\[(input|output|temp)\]\s*$/, "").replace(/\\/g, "/").split("/").pop();
+    const dot = base.lastIndexOf(".");
+    return (dot >= 0 ? base.slice(0, dot) : base) || base;
+}
+// image_paths text -> one path per line (asset_loader._split_paths).
+function splitPaths(text) {
+    return String(text || "").replace(/\r/g, "\n").split("\n").map((s) => s.trim().replace(/^"+|"+$/g, "")).filter(Boolean);
+}
+// One stored picture card per path, in path order. A card knows its file: a line typed into or taken out of image_paths
+// by hand does not move the cards after it. A card without a file (an older save) goes by its place, and so does one whose
+// file is on no line: another file on its own line is the same card with a new file.
+function pictureCards(paths, stored) {
+    const cards = (Array.isArray(stored) ? stored : []).map((p) => (isObj(p) ? p : {}));
+    const taken = new Set(), out = new Array(paths.length).fill(null);
+    paths.forEach((path, i) => {
+        if (i < cards.length && [undefined, null, "", path].includes(cards[i].file)) { taken.add(i); out[i] = cards[i]; }
+    });
+    paths.forEach((path, i) => {
+        if (out[i] !== null) return;
+        const k = cards.findIndex((p, k) => !taken.has(k) && p.file === path);
+        if (k >= 0) { taken.add(k); out[i] = cards[k]; }
+    });
+    paths.forEach((path, i) => {
+        if (out[i] === null && i < cards.length && !taken.has(i)) { taken.add(i); out[i] = cards[i]; }
+    });
+    return out.map((c) => c ?? {});
+}
+// Cards [{file, card, role}] -> entries with a unique id and a unique alias each.
+function identifyCards(kind, cards) {
+    const ids = [], numbers = [];
+    for (const { card } of cards) {
+        const stored = card.id;
+        ids.push(typeof stored === "string" && stored.trim() && !ids.includes(stored) ? stored : null);
+        const n = aliasNumber(card.alias, kind);
+        numbers.push(n && !numbers.includes(n) ? n : 0);
+    }
+    ids.forEach((got, i) => {
+        if (got !== null) return;
+        let k = 1, fresh = `${kind}-${i + 1}`;
+        while (ids.includes(fresh)) { k += 1; fresh = `${kind}-${i + 1}-${k}`; }
+        ids[i] = fresh;
+    });
+    numbers.forEach((n, i) => {
+        if (!n) numbers[i] = !numbers.includes(i + 1) ? i + 1 : Math.max(Math.max(...numbers), numbers.length) + 1;
+    });
+    return cards.map(({ file, card, role }, i) => ({
+        id: ids[i], kind, name: oneLine(card.name) || oneLine(fileStem(file)), alias: `@${kind}${numbers[i]}`,
+        file, role, card: i + 1, ...(kind === "image" ? pictureFunction(card) : {}),
+    }));
+}
+// Every entry of the library, pictures then clips then sounds.
+function libraryEntries(paths, data) {
+    data = isObj(data) ? data : {};
+    const pics = pictureCards(paths, data.pictures).map((c, i) => ({
+        file: paths[i], card: c, role: hasKey(LIB_CARD_ROLES.image, c.role) ? LIB_CARD_ROLES.image[c.role] : "reference" }));
+    const clips = (Array.isArray(data.video) ? data.video : []).filter((c) => isObj(c) && c.file)
+        .map((c) => ({ file: c.file, card: c, role: c.role === "guide" ? "guide" : "reference" }));
+    const sounds = [];
+    for (const c of Array.isArray(data.audio) ? data.audio : []) {
+        if (!isObj(c) || !c.file) continue;
+        const first = sounds.length === 0;
+        // A later sound asked to lock is a guide (asset_timeline.normalize_sound_role).
+        const role = hasKey(LIB_CARD_ROLES.audio, c.role) ? LIB_CARD_ROLES.audio[c.role] : first ? "master" : "reference";
+        sounds.push({ file: c.file, card: c, role: role === "master" && !first ? "guide" : role });
+    }
+    const images = identifyCards("image", pics);
+    const holders = new Set(images.filter(e => ["character", "creature"].includes(e.reference_type)).map(e => e.id));
+    for (const image of images) if (image.holder_id && !holders.has(image.holder_id)) {
+        delete image.holder_id;
+        delete image.relationship;
+    }
+    return [...images, ...identifyCards("video", clips), ...identifyCards("audio", sounds)];
+}
+// What a scene editor or an agent sees of an entry: `asset_id` is what a scene names.
+const catalogRecord = ({ id, ...rest }) => ({ asset_id: id, ...rest });
+function libraryCatalog(imagePaths, mediaState) {
+    let data = {};
+    try { data = JSON.parse(String(mediaState || "") || "{}"); } catch { data = {}; }
+    return libraryEntries(splitPaths(imagePaths), data).map(catalogRecord);
+}
+
+// A new card's id, made once: the kind and 8 hex digits.
+function newCardId(kind, rnd = Math.random) {
+    return `${kind}-${Array.from({ length: 8 }, () => Math.floor(rnd() * 16).toString(16)).join("")}`;
+}
+const cardList = (data, kind) => (kind === "image" ? data.pictures : kind === "video" ? data.video : data.audio);
+const highestAlias = (entries, kind) => Math.max(0, ...entries.filter((e) => e.kind === kind).map((e) => aliasNumber(e.alias, kind)));
+// Whether a kind's @ names stay with their cards: ShotList is wired, or one of them has an @ name of its own (so a wire
+// taken off for a while loses none). Else the cards renumber by their place, as they did before @ names could be stored.
+const keepsNames = (data, kind, wired) => wired || (cardList(data, kind) || []).some((c) => c?.alias);
+// Gives every card its id: a card from before IDs gets exactly the fallback id it already has (image-3), so an assignment
+// made before stays right; a picture card also its file. wired (Luna-H3-ShotList on chain): every card keeps its @ name.
+function stampLibrary(paths, data, wired = false) {
+    data.pictures = pictureCards(paths, data.pictures).map((c) => ({ ...c }));
+    data.video = (Array.isArray(data.video) ? data.video : []).filter((c) => isObj(c) && c.file);
+    data.audio = (Array.isArray(data.audio) ? data.audio : []).filter((c) => isObj(c) && c.file);
+    for (const kind of LIB_KINDS) {
+        const list = cardList(data, kind), keeps = keepsNames(data, kind, wired);
+        libraryEntries(paths, data).filter((e) => e.kind === kind).forEach((e, i) => {
+            list[i].id = e.id;
+            if (kind === "image") list[i].file = e.file;
+            if (keeps) list[i].alias = e.alias;
+        });
+    }
+    return data;
+}
+// A new card. image: card = {file} and the new paths are returned; video and audio: the whole card. With ShotList
+// wired the new card takes the highest @ number + 1 and stores it.
+function addCard(paths, data, kind, card, wired = false, rnd = Math.random) {
+    stampLibrary(paths, data, wired);
+    const made = { ...card, id: newCardId(kind, rnd) };
+    if (keepsNames(data, kind, wired)) made.alias = `@${kind}${highestAlias(libraryEntries(paths, data), kind) + 1}`;
+    cardList(data, kind).push(made);
+    return kind === "image" ? [...paths, card.file] : paths;
+}
+// Takes a card out. The cards after it keep their ids, and their @ names when those are stored (keepsNames); else the
+// cards renumber. Returns the new paths.
+function removeCard(paths, data, kind, index, wired = false) {
+    stampLibrary(paths, data, wired);
+    if (kind === "image") {
+        const id = data.pictures[index]?.id;
+        for (const card of data.pictures) if (card.holder_id === id) delete card.holder_id;
+    }
+    cardList(data, kind).splice(index, 1);
+    return kind === "image" ? paths.filter((_, i) => i !== index) : paths;
+}
+// A picture card dragged from one place to another: the card travels with its id, name, role, placement and stored @
+// name; without stored @ names reorder is the renumbering. Returns the new paths.
+function moveCard(paths, data, from, to, wired = false) {
+    stampLibrary(paths, data, wired);
+    const next = paths.slice(), [file] = next.splice(from, 1);
+    next.splice(to, 0, file);
+    const [card] = data.pictures.splice(from, 1);
+    data.pictures.splice(to, 0, card);
+    return next;
+}
+// image_paths typed by hand: the cards follow their files (pictureCards); a new line gets a new card. oldPaths = the
+// lines before the typing, so a card from before IDs is given the id its old place had.
+function retypePaths(oldPaths, newPaths, data, wired = false, rnd = Math.random) {
+    if (oldPaths) stampLibrary(oldPaths, data, wired);
+    let top = Math.max(0, ...(data.pictures || []).map((c) => aliasNumber(c?.alias, "image")));
+    data.pictures = pictureCards(newPaths, data.pictures).map((c) => ({ ...c }));
+    newPaths.forEach((file, i) => {
+        const c = data.pictures[i];
+        if (c.id) return;
+        c.id = newCardId("image", rnd);
+        c.file = file;
+        if (top && oldPaths && keepsNames(data, "image", wired)) c.alias = `@image${++top}`;
+    });
+    return stampLibrary(newPaths, data, wired);
+}
+// The Name and @ number of one card's editor. patch.name: a cleared name is the file's name again. patch.number: a
+// number another card has is swapped with it.
+function setIdentity(paths, data, kind, index, patch, wired = false) {
+    stampLibrary(paths, data, wired);
+    const entries = libraryEntries(paths, data).filter((e) => e.kind === kind), mine = entries[index];
+    const list = cardList(data, kind), card = list[index];
+    if (!mine || !card) return data;
+    if ("name" in patch) {
+        const v = oneLine(patch.name);
+        if (v) card.name = v; else delete card.name;
+    }
+    const n = Math.trunc(Number(patch.number));
+    if ("number" in patch && n >= 1 && n !== aliasNumber(mine.alias, kind)) {
+        const other = entries.find((e) => e !== mine && aliasNumber(e.alias, kind) === n);
+        if (other) list[other.card - 1].alias = mine.alias;
+        card.alias = `@${kind}${n}`;
+    }
+    return data;
+}
+// The sizing items (asset_state) after the pictures changed place: each stays with its picture. oldIds, newIds: the
+// pictures' ids before and after. A new picture gets an empty item; empty ones at the end go.
+function itemsByCard(items, oldIds, newIds) {
+    const out = newIds.map((id) => items[oldIds.indexOf(id)] ?? {});
+    while (out.length && !Object.keys(out[out.length - 1]).length) out.pop();
+    return out;
+}
+// --- library: end ---
+
+// The cards' tags and their real @ names (the library's: stored @ names, else the card number).
 function h3Tags(node) {
-    const m = readMedia(node), n = readPaths(node).length;
-    return cardTags(
-        Array.from({ length: n }, (_, i) => picRole(m, i)),
+    const m = readMedia(node), paths = readPaths(node), lib = libraryEntries(paths, m);
+    const alias = (kind) => lib.filter((e) => e.kind === kind).map((e) => e.alias);
+    const tags = cardTags(
+        pictureCards(paths, m.pictures).map((c) => (c.role === "key" ? "key" : "ref")),
         // A kept soundtrack counts only when the file has sound (known once its info is in).
         m.video.map((c) => ({ role: clipRole(c), sound: c.sound !== "drop" && _hasSound.get(c.file) !== false })),
-        m.audio.map((c, j) => soundRole(c, j)));
+        m.audio.map((c, j) => soundRole(c, j)),
+        { p: alias("image"), v: alias("video"), a: alias("audio") });
+    tags.entries = lib;
+    if (shotListWired(node)) {
+        // Each scene takes its own cards in its own order, so a card has no tag of its own here: its @ name and the role
+        // a scene gives it unless it says otherwise.
+        const named = (kind) => lib.filter((e) => e.kind === kind).map((e) => `${e.alias} · ${e.role} unless the scene says otherwise`);
+        tags.names = { p: named("image"), v: named("video"), a: named("audio") };
+        tags.videoAudio = {};
+    }
+    return tags;
 }
+// The number on a card's badge: the picture's @ number, V2 and A3 for a clip and a sound.
+const badgeOf = (alias) => {
+    const m = /^@(image|video|audio)(\d+)$/.exec(String(alias));
+    return m ? (m[1] === "image" ? m[2] : (m[1] === "video" ? "V" : "A") + m[2]) : String(alias);
+};
 const escTag = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /* -------------------------------------------------------------- ⚙ panel */
@@ -646,13 +893,51 @@ function sourceValue(src, outName) {
     return w && Number.isFinite(Number(w.value)) ? Number(w.value) : null;
 }
 
+const linkOf = (g, id) => g?.getLink?.(id) ?? g?.links?.get?.(id) ?? g?.links?.[id];
+
 function wiredSource(node, name) {
     const inp = node.inputs?.find((x) => x.name === name);
     if (!inp || inp.link == null) return null;
     const g = node.graph;
-    const l = g?.getLink?.(inp.link) ?? g?.links?.get?.(inp.link) ?? g?.links?.[inp.link];
+    const l = linkOf(g, inp.link);
     const src = l && g.getNodeById(l.origin_id);
     return src ? { src, out: src.outputs?.[l.origin_slot]?.name } : { src: null, out: null };
+}
+
+// The node a wire on input `name` really comes from, passing through Reroute nodes (a few hops at most).
+function upstreamNode(node, name) {
+    let inp = node.inputs?.find((x) => x.name === name);
+    for (let hop = 0; hop < 16; hop++) {
+        if (!inp || inp.link == null) return null;
+        const l = linkOf(node.graph, inp.link);
+        const src = l && node.graph.getNodeById(l.origin_id);
+        if (!src) return null;
+        if (src.type !== "Reroute") return src;
+        inp = src.inputs?.[0];
+    }
+    return null;
+}
+// Luna-H3-ShotList on `chain` (scenes pick from the library): then the cards keep their @ names and have no ceiling.
+// Anything on `chain` but Luna-H3-Chain: a source that cannot be followed (a subgraph's input, a Get node) is taken for it,
+// because a name wrongly kept costs nothing and a name wrongly renumbered changes prompts.
+const shotListWired = (node) => {
+    const inp = node.inputs?.find((x) => x.name === "chain");
+    return !!inp && inp.link != null && upstreamNode(node, "chain")?.type !== "Luna-H3-Chain";
+};
+// This node's library: one entry per card (the library block), as asset_library.catalog gives them.
+const libraryOf = (node) => libraryEntries(readPaths(node), readMedia(node));
+
+// Only a versioned ShotList row takes over the library's timing. A legacy chain
+// still uses the card timing even when connected through the same socket.
+function currentScene(node) {
+    const source = upstreamNode(node, "chain");
+    if (!source?.lunaValueOf) return null;
+    return source.lunaValueOf?.("scene_row") || null;
+}
+function sceneWindow(row, entry) {
+    const assignment = row?.assets?.find(a => a.asset_id === entry?.id);
+    if (!["master", "vocals"].includes(assignment?.role)) return null;
+    return {start: row.master_start_frame / row.fps, duration: row.frames / row.fps, role: assignment.role};
 }
 
 // The numbers on the nodes feeding the wired inputs, as one string. Checked on
@@ -663,7 +948,7 @@ function wiredSignature(node) {
         const w = wiredSource(node, name);
         if (!w) return "-";
         return String(sourceValue(w.src, w.out) ?? "?");
-    }).join("|");
+    }).join("|") + (shotListWired(node) ? "|shotlist" : "");
 }
 const MAX_SOUNDS = 3;
 const AUDIO_EXT = /\.(wav|mp3|flac|ogg|opus|m4a|aac|wma|aiff?)$/i;
@@ -713,9 +998,12 @@ function shotRate(m) {
     return fpsFor(target, decode ? decode / Math.max(1, Number(c.nth) || 1) : null);
 }
 
-function writeMedia(node, m) {
+// paths: the picture lines the cards in `m` go with (default the field as it is now; a flow that changes both says them).
+// Every write gives each card its id first, so an assignment made before stays right.
+function writeMedia(node, m, paths = readPaths(node)) {
     const w = widget(node, MEDIA_WIDGET);
     if (!w) return;
+    stampLibrary(paths, m, shotListWired(node));
     w.value = mediaJSON(m);
     w.callback?.(w.value);
     node.graph?.setDirtyCanvas(true, true);
@@ -740,12 +1028,22 @@ const PEAKS_PER_S = 100;
 const MIN_VIEW_S = 2;           // the song zoom stops at 2 s across the waveform
 const _songView = new Map();     // song file -> the zoomed part {v0, v1}, kept across re-renders
 const _peaks = new Map();     // file -> Promise<{peaks, duration, sampleRate, channels}>
+let lastDecoded;
+function decodeSound(file) {
+    if (lastDecoded?.file === file) return lastDecoded.promise;
+    const promise = (async () => {
+        const response = await fetch(soundURL(file));
+        if (!response.ok) throw Error(`Could not read audio (HTTP ${response.status})`);
+        return new OfflineAudioContext(1, 1, 44100).decodeAudioData(await response.arrayBuffer());
+    })();
+    lastDecoded = {file, promise};
+    promise.catch(() => { if (lastDecoded?.promise === promise) lastDecoded = null; });
+    return promise;
+}
 function loadPeaks(file) {
     if (_peaks.has(file)) return _peaks.get(file);
     const p = (async () => {
-        const buf = await (await fetch(soundURL(file))).arrayBuffer();
-        const ctx = new OfflineAudioContext(1, 1, 44100);
-        const ab = await ctx.decodeAudioData(buf);
+        const ab = await decodeSound(file);
         const n = Math.max(1, Math.ceil(ab.duration * PEAKS_PER_S));
         const per = ab.length / n, peaks = new Float32Array(n);
         for (let c = 0; c < ab.numberOfChannels; c++) {
@@ -835,6 +1133,12 @@ function writeItem(node, i, patch, toAll = false) {
         while (st.items.length <= i) st.items.push({});
         st.items[i] = { ...st.items[i], ...patch };
     }
+    writeState(node, st);
+}
+
+function writeState(node, st) {
+    const w = widget(node, STATE_WIDGET);
+    if (!w) return;
     const out = {};
     if (st.all) out.all = st.all;
     if (st.items.length) out.items = st.items;
@@ -842,6 +1146,22 @@ function writeItem(node, i, patch, toAll = false) {
     // literally empty rather than writing a no-op object.
     w.value = Object.keys(out).length ? JSON.stringify(out) : "";
     w.callback?.(w.value);
+}
+
+// With Luna-H3-ShotList wired a picture's resize item travels with the picture (else it stays with its place).
+function moveStateItem(node, from, to) {
+    const st = readState(node);
+    if (!st.items.length) return;
+    while (st.items.length <= Math.max(from, to)) st.items.push({});
+    const [item] = st.items.splice(from, 1);
+    st.items.splice(to, 0, item);
+    writeState(node, st);
+}
+function dropStateItem(node, i) {
+    const st = readState(node);
+    if (i >= st.items.length) return;
+    st.items.splice(i, 1);
+    writeState(node, st);
 }
 
 // What the Python side will produce, mirrored here so the panel can show
@@ -918,7 +1238,7 @@ async function uploadFiles(files) {
 
 // --- output migration: begin (pure; tests\test_asset_outputs.mjs runs this block outside ComfyUI) ---
 // Every output, always (Luna-MinimaxH3 SPEC § 2): the ten fixed outputs at slots 0-9, image_1..image_9 at 10-18
-// whatever the number of picture cards, then fps (19) and vocals (20). ComfyUI sends each link's frontend slot
+// whatever the number of picture cards, then fps (19), vocals (20), start_picture (21) and end_picture (22). ComfyUI sends each link's frontend slot
 // number with the prompt (graphToPrompt: [origin_id, origin_slot]) and the backend reads that index of the returned
 // tuple, so the slots must be the Python order exactly and none may come or go.
 const MIGRATED_NODE = "Luna-H3-AssetLoader";
@@ -927,7 +1247,7 @@ const FIXED_OUTS = [["images", "IMAGE"], ["width", "INT"], ["height", "INT"], ["
                     ["video", "IMAGE"], ["frames", "INT"], ["overlap", "INT"]];
 const FIXED = FIXED_OUTS.length;
 const IMAGE_OUTS = Array.from({ length: 9 }, (_, i) => [`image_${i + 1}`, "IMAGE"]);
-const TAIL_OUTS = [["fps", "FLOAT"], ["vocals", "AUDIO"]];
+const TAIL_OUTS = [["fps", "FLOAT"], ["vocals", "AUDIO"], ["start_picture", "IMAGE"], ["end_picture", "IMAGE"]];
 const ALL_OUTS = [...FIXED_OUTS, ...IMAGE_OUTS, ...TAIL_OUTS];
 
 // The fixed-prefix rule, one rule, not one step per release: a saved node keeps the
@@ -951,8 +1271,8 @@ const outSlot = ([name, type]) => ({ name, localized_name: name, type, links: nu
 // workflow JSON before the graph is configured, root graph and subgraph definitions alike:
 //   1. the fixed-prefix rule above (an old save's links leaving image_1 or higher move up);
 //   2. then every slot the save lacks is APPENDED: the image_N it did not show (a save made while the node shrank
-//      to image_1..3 gets image_4..9), then fps and vocals. Appending moves no link.
-// A migrated save has all 21 slots, so it is never changed twice. Returns what it did, one line per change.
+//      to image_1..3 gets image_4..9), then fps, vocals, start_picture and end_picture. Appending moves no link.
+// A migrated save has all 23 slots, so it is never changed twice. Returns what it did, one line per change.
 function migrateWorkflowJSON(data) {
     const moved = [];
     const fixGraph = (g, where) => {
@@ -1059,6 +1379,7 @@ function migrateLiveNode(node, from) {
 // cards the node expects, and the image sockets past it are labelled as spare. Returns { target, shown, blocked }
 // for the callers; nothing can block any more.
 function applyCount(node) {
+    if (node.type === LIBRARY) return null;
     if (!node.outputs) return null;
     const w = widget(node, COUNT_WIDGET);
     if (!w) return null;
@@ -1164,6 +1485,7 @@ const inRect = (pos, r) =>
 // Which part is under the cursor, or "" — one function for draw, hover and click
 // so they can never disagree about where the boxes are.
 function ctlHit(node, pos) {
+    if (node.type === LIBRARY) return null;
     const rects = node._lunaCtlRects || countCtlRects(node, null);
     if (inRect(pos, rects.minus)) return "minus";
     if (inRect(pos, rects.num)) return "num";
@@ -1264,7 +1586,7 @@ function buildUI(node) {
         v: "video/*,.mp4,.mov,.mkv,.webm,.avi,.m4v",
         a: "audio/*,.mp3,.wav,.flac,.ogg,.opus,.m4a,.aac",
     };
-    const heads = {};
+    const heads = {}, warns = {};
     const section = (kind, title, grid, editors) => {
         const sec = document.createElement("div");
         sec.className = `luna-al-sec k-${kind}`;
@@ -1279,7 +1601,11 @@ function buildUI(node) {
         add.onclick = () => { picker.accept = ACCEPT[kind]; picker.click(); };
         h.appendChild(add);
         heads[kind] = h.querySelector(".n");
-        sec.append(h, grid, ...editors);
+        const warn = document.createElement("div");
+        warn.className = "luna-al-warn";
+        warn.style.display = "none";
+        warns[kind] = warn;
+        sec.append(h, warn, grid, ...editors);
         return sec;
     };
     // The node's overlap, a row of its own, with or without a song (SPEC § 2): frames each shot shares with the one
@@ -1403,28 +1729,36 @@ function buildUI(node) {
         // cards, the rest pictures.
         const sounds = files.filter(isAudioFile), clips = files.filter((f) => !isAudioFile(f) && isVideoFile(f));
         const pictures = files.filter((f) => !isAudioFile(f) && !isVideoFile(f));
+        // Any number of cards: the node is the film's library. The ceiling (9 / 3 / 3) belongs to a run without a scene
+        // and is warned about in the section (render), never refused here.
+        const wired = shotListWired(node);
         if (sounds.length) {
-            const m = readMedia(node);
-            const room = MAX_SOUNDS - m.audio.length;
-            const names = await uploadFiles(sounds.slice(0, Math.max(0, room)));
-            for (const file of names) m.audio.push({ file, start: 0, duration: 0, fill: settingsOf(m).audio.fill });
-            if (names.length) { writeMedia(node, m); selAudio = m.audio.length - 1; selVideo = -1; }
-            if (sounds.length > room) notice(`Room for ${MAX_SOUNDS} sounds; ${sounds.length - Math.max(0, room)} not added.`);
+            const names = await uploadFiles(sounds);
+            if (names.length) {
+                const m = readMedia(node), now = readPaths(node);
+                for (const file of names) addCard(now, m, "audio", { file, start: 0, duration: 0, fill: settingsOf(m).audio.fill }, wired);
+                writeMedia(node, m, now);
+                selAudio = m.audio.length - 1; selVideo = -1;
+            }
         }
         if (clips.length) {
-            const m = readMedia(node);
-            const room = MAX_VIDEOS - m.video.length;
-            const names = await uploadFiles(clips.slice(0, Math.max(0, room)));
-            for (const file of names) m.video.push({ file, ...NEW_VIDEO, ...settingsOf(m).video });   // ⚙ defaults
-            if (names.length) { writeMedia(node, m); selVideo = m.video.length - 1; selAudio = -1; }
-            if (clips.length > room) notice(`Room for ${MAX_VIDEOS} clips; ${clips.length - Math.max(0, room)} not added.`);
+            const names = await uploadFiles(clips);
+            if (names.length) {
+                const m = readMedia(node), now = readPaths(node);
+                for (const file of names) addCard(now, m, "video", { file, ...NEW_VIDEO, ...settingsOf(m).video }, wired);   // ⚙ defaults
+                writeMedia(node, m, now);
+                selVideo = m.video.length - 1; selAudio = -1;
+            }
         }
         if (pictures.length) {
             const names = await uploadFiles(pictures);
             if (names.length) {
-                const next = readPaths(node).concat(names).slice(0, MAX);
+                const m = readMedia(node);
+                let next = readPaths(node);
+                for (const file of names) next = addCard(next, m, "image", { file }, wired);
                 writePaths(node, next);
-                // The card list drives the socket count, both ways. The arrows still
+                writeMedia(node, m, next);
+                // The card list drives the socket count (up to the nine sockets), both ways. The arrows still
                 // override it by hand; the override holds until the list changes again.
                 syncCount(node, next.length);
                 if (!sounds.length && !clips.length) { selAudio = -1; selVideo = -1; }
@@ -1436,17 +1770,42 @@ function buildUI(node) {
     let dragFrom = -1;
 
     function render() {
+        if (node.type === LIBRARY) {
+            const scene = currentScene(node);
+            const media = readMedia(node);
+            const needsSize = media.video.some(c => (c.size || "canvas") === "canvas");
+            for (const [name, type] of Object.entries({seconds: "FLOAT", shot: "INT", song_start: "FLOAT", width: "INT", height: "INT"})) {
+                const index = node.inputs?.findIndex(i => i.name === name) ?? -1;
+                const show = !scene || (needsSize && ["width", "height"].includes(name));
+                if (show && index < 0) node.addInput(name, type);
+                if (!show && index >= 0 && node.inputs[index].link == null) node.removeInput(index);
+            }
+        }
+        const sceneInput = node.inputs?.find(input => input.name === "shot");
+        if (sceneInput) sceneInput.label = "scene number";
+        const driver = node.inputs?.find(input => input.name === "chain");
+        if (driver) driver.label = "scene / chain";
         const paths = readPaths(node);
         const media = readMedia(node);
+        node._lunaPaths = paths;   // the lines before the next typing in image_paths (retypePaths)
         if (selAudio >= media.audio.length) selAudio = media.audio.length - 1;
         if (selVideo >= media.video.length) selVideo = media.video.length - 1;
         cards.replaceChildren();
         vcards.replaceChildren();
         acards.replaceChildren();
         counter.textContent = "";
-        heads.p.textContent = `${paths.length} / ${MAX}`;
-        heads.v.textContent = `${media.video.length} / ${MAX_VIDEOS}`;
-        heads.a.textContent = `${media.audio.length} / ${MAX_SOUNDS}`;
+        // Any number of cards. Without Luna-H3-ShotList on chain a run sends every card to H3, so the counts read against
+        // H3's own ceiling and a card past it is warned about in its section; with it a scene takes the few it names.
+        const scenes = shotListWired(node);
+        const limit = { p: MAX, v: MAX_VIDEOS, a: MAX_SOUNDS }, have = { p: paths.length, v: media.video.length, a: media.audio.length };
+        const what = { p: "reference pictures", v: "clips", a: "sounds" };
+        for (const k of ["p", "v", "a"]) {
+            heads[k].textContent = scenes ? String(have[k]) : `${have[k]} / ${limit[k]}`;
+            const over = !scenes && have[k] > limit[k];
+            warns[k].style.display = over ? "" : "none";
+            warns[k].textContent = over ? `MiniMax H3 takes at most ${limit[k]} ${what[k]} in one render, so a run stops. Wire `
+                + `Luna-H3-ShotList's chain to this node and choose the assets of each scene, or take cards off.` : "";
+        }
 
         // No early return on an empty row: renderPreview/renderPanel handle "nothing
         // loaded" themselves, and skipping them once left a removed picture on screen.
@@ -1458,15 +1817,11 @@ function buildUI(node) {
         };
         if (!paths.length) empty(cards, "No pictures. + add, or type file names in image_paths (Fields).");
         if (!media.video.length) empty(vcards, "No clips. + add a video.");
-        if (!media.audio.length) empty(acards, "No sounds. + add a song — sound 1 drives the shot.");
-        if (paths.length > MAX) {
-            const warn = document.createElement("div");
-            warn.className = "luna-al-warn";
-            warn.textContent = `MiniMax H3 takes at most ${MAX} references.`;
-            cards.appendChild(warn);
-        }
-        // Each card's @ name and the tag H3 receives (cardTags), for the card titles.
+        if (!media.audio.length) empty(acards, scenes ? "Add a recording for a scene to use." : "No sounds. + add a song — sound 1 drives the shot.");
+        // Each card's @ name and the tag H3 receives (cardTags), for the card titles; tags.entries: the library.
         const tags = h3Tags(node), names = tags.names;
+        const lib = (kind) => tags.entries.filter((e) => e.kind === kind);
+        const libP = lib("image"), libV = lib("video"), libA = lib("audio");
 
         paths.forEach((name, i) => {
             const card = document.createElement("div");
@@ -1483,9 +1838,9 @@ function buildUI(node) {
 
             const pic = document.createElement("div");
             pic.className = "luna-al-pic";
-            pic.textContent = i + 1;
-            // The real tag: a keyframe on an earlier card moves this one's <Picture n> down.
-            const label = names.p[i];
+            pic.textContent = badgeOf(libP[i].alias);
+            // The real @ name and tag: a keyframe on an earlier card moves this one's <Picture n> down.
+            const label = `${names.p[i]} · ${libP[i].name}`;
             pic.title = label;
             card.title = `${label}\n${name}`;
 
@@ -1496,7 +1851,7 @@ function buildUI(node) {
             dim.textContent = "…";
             const nm = document.createElement("div");
             nm.className = "luna-al-name";
-            nm.textContent = name;
+            nm.textContent = libP[i].image_function ? `${libP[i].name} · ${IMAGE_TYPES[libP[i].image_function][0]}` : libP[i].name;
             nm.title = name;
             cap.append(dim, nm);
 
@@ -1521,12 +1876,12 @@ function buildUI(node) {
             x.title = "Remove";
             x.onclick = (ev) => {
                 ev.stopPropagation();
-                const next = readPaths(node);
-                next.splice(i, 1);
-                // A picture's role travels with it.
-                const m = readMedia(node);
-                if (m.pictures.length > i) { m.pictures.splice(i, 1); writeMedia(node, m); }
+                // A picture's id, name, role and placement go with it; the cards after it keep their ids.
+                const m = readMedia(node), wired = shotListWired(node), keeps = keepsNames(m, "image", wired);
+                const next = removeCard(readPaths(node), m, "image", i, wired);
+                if (keeps) dropStateItem(node, i);   // its resize item goes with it (else the items stay with their places)
                 writePaths(node, next);
+                writeMedia(node, m, next);
                 syncCount(node, next.length);
                 render();
             };
@@ -1539,18 +1894,13 @@ function buildUI(node) {
                 ev.preventDefault();
                 card.classList.remove("over");
                 if (dragFrom < 0 || dragFrom === i) return;
-                const next = readPaths(node);
-                const [moved] = next.splice(dragFrom, 1);
-                next.splice(i, 0, moved);
-                // Keep each picture's role with the picture, not with the slot.
-                const m = readMedia(node);
-                if (m.pictures.some((p) => p?.role === "key")) {
-                    while (m.pictures.length < Math.max(next.length, dragFrom + 1)) m.pictures.push({});
-                    const [mr] = m.pictures.splice(dragFrom, 1);
-                    m.pictures.splice(i, 0, mr);
-                    writeMedia(node, m);
-                }
-                writePaths(node, next);   // reorder IS the renumbering
+                // Each picture's id, name, role and placement travel with the picture, not with the slot. Wired to
+                // Luna-H3-ShotList its @ name and resize item travel too; else reorder IS the renumbering.
+                const m = readMedia(node), wired = shotListWired(node), keeps = keepsNames(m, "image", wired);
+                const next = moveCard(readPaths(node), m, dragFrom, i, wired);
+                if (keeps) moveStateItem(node, dragFrom, i);
+                writePaths(node, next);
+                writeMedia(node, m, next);
                 render();
             });
 
@@ -1564,10 +1914,10 @@ function buildUI(node) {
             card.className = "luna-al-card" + (i === selVideo ? " sel" : "");
             card.style.cursor = "pointer";
             // Read at hover: whether the clip has sound (its <Audio n>) is only known once its info is in.
-            card.title = `${names.v[i]}\n${c.file}`;
+            card.title = `${names.v[i]} · ${libV[i].name}\n${c.file}`;
             card.addEventListener("mouseenter", () => {
                 const t = h3Tags(node);
-                card.title = `${t.names.v[i]}${t.videoAudio[i] ? `, its sound ${t.videoAudio[i]}` : ""}\n${c.file}`;
+                card.title = `${t.names.v[i]} · ${libV[i].name}${t.videoAudio[i] ? `, its sound ${t.videoAudio[i]}` : ""}\n${c.file}`;
             });
             card.onclick = () => pick("v", i);
             const img = document.createElement("img");
@@ -1575,7 +1925,7 @@ function buildUI(node) {
             img.src = stripURL(c.file, 1);
             const pic = document.createElement("div");
             pic.className = "luna-al-pic vid";
-            pic.textContent = `V${i + 1}`;
+            pic.textContent = badgeOf(libV[i].alias);
             const cap = document.createElement("div");
             cap.className = "luna-al-cap";
             const dim = document.createElement("div");
@@ -1583,7 +1933,8 @@ function buildUI(node) {
             dim.textContent = "reading…";
             const nm = document.createElement("div");
             nm.className = "luna-al-name";
-            nm.textContent = c.file;
+            nm.textContent = libV[i].name;
+            nm.title = c.file;
             cap.append(dim, nm);
             const x = document.createElement("div");
             x.className = "luna-al-x";
@@ -1592,7 +1943,7 @@ function buildUI(node) {
             x.onclick = (ev) => {
                 ev.stopPropagation();
                 const m = readMedia(node);
-                m.video.splice(i, 1);
+                removeCard(readPaths(node), m, "video", i, shotListWired(node));
                 writeMedia(node, m);
                 if (selVideo >= m.video.length) selVideo = m.video.length - 1;
                 render();
@@ -1613,23 +1964,31 @@ function buildUI(node) {
             const card = document.createElement("div");
             card.className = "luna-al-card snd" + (i === selAudio ? " sel" : "");
             // Read at hover: a silent clip moves the <Audio n> numbers once its info is in.
-            const soundTitle = (t) => `${t.names.a[i]}${i === 0 ? " — the song on the audio output" : ""}\n${c.file}`;
+            const soundTitle = (t) => `${t.names.a[i]} · ${libA[i].name}${i === 0 ? " — the song on the audio output" : ""}\n${c.file}`;
             card.title = soundTitle(tags);
             card.addEventListener("mouseenter", () => { card.title = soundTitle(h3Tags(node)); });
-            card.onclick = () => pick("a", i);
+            const range = sceneWindow(currentScene(node), libA[i]);
+            const expanded = !!range && i === selAudio;
+            card.onclick = () => pick("a", expanded ? -1 : i);
             const cv = document.createElement("canvas");
             cv.className = "luna-al-snd";
+            if (expanded) {
+                cv.style.display = "none";
+                card.classList.add("expanded");
+                card.title = "Collapse scene audio";
+            }
             const pic = document.createElement("div");
             pic.className = "luna-al-pic snd";
-            pic.textContent = `A${i + 1}`;
+            pic.textContent = badgeOf(libA[i].alias);
             const cap = document.createElement("div");
             cap.className = "luna-al-cap";
             const dim = document.createElement("div");
             dim.className = "luna-al-dim";
-            dim.textContent = "reading…";
+            dim.textContent = range ? `${clock(range.start)}–${clock(range.start + range.duration)}` : "reading…";
             const nm = document.createElement("div");
             nm.className = "luna-al-name";
-            nm.textContent = c.file;
+            nm.textContent = libA[i].name;
+            nm.title = c.file;
             cap.append(dim, nm);
             const x = document.createElement("div");
             x.className = "luna-al-x";
@@ -1638,18 +1997,29 @@ function buildUI(node) {
             x.onclick = (ev) => {
                 ev.stopPropagation();
                 const m = readMedia(node);
-                m.audio.splice(i, 1);
+                removeCard(readPaths(node), m, "audio", i, shotListWired(node));
                 writeMedia(node, m);
                 if (selAudio >= m.audio.length) selAudio = m.audio.length - 1;
                 if (!m.audio.length) selAudio = -1;
                 render();
             };
             card.append(cv, pic, x, cap);
+            if (range && !expanded) {
+                const play = document.createElement("button");
+                play.className = "scene-play";
+                play.title = play.ariaLabel = "Play scene interval";
+                play.textContent = "▶";
+                play.onclick = ev => {
+                    ev.stopPropagation();
+                    audition(c.file, range.start, range.duration, c.fill, play);
+                };
+                card.appendChild(play);
+            }
             acards.appendChild(card);
             loadPeaks(c.file).then((info) => {
-                dim.textContent = `${clock(info.duration).replace(/\.\d+$/, "")} · ${(info.sampleRate / 1000).toFixed(1)} kHz`;
-                const dur = soundWindow(c, i, shotLen());
-                setTimeout(() => drawWave(cv, info, 0, info.duration, c.start, c.start + dur, { step: 2 }), 0);
+                if (!range) dim.textContent = `${clock(info.duration).replace(/\.\d+$/, "")} · ${(info.sampleRate / 1000).toFixed(1)} kHz`;
+                const dur = range?.duration ?? soundWindow(c, i, shotLen()), start = range?.start ?? c.start;
+                if (!expanded) setTimeout(() => drawWave(cv, info, 0, info.duration, start, start + dur, { step: 2 }), 0);
             }).catch(() => { dim.textContent = "cannot be read"; });
         });
 
@@ -1666,7 +2036,50 @@ function buildUI(node) {
         node.setDirtyCanvas(true, true);
     }
 
+    // One row in a card's editor: its Name and its @ number. A cleared name is the file's name again; a number another
+    // card of the kind has is swapped with it (setIdentity).
+    function identityRow(host, kind, i) {
+        const k = { p: "image", v: "video", a: "audio" }[kind];
+        const e = libraryOf(node).filter((x) => x.kind === k)[i];
+        if (!e) return;
+        const row = document.createElement("div");
+        row.className = "luna-al-row";
+        row.innerHTML = `<div class="luna-al-lbl">Name</div><input class="luna-al-txt nm" style="flex:1 1 80px;min-width:0" title="The name the scene editor and the brief show. Clear it for the file's name."><div class="luna-al-lbl" style="min-width:0">@${k}</div><input class="luna-al-num at" type="number" min="1" step="1" style="width:52px" title="The number of its @ name, @${k}N. A number another card has is swapped with it.">`;
+        const nm = row.querySelector(".nm"), at = row.querySelector(".at");
+        nm.value = e.name;
+        nm.placeholder = fileStem(e.file);
+        at.value = String(aliasNumber(e.alias, k));
+        const apply = (patch) => {
+            const m = readMedia(node), paths = readPaths(node);
+            setIdentity(paths, m, k, i, patch, shotListWired(node));
+            writeMedia(node, m, paths);
+            render();
+        };
+        nm.onchange = () => apply({ name: nm.value });
+        at.onchange = () => { const v = Math.round(Number(at.value)); if (Number.isFinite(v) && v >= 1) apply({ number: v }); else render(); };
+        for (const inp of [nm, at]) inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") inp.blur(); ev.stopPropagation(); });
+        host.appendChild(row);
+    }
+
     function renderOverlap() {
+        const row = currentScene(node);
+        if (row) {
+            const start = row.master_start_frame / row.fps;
+            ovRow.title = "Edit scene timing and sound on Luna-H3-ShotList.";
+            const heading = document.createElement("strong"), timing = document.createElement("div");
+            const status = upstreamNode(node, "chain")?.lunaSceneStatus?.();
+            heading.textContent = status ? (status.startsWith("Rendering") || status.startsWith("Using selected take")
+                ? status : `${status} · Viewing scene ${row.scene}`) : `ShotList · Scene ${row.scene} of ${row.scenes}`;
+            timing.textContent = `${row.frames} render frames · ${row.visible_end - row.visible_start} kept · ${row.overlap} overlap`;
+            const sound = document.createElement("div");
+            sound.textContent = row.sound === "external" ? `External song · ${clock(start)}–${clock(start + row.frames / row.fps)}`
+                : row.sound === "native" ? "Native H3 sound" : "Silent scene";
+            ovRow.style.display = "block";
+            ovRow.replaceChildren(heading, timing, sound);
+            return;
+        }
+        ovRow.style.display = "";
+        ovRow.title = "Shared frames between consecutive clips.";
         const m = readMedia(node), [ov, warn] = nodeOverlap(m);
         ovRow.innerHTML = `<div class="luna-al-lbl">Overlap</div><div class="luna-al-seg"></div><span class="luna-al-io"></span>`;
         const seg = ovRow.querySelector(".luna-al-seg");
@@ -1765,9 +2178,57 @@ function buildUI(node) {
             ? `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b> &nbsp; ${nat[0]}×${nat[1]} → <b>${out[0]}×${out[1]}</b>`
             : `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b>`;
         head.appendChild(who);
+        identityRow(panel, "p", selected);
+        const library = libraryOf(node).filter(e => e.kind === "image"), entry = library[selected];
+        const select = (label, current, groups, onChange) => {
+            const field = document.createElement("select");
+            field.setAttribute("aria-label", label);
+            for (const [groupLabel, options] of groups) {
+                const host = groupLabel ? document.createElement("optgroup") : field;
+                if (groupLabel) { host.label = groupLabel; field.append(host); }
+                for (const [value, name] of options) host.append(new Option(name, value));
+            }
+            field.value = current || "";
+            field.onchange = () => {
+                const data = readMedia(node);
+                stampLibrary(paths, data, shotListWired(node));
+                const card = data.pictures.find(p => p.id === entry.id);
+                if (!card) return;
+                onChange(card, field.value, data.pictures);
+                writeMedia(node, data, paths);
+                render();
+            };
+            row(label).appendChild(field);
+        };
+        const types = Object.entries(IMAGE_TYPES);
+        const options = types.filter(([key, [, type]]) => key === type).map(([key, [label]]) => [key, label]);
+        const music = types.filter(([key, [, type]]) => key !== type)
+            .map(([key, [label, type]]) => [key, `${label} · ${IMAGE_TYPES[type][0]}`]);
+        select("Image function", entry.image_function,
+            [["", [["", "Choose…"]]], ["Music video", music], ["Builder references", options]],
+            (card, value, pictures) => {
+                if (value) card.image_function = value; else delete card.image_function;
+                const type = IMAGE_TYPES[value]?.[1];
+                if (!["outfit", "prop", "object", "vehicle", "other"].includes(type)) delete card.holder_id;
+                if (!["character", "creature"].includes(type))
+                    for (const p of pictures) if (p.holder_id === card.id) delete p.holder_id;
+            });
+        if (["outfit", "prop", "object", "vehicle", "other"].includes(entry.reference_type)) {
+            const owners = library.filter(e => ["character", "creature"].includes(e.reference_type));
+            select(entry.reference_type === "outfit" ? "Worn by" : "Used by", entry.holder_id,
+                [["", [["", "Unassigned"], ...owners.map(e => [e.id, e.name])]]],
+                (card, value) => { if (value) card.holder_id = value; else delete card.holder_id; });
+        }
 
         // Reference for H3, or a keyframe anchored on the shot.
         const mm = readMedia(node);
+        const scene = currentScene(node);
+        if (scene) {
+            const uses = scene.assets.filter(a => a.asset_id === entry.id).map(a => a.role || entry.role);
+            const line = row(`Scene ${scene.scene} use`);
+            line.append(document.createTextNode(uses.length ? uses.join(", ") : "Unassigned"));
+            line.title = "Set this scene’s use in ShotList → Edit film.";
+        }
         roleRow(panel, "p", selected, [["ref", "Reference"], ["key", "Keyframe on the shot"]],
                 picRole(mm, selected), Number(mm.pictures[selected]?.at) || 0, 1);
 
@@ -1837,6 +2298,9 @@ function buildUI(node) {
     // seconds at the shot's rate when there are any, else the length kept on the node (124 frames = MiniMax H3's
     // 5.17 s default), rounded UP onto the target's grid; past 362 on H3 a warning, never a cut.
     function shotLen() {
+        const row = currentScene(node);
+        if (row) return { frames: row.frames, from: "ShotList", rate: row.fps, grid: "h3",
+                          seconds: row.frames / row.fps, warning: framesWarning(row.frames, "h3") };
         const m = readMedia(node), grid = targetOf(m).grid, rate = shotRate(m), ws = wiredSeconds();
         const wired = ws.wired && ws.value > 0;
         const frames = wired ? framesFor(ws.value, rate, grid) : framesUp(m.shot?.frames || 124, grid);
@@ -1847,7 +2311,7 @@ function buildUI(node) {
     function setPlacement(kind, i, patch) {
         const m = readMedia(node);
         if (kind === "p") {
-            while (m.pictures.length <= i) m.pictures.push({});
+            m.pictures = pictureCards(readPaths(node), m.pictures);   // one card per line, whatever the field said before
             m.pictures[i] = { ...m.pictures[i], ...patch };
         } else {
             const list = kind === "v" ? m.video : m.audio;
@@ -1870,7 +2334,8 @@ function buildUI(node) {
         const S = shotLen().frames;
         const row = document.createElement("div");
         row.className = "luna-al-row";
-        row.innerHTML = `<div class="luna-al-lbl">Role</div><div class="luna-al-seg"></div>`;
+        row.innerHTML = `<div class="luna-al-lbl">${kind === "p" ? "Default H3 use" : "Role"}</div><div class="luna-al-seg"></div>`;
+        if (kind === "p") row.title = "Used standalone and when a scene assigns the picture without specifying its use.";
         const segEl = row.querySelector(".luna-al-seg");
         for (const [val, text] of roles) {
             const o = document.createElement("div");
@@ -1896,6 +2361,8 @@ function buildUI(node) {
     }
 
     function renderTimeline() {
+        // This editable timeline places standalone cards. Per-scene assignments live on ShotList.
+        if (currentScene(node)) { tl.style.display = "none"; tl.replaceChildren(); return; }
         const m = readMedia(node), paths = readPaths(node);
         if (!paths.length && !m.video.length && !m.audio.length) { tl.style.display = "none"; tl.replaceChildren(); return; }
         tl.style.display = "";
@@ -1972,21 +2439,21 @@ function buildUI(node) {
         paths.forEach((name, i) => {
             if (picRole(m, i) === "key") {
                 const at = Number(m.pictures[i]?.at) || 0;
-                place(tp, "key", "p", i, at, 1, String(i + 1), `${tags.names.p[i]}: picture card ${i + 1} at frame ${at}, not sent as a reference`, selAudio < 0 && selVideo < 0 && selected === i);
-            } else chip("p", tags.names.p[i], "p", i, `@image${i + 1} in the prompt becomes ${tags.pictures[i]}: picture card ${i + 1} (${name})`);
+                place(tp, "key", "p", i, at, 1, badgeOf(tags.alias.p[i]), `${tags.names.p[i]}: picture card ${i + 1} at frame ${at}, not sent as a reference`, selAudio < 0 && selVideo < 0 && selected === i);
+            } else chip("p", tags.names.p[i], "p", i, `${tags.alias.p[i]} in the prompt becomes ${tags.pictures[i]}: picture card ${i + 1} (${name})`);
         });
         m.video.forEach((c, k) => {
             if (clipRole(c) === "guide") {
                 const len = clipLen(c), at = Number(c.at) || 0;
-                place(tv, "vid", "v", k, at, len, `V${k + 1} · ${at}–${at + len - 1}`, `${tags.names.v[k]}: clip V${k + 1} on the shot, not sent as a reference`, selVideo === k);
+                place(tv, "vid", "v", k, at, len, `${badgeOf(tags.alias.v[k])} · ${at}–${at + len - 1}`, `${tags.names.v[k]}: clip V${k + 1} on the shot, not sent as a reference`, selVideo === k);
             } else chip("v", tags.names.v[k] + (tags.videoAudio[k] ? ` + ${tags.videoAudio[k]}` : ""), "v", k,
-                `@video${k + 1} in the prompt becomes ${tags.videos[k]}: clip card V${k + 1}` + (tags.videoAudio[k] ? `; its sound is ${tags.videoAudio[k]}` : ""));
+                `${tags.alias.v[k]} in the prompt becomes ${tags.videos[k]}: clip card V${k + 1}` + (tags.videoAudio[k] ? `; its sound is ${tags.videoAudio[k]}` : ""));
         });
         m.audio.forEach((c, j) => {
             const role = soundRole(c, j);
-            if (role === "ref") { chip("a", tags.names.a[j], "a", j, `@audio${j + 1} in the prompt becomes ${tags.sounds[j]}: sound card A${j + 1}`); return; }
+            if (role === "ref") { chip("a", tags.names.a[j], "a", j, `${tags.alias.a[j]} in the prompt becomes ${tags.sounds[j]}: sound card A${j + 1}`); return; }
             const at = Number(c.at) || 0;
-            place(ta, "snd", "a", j, at, S - at, `A${j + 1} · ${role === "lock" ? "locked" : "guide"} from ${at}`,
+            place(ta, "snd", "a", j, at, S - at, `${badgeOf(tags.alias.a[j])} · ${role === "lock" ? "locked" : "guide"} from ${at}`,
                 `${tags.names.a[j]}: sound A${j + 1} ${role === "lock" ? "locked — the picture follows it" : "as a guide"}, from frame ${at}, not sent as a reference`, selAudio === j);
         });
         if (!refs.children.length) refs.innerHTML = `<span class="luna-al-tlnote">none — everything is on the shot</span>`;
@@ -2033,17 +2500,48 @@ function buildUI(node) {
     const audioExtraRows = () => {
         const c = readMedia(node).audio[selAudio];
         const role = c ? soundRole(c, selAudio) : "ref";
-        return 1 + (c?.position === "shot" ? 1 : 0) + 1 + (role !== "ref" ? 1 : 0);   // Position, Shot, Role, At frame
+        return 1 + (c?.position === "shot" ? 1 : 0) + 1 + (role !== "ref" ? 1 : 0) + 1;   // Position, Shot, Role, At frame, Name
     };
 
-    let player = null, playRaf = 0;
+    let context, source, playButton, playRaf = 0, playback = 0;
     function stopPlay() {
         cancelAnimationFrame(playRaf);
-        player?.pause();
+        playback++;
+        if (source) { source.onended = null; source.stop(); source.disconnect(); source = null; }
+        if (playButton) { playButton.textContent = "▶"; playButton = null; }
         aed.querySelectorAll(".luna-al-ph").forEach((p) => { p.style.display = "none"; });
         const b = aed.querySelector(".luna-al-play");
         if (b) b.textContent = "▶";
     }
+    async function audition(file, start, duration, fill, button, onTime) {
+        const toggling = playButton === button;
+        stopPlay();
+        if (toggling) return;
+        const token = playback;
+        playButton = button;
+        button.textContent = "■";
+        try {
+            context ||= new AudioContext();
+            const [, buffer] = await Promise.all([context.resume(), decodeSound(file)]);
+            if (playback !== token) return;
+            if (start < 0 || start >= buffer.duration) throw Error("The scene starts outside this audio file.");
+            source = context.createBufferSource();
+            source.buffer = buffer;
+            source.loop = fill === "loop";
+            source.connect(context.destination);
+            const now = context.currentTime;
+            source.onended = stopPlay;
+            source.start(now, start);
+            source.stop(now + duration);
+            if (onTime) {
+                const tick = () => { onTime(start + context.currentTime - now); playRaf = requestAnimationFrame(tick); };
+                tick();
+            }
+        } catch (error) {
+            if (playback === token) { stopPlay(); notice(error.message || "Could not play this interval."); }
+        }
+    }
+    node._lunaCloseAudio = () => { stopPlay(); context?.close(); };
 
     function renderAudio() {
         stopPlay();
@@ -2061,14 +2559,21 @@ function buildUI(node) {
         const nudge = () => Number(settingsOf(media).audio.nudge) || 0.1;
         // A wired song_start (Luna-H3-ShotList) places the window; the card's start and
         // its shot-number mode stand aside, exactly as in Python.
-        const wss = wiredSongStart(), placed = wss.wired;
-        const byShot = card.position === "shot" && !placed;
+        const row = currentScene(node);
+        const entry = row && libraryOf(node).filter(e => e.kind === "audio")[idx];
+        const assignment = row?.assets.find(a => a.asset_id === entry?.id);
+        const range = sceneWindow(row, entry), role = assignment?.role;
+        const sceneSong = !!range;
+        const wss = row ? {wired: sceneSong, value: row.master_start_frame / row.fps, from: "ShotList"} : wiredSongStart();
+        const placed = wss.wired;
+        const byShot = !row && card.position === "shot" && !placed;
         let start = Number(card.start) || 0, songStart = Number(card.song_start) || 0;
-        let dur = soundWindow(card, idx, shot), info = null;
+        const timingIndex = row ? (sceneSong ? 0 : 1) : idx;
+        let dur = range?.duration ?? soundWindow(card, timingIndex, shot), info = null;
         // A wired seconds input owns the song's length (the shot); cards 2-3 keep their own, at most the shot.
-        const isSong = idx === 0;
+        const isSong = row ? sceneSong : idx === 0;
         const ws = wiredSeconds(), wsh = wiredShot();
-        const lockLen = ws.wired && idx === 0;
+        const lockLen = sceneSong || (!row && ws.wired && idx === 0);
         const placedNote = () => notice(`The start comes from the song_start input (${wss.from}).`);
         const shotNo = () => Math.max(1, Math.round(wsh.wired && wsh.value > 0 ? wsh.value : Number(card.shot) || 1));
 
@@ -2087,9 +2592,9 @@ function buildUI(node) {
             <div class="rolehost" style="display:flex;flex-direction:column;gap:5px"></div>
             <div class="luna-al-row"><div class="luna-al-lbl">Position</div><div class="luna-al-seg pos"></div></div>
             <div class="luna-al-row shotrow"><div class="luna-al-lbl">Shot</div>
-              <div class="luna-al-nf"><span class="luna-al-nud" data-s="-1" title="Previous shot">◀</span><input class="sn" style="width:46px"><span class="luna-al-nud" data-s="1" title="Next shot">▶</span><span class="luna-al-lock sl"></span></div></div>
+              <div class="luna-al-nf"><span class="luna-al-nud" data-s="-1" title="Previous scene">◀</span><input class="sn" style="width:46px"><span class="luna-al-nud" data-s="1" title="Next scene">▶</span><span class="luna-al-lock sl"></span></div></div>
             <div class="luna-al-row"><div class="luna-al-lbl">Song ends</div><div class="luna-al-seg fill"></div></div>
-            <div class="luna-al-row vocrow"><div class="luna-al-lbl">Vocal stem</div><div class="luna-al-nf"><span class="luna-al-lock vn"></span><span class="luna-al-opt vadd" title="The vocal stem of this song (for H3's lip-sync lock): cut to the same window, out on vocals">+ stem</span><span class="luna-al-opt vx" title="Remove the vocal stem">Remove</span></div></div>
+            <div class="luna-al-row vocrow"><div class="luna-al-lbl">Vocal stem</div><div class="luna-al-nf"><span class="luna-al-lock vn"></span><span class="luna-al-opt vadd" title="The vocal stem of this song (for H3's lip-sync lock): cut to the same window and sent through RefsOut’s H3 audio lock when enabled">+ stem</span><span class="luna-al-opt vx" title="Remove the vocal stem">Remove</span></div></div>
             <div class="luna-al-astat"></div>`;
         const $ = (s) => aed.querySelector(s);
         $(".nm").textContent = card.file;
@@ -2098,6 +2603,7 @@ function buildUI(node) {
         // The visible part of the song: [v0, v1] seconds. Kept per song across
         // re-renders, so a zoom survives every edit. Whole song until zoomed.
         let view = _songView.get(card.file) || null;
+        if (range && view && (range.start < view.v0 || range.start + range.duration > view.v1)) view = null;
         const T0 = () => info?.duration || 0;
         const vspan = () => (view ? view.v1 - view.v0 : T0());
         const setView = (v0, span) => {
@@ -2109,6 +2615,7 @@ function buildUI(node) {
         };
         const V0 = () => (view ? view.v0 : 0), V1 = () => (view ? view.v1 : T0());
         const iSt = $(".st"), iDu = $(".du"), iEn = $(".en"), iSn = $(".sn");
+        identityRow($(".rolehost"), "a", idx);
         roleRow($(".rolehost"), "a", idx,
                 idx === 0 ? [["lock", "Lock to shot"], ["guide", "Guide at frame"], ["ref", "Reference"]]
                           : [["guide", "Guide at frame"], ["ref", "Reference"]],   // the shot has one locked sound: the song
@@ -2139,7 +2646,7 @@ function buildUI(node) {
                 host.appendChild(o);
             }
         };
-        seg($(".pos"), [["free", "Free"], ["shot", "By shot number"]], card.position, (v) => {
+        seg($(".pos"), [["free", "Free"], ["shot", "By scene number"]], card.position, (v) => {
             if (v === card.position) return;
             if (v === "shot") {
                 // Start from what is on screen: this window becomes shot 1.
@@ -2147,8 +2654,9 @@ function buildUI(node) {
             } else commit({ position: "free", start: +winStart().toFixed(6) });
         });
         seg($(".fill"), [["silence", "Silence"], ["loop", "Loop the song"]], card.fill, (v) => commit({ fill: v }));
-        // The vocal stem rides sound card 1 only: the same start, length and fill as the song.
-        $(".vocrow").style.display = idx === 0 ? "" : "none";
+        // The vocal stem: the same start, length and fill as the song. Sound card 1's without Luna-H3-ShotList; with it
+        // any sound can be a scene's song, so every sound card has the row.
+        $(".vocrow").style.display = idx === 0 || shotListWired(node) ? "" : "none";
         $(".vn").textContent = card.vocals ? card.vocals : "none";
         $(".vx").style.display = card.vocals ? "" : "none";
         $(".vadd").textContent = card.vocals ? "Change" : "+ stem";
@@ -2165,18 +2673,26 @@ function buildUI(node) {
             pickStem.click();
         };
         $(".vx").onclick = () => commit({ vocals: "" });
-        $(".shotrow").style.display = byShot ? "" : "none";
-        $(".pos").parentElement.style.display = placed ? "none" : "";
+        $(".shotrow").style.display = isSong || byShot ? "" : "none";
+        $(".shotrow .luna-al-lbl").textContent = "Scene number";
+        if (sceneSong) $(".shotrow").querySelectorAll("[data-s]").forEach(b => b.hidden = true);
+        $(".pos").parentElement.style.display = row || placed ? "none" : "";
         $(".stl").textContent = byShot ? "Song start" : "Start";
 
         function commit(patch = {}) {
             const m = readMedia(node);
             if (!m.audio[idx]) return;
+            if (sceneSong) {
+                Object.assign(m.audio[idx], patch);
+                writeMedia(node, m);
+                render();
+                return;
+            }
             // A new length (an edge, the Duration field): the song's is the node's shot length, rounded UP onto the
             // grid (a wired seconds input owns it instead); a card 2-3's is its own Duration, at most the shot. An
             // unchanged length keeps what is stored, so a card on 0 (= the shot) keeps following the shot.
-            const len = soundLengthPatch(idx, dur, shot);
-            const changed = Math.abs(dur - soundWindow(card, idx, shot)) > 1e-6;
+            const len = soundLengthPatch(timingIndex, dur, shot);
+            const changed = Math.abs(dur - soundWindow(card, timingIndex, shot)) > 1e-6;
             if (!ws.wired && len.shotFrames && changed) m.shot = { frames: len.shotFrames };
             const duration = isSong || changed ? +len.duration.toFixed(6) : Number(m.audio[idx].duration) || 0;
             m.audio[idx] = { ...m.audio[idx], start: +start.toFixed(6), song_start: +songStart.toFixed(6),
@@ -2195,14 +2711,15 @@ function buildUI(node) {
             iEn.value = `${clock(a)} – ${clock(a + e)}`;
             iDu.readOnly = lockLen;
             iDu.classList.toggle("lockd", lockLen);
-            $(".dl").textContent = !isSong ? `at most the shot, ${shot.seconds.toFixed(2)} s` : (ws.wired
+            $(".dl").textContent = sceneSong ? `${row.frames} frames from ShotList` : !isSong ? `at most the shot, ${shot.seconds.toFixed(2)} s` : (ws.wired
                 ? (ws.value > 0 ? `🔒 ${shot.frames} frames · ${ws.from}` : `🔒 set by ${ws.from} — known after a run`)
                 : `${framesFor(e, rate, grid)} frames at ${+rate.toFixed(3)} fps · the shot length`)
                 + (shot.warning ? ` · ${shot.frames} is past 362: kept, not cut` : "");
-            iSn.value = String(n);
-            iSn.readOnly = wsh.wired;
-            iSn.classList.toggle("lockd", wsh.wired);
-            $(".sl").textContent = wsh.wired
+            iSn.value = String(sceneSong ? row.scene : n);
+            iSn.readOnly = placed || wsh.wired;
+            for (const arrow of root.querySelectorAll(".shotrow [data-s]")) arrow.hidden = iSn.readOnly;
+            iSn.classList.toggle("lockd", iSn.readOnly);
+            $(".sl").textContent = sceneSong ? "from ShotList" : wsh.wired
                 ? (wsh.value > 0 ? `🔒 from ${wsh.from}` : `🔒 set by ${wsh.from} — known after a run`)
                 : (N ? `of ${N}` : "");
             win.classList.toggle("locked", lockLen || placed);
@@ -2230,14 +2747,18 @@ function buildUI(node) {
             }
             const last = _lastSong.get(node.id);
             let msg;
-            if (byShot && step() <= 0)
+            if (row && !assignment)
+                msg = "This library sound is not assigned to the selected scene.";
+            else if (sceneSong)
+                msg = `Scene ${row.scene} · ${role === "vocals" ? "Vocal stem" : "Song"} · ${clock(a)}–${clock(a + e)} · ${row.frames} render frames · ${row.visible_end - row.visible_start} kept.`;
+            else if (byShot && step() <= 0)
                 msg = `<span class="w">The overlap is as long as the shot, so the song would never move on. Choose a smaller overlap.</span>`;
             else if (byShot && T && a >= T)
-                msg = `<span class="w">Shot ${n} would start at ${clock(a)}, after the song ends (${clock(T)}). This song has ${N} shot(s); the run will stop with that message.</span>`;
+                msg = `<span class="w">Scene ${n} would start at ${clock(a)}, after the song ends (${clock(T)}). This song has ${N} scenes; the run will stop with that message.</span>`;
             else if (byShot)
-                msg = `Shot <b>${n}</b>${N ? ` of ${N}` : ""} uses the song from <b>${clock(a)}</b> to <b>${clock(a + e)}</b>`
-                    + (n > 1 && overlap ? `, sharing its first ${(overlap / rate).toFixed(2)} s with shot ${n - 1}` : "")
-                    + `. Each shot starts ${step().toFixed(2)} s after the one before. Change the shot number${wsh.wired ? "" : " (or wire <b>shot</b>)"} and the window follows; dragging moves every shot together.`;
+                msg = `Scene <b>${n}</b>${N ? ` of ${N}` : ""} uses the song from <b>${clock(a)}</b> to <b>${clock(a + e)}</b>`
+                    + (n > 1 && overlap ? `, sharing its first ${(overlap / rate).toFixed(2)} s with scene ${n - 1}` : "")
+                    + `. Each scene starts ${step().toFixed(2)} s after the one before. Change the shot number${wsh.wired ? "" : " (or wire <b>shot</b>)"} and the window follows; dragging moves every shot together.`;
             else if (placed)
                 msg = wss.value != null
                     ? `🔒 The start comes from the <b>song_start</b> input (${wss.from}): ${clock(a)}–${clock(a + e)}. Change the scene there and the window follows.`
@@ -2324,7 +2845,7 @@ function buildUI(node) {
             if (!drag) return;
             const resized = drag.edge !== "m";
             drag = null;
-            if (resized) dur = soundLengthPatch(idx, dur, shot).duration;   // the song onto the grid; others capped
+            if (resized) dur = soundLengthPatch(timingIndex, dur, shot).duration;
             commit();
         };
         win.addEventListener("pointerup", end);
@@ -2398,10 +2919,15 @@ function buildUI(node) {
         aed.querySelectorAll("[data-n]").forEach((b) => {
             b.onclick = () => { if (placed) { placedNote(); return; } setWin(winStart() + nudge() * Number(b.dataset.n)); commit(); };
         });
+        function chooseNumber(n) {
+            if (sceneSong || placed || wsh.wired) { draw(); return; }
+            const number = Math.max(1, Math.round(Number(n) || 1));
+            commit(byShot ? { shot: number } : { position: "shot", song_start: start, shot: number });
+        }
         aed.querySelectorAll("[data-s]").forEach((b) => {
             b.onclick = () => {
-                if (wsh.wired) { notice("The shot number comes from the shot input."); return; }
-                commit({ shot: Math.max(1, (Number(card.shot) || 1) + Number(b.dataset.s)) });
+                if (wsh.wired) { notice("The scene number comes from the connected scene input."); return; }
+                chooseNumber((Number(card.shot) || 1) + Number(b.dataset.s));
             };
         });
         iSt.onchange = () => {
@@ -2413,35 +2939,23 @@ function buildUI(node) {
         iDu.onchange = () => {
             if (lockLen) return;
             const v = parseClock(iDu.value);
-            if (v != null && v > 0) dur = soundLengthPatch(idx, v, shot).duration;
+            if (v != null && v > 0) dur = soundLengthPatch(timingIndex, v, shot).duration;
             commit();
         };
         iSn.onchange = () => {
             if (wsh.wired) return;
             const v = Math.round(Number(iSn.value));
-            commit(Number.isFinite(v) && v >= 1 ? { shot: v } : {});
+            chooseNumber(v);
         };
         for (const inp of [iSt, iDu, iSn]) inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
 
         $(".luna-al-play").onclick = () => {
             if (!info) return;
-            if (player && !player.paused) { stopPlay(); return; }
-            player = player || new Audio();
-            const src = soundURL(card.file);
-            if (!player.src.endsWith(src)) player.src = src;
-            const a = winStart(), b = a + Math.min(eff(), total() - a);
-            player.currentTime = a;
-            player.play().catch(() => notice("The browser would not start playback."));
-            $(".luna-al-play").textContent = "■";
-            const tick = () => {
-                const t = player.currentTime;
-                if (t >= b || player.paused) { stopPlay(); return; }
+            audition(card.file, winStart(), eff(), card.fill, $(".luna-al-play"), t => {
                 const inView = t >= V0() && t <= V1();
                 phW.style.display = inView ? "block" : "none";
                 phW.style.left = `${(t - V0()) / vspan() * 100}%`;
-                playRaf = requestAnimationFrame(tick);
-            };
-            playRaf = requestAnimationFrame(tick);
+            });
         };
     }
 
@@ -2475,7 +2989,7 @@ function buildUI(node) {
             <div class="rolehost" style="display:flex;flex-direction:column;gap:5px"></div>
             <div class="luna-al-row"><div class="luna-al-lbl">Position</div><div class="luna-al-seg vpos"></div></div>
             <div class="luna-al-row vshotrow"><div class="luna-al-lbl">Shot</div>
-              <div class="luna-al-nf"><span class="luna-al-nud" data-vs="-1" title="Previous shot">◀</span><input class="vsn" style="width:46px"><span class="luna-al-nud" data-vs="1" title="Next shot">▶</span><span class="luna-al-lock vsl"></span></div></div>
+              <div class="luna-al-nf"><span class="luna-al-nud" data-vs="-1" title="Previous scene">◀</span><input class="vsn" style="width:46px"><span class="luna-al-nud" data-vs="1" title="Next scene">▶</span><span class="luna-al-lock vsl"></span></div></div>
             <div class="luna-al-sect">Load settings</div>
             <div class="luna-al-row"><div class="luna-al-lbl">Frame rate</div><div class="luna-al-seg fps"></div></div>
             <div class="luna-al-row"><div class="luna-al-lbl">Frames</div><div class="luna-al-seg cnt"></div></div>
@@ -2489,6 +3003,7 @@ function buildUI(node) {
         $(".nm").textContent = card.file;
         const video = $("video"), strip = $(".luna-al-strip"), win = $(".luna-al-win");
         const iSt = $(".st"), iFr = $(".fr");
+        identityRow($(".rolehost"), "v", idx);
         roleRow($(".rolehost"), "v", idx, [["ref", "Reference"], ["guide", "On the shot"]],
                 clipRole(card), Number(card.at) || 0, clipLen(card));
         video.src = soundURL(card.file);
@@ -2535,7 +3050,8 @@ function buildUI(node) {
             // Like the song card: Free opens at Start; By shot number makes Start shot 1's, and shot n opens
             // (n - 1) x (shot length - overlap) later, n being Shot (+ the chain's clip when Luna-H3-Chain is wired).
             seg($(".vpos"), [["free", "Free"], ["shot", "By shot number"]], card.position, (v) => commit({ position: v }));
-            $(".vshotrow").style.display = card.position === "shot" ? "" : "none";
+            $(".vpos").parentElement.style.display = currentScene(node) ? "none" : "";
+            $(".vshotrow").style.display = !currentScene(node) && card.position === "shot" ? "" : "none";
             $(".fitrow").style.display = card.size === "canvas" ? "" : "none";
         };
         // The shot this clip card opens at, when it moves by shot number (asset_loader._clip_starts).
@@ -2577,7 +3093,7 @@ function buildUI(node) {
             if (T && start + s > T + 1e-3)
                 msg += `<br><span class="w">The clip ends ${(start + s - T).toFixed(2)} s before the window does; the run takes what is there${card.count === "target" ? ", cut down to the H3 grid" : ""}.</span>`;
             const sh = shotLen(), delivered = fps / Math.max(1, Number(card.nth) || 1);
-            if (card.position === "shot") {
+            if (!currentScene(node) && card.position === "shot") {
                 const n = vShotNo(), opens = start + (n - 1) * (sh.seconds - nodeOverlap(media)[0] / sh.rate);
                 $(".vsl").textContent = `opens at ${clock(opens)}`;
                 msg += `<br>By shot number: shot <b>${n}</b> opens this clip at <b>${clock(opens)}</b>; each shot moves it ${(sh.seconds - nodeOverlap(media)[0] / sh.rate).toFixed(2)} s on (the shot length minus the overlap). With Luna-H3-Chain wired, the chain's clip number is added to Shot.`;
@@ -2683,15 +3199,22 @@ function buildUI(node) {
     // Added up from its rows, like AUDIO_H; never measured. + Role, + At frame, + Position, + Shot.
     const videoHeight = () => {
         const c = readMedia(node).video[selVideo];
-        return 572 + 28 + (c && clipRole(c) === "guide" ? 28 : 0) + 28 + (c?.position === "shot" ? 28 : 0);
+        return 572 + 28 + (c && clipRole(c) === "guide" ? 28 : 0) + 28 + (c?.position === "shot" ? 28 : 0) + 28;   // + Name
     };
     const timelineHeight = () => {
         const m = readMedia(node);
         return readPaths(node).length || m.video.length || m.audio.length ? 222 : 0;
     };
 
+    // The three card grids scroll inside the height the node gives them (cardsHeight is arithmetic and stops at a few
+    // rows per grid), so a library of dozens of cards cannot make the node dozens of rows tall.
+    const capGrids = (heights) => {
+        [cards, vcards, acards].forEach((g, k) => { g.style.maxHeight = heights[k] ? `${heights[k]}px` : ""; });
+    };
+    const warnLines = () => ["p", "v", "a"].filter((k) => warns[k].style.display !== "none").length;
+
     return { root, render, selectCard: (i) => { selected = i; renderPanel(); }, natural,
-             audioOpen: () => selAudio >= 0, audioExtraRows,
+             audioOpen: () => selAudio >= 0, audioExtraRows, capGrids, warnLines,
              videoOpen: () => selVideo >= 0, videoHeight, timelineHeight };
 }
 
@@ -2705,7 +3228,8 @@ app.registerExtension({
         if (moved.length) console.info("[Luna-H3-AssetLoader] updated a workflow saved before the current outputs:", moved);
     },
     async beforeRegisterNodeDef(nodeType, nodeData) {
-        if (nodeData?.name !== NODE) return;
+        if (![NODE, LIBRARY].includes(nodeData?.name)) return;
+        if (nodeData.name === LIBRARY) outputMenu(nodeType.prototype, nodeData, 4);
 
         const onCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
@@ -2732,20 +3256,24 @@ app.registerExtension({
             const SEC = 7 + 21 + 6;        // row border + padding, heading, gap to the cards
             // AUDIO_BASE: song editor without its Position/Role/At-frame rows, measured 276 after the zoom
             // tools replaced the strip (2026-10-16), + 16 kept for the overview bar shown when zoomed.
-            const EMPTY = 26, PANEL = 125, AUDIO_BASE = 292, VIDEO_BASE = 598, TIMELINE = 194;
-            const gridH = (n) => {
-                if (!n) return EMPTY;
+            const EMPTY = 26, PANEL = 125, AUDIO_BASE = 292, VIDEO_BASE = 598, TIMELINE = 194, NAME_ROW = 28, WARN = 18;
+            // A grid shows at most this many rows of cards and scrolls past them (the library holds any number).
+            const GRID_ROWS = [3, 2, 2];
+            const gridH = (n, maxRows) => {
+                if (!n) return { h: EMPTY, capped: false };
                 const gw = Math.max(CARD_MIN, this.size[0] - GRID_SIDE);
                 const cols = Math.max(1, Math.floor((gw + CARD_GAP) / (CARD_MIN + CARD_GAP)));
                 const card = (gw - (cols - 1) * CARD_GAP) / cols + 2;   // square cards + border
-                const rows = Math.ceil(n / cols);
-                return rows * card + (rows - 1) * CARD_GAP + 4;
+                const rows = Math.min(Math.ceil(n / cols), maxRows);
+                return { h: rows * card + (rows - 1) * CARD_GAP + 4, capped: Math.ceil(n / cols) > maxRows };
             };
             const cardsHeight = () => {
                 const list = readPaths(this);
                 const md = readMedia(this);
-                const rowsH = 3 * SEC + gridH(list.length) + gridH(md.video.length)
-                            + gridH(md.audio.length);
+                const grids = [gridH(list.length, GRID_ROWS[0]), gridH(md.video.length, GRID_ROWS[1]),
+                               gridH(md.audio.length, GRID_ROWS[2])];
+                ui.capGrids(grids.map((g) => (g.capped ? g.h : 0)));   // only a grid past its rows is held to them
+                const rowsH = 3 * SEC + grids[0].h + grids[1].h + grids[2].h + WARN * ui.warnLines();
                 const tlh = ui.timelineHeight() ? TIMELINE : 0;
                 let editor = 0;
                 if (ui.videoOpen()) editor = 6 + VIDEO_BASE + (ui.videoHeight() - 572);   // + Role, + At frame
@@ -2755,7 +3283,7 @@ app.registerExtension({
                     // mode or a ratio is chosen, and with the At frame row of a keyframe.
                     const st = itemAt(this, 0);
                     const key = md.pictures.some((p) => p?.role === "key");
-                    editor = 6 + previewH(this) + 6 + PANEL + (st.mode !== "off" ? 26 : 0) + (st.ratio ? 26 : 0) + (key ? 28 : 0);
+                    editor = 6 + previewH(this) + 6 + PANEL + NAME_ROW + 56 + (currentScene(this) ? 24 : 0) + (st.mode !== "off" ? 26 : 0) + (st.ratio ? 26 : 0) + (key ? 28 : 0);
                 }
                 // + 16: the calibration came within ±16 px; spare space beats clipping.
                 return Math.max(MINH, ROOT + rowsH + editor + tlh + 16);
@@ -2767,6 +3295,11 @@ app.registerExtension({
             w.computeSize = (width) => [width, cardsHeight()];
             keepNodeWidth(w);   // the side panel must not shrink the cards (luna_widget_width.mjs)
             this._lunaRender = () => { ui.render(); this.setDirtyCanvas(true, true); };
+            // The library for the scene editor (Luna-H3-ShotList): the records asset_library.catalog gives (asset_id, kind,
+            // name, alias, file, role, card) plus `thumb`, a URL to show (a picture's own, a clip's first filmstrip frame,
+            // null for a sound). Read when the editor needs it; nothing is decoded.
+            this.lunaAssetCatalog = () => libraryOf(this).map((e) => ({
+                ...catalogRecord(e), thumb: e.kind === "image" ? viewURL(e.file) : e.kind === "video" ? stripURL(e.file, 1) : null }));
             this._lunaRoot = ui.root;
 
             // There is no "Update outputs" button any more, deliberately. Every
@@ -2798,9 +3331,36 @@ app.registerExtension({
             if (pw) {
                 const origPaths = pw.callback;
                 const self = this;
+                // The cards keep their ids, roles and placements; a new line is a new card (retypePaths). The lines before
+                // the typing are the last render's.
+                const commitTyped = () => {
+                    const before = self._lunaTypedFrom === undefined ? self._lunaPaths : self._lunaTypedFrom;
+                    self._lunaTypedFrom = undefined;
+                    const m = readMedia(self), now = readPaths(self), wired = shotListWired(self);
+                    const keeps = keepsNames(m, "image", wired);
+                    const ids = (paths) => libraryEntries(paths, m).filter((e) => e.kind === "image").map((e) => e.id);
+                    const old = before ? ids(before) : null;
+                    retypePaths(before || null, now, m, wired);
+                    writeMedia(self, m, now);
+                    const st = readState(self);
+                    if (keeps && old && st.items.length) writeState(self, { ...st, items: itemsByCard(st.items, old, ids(now)) });
+                    self._lunaRender?.();
+                };
                 pw.callback = function (value) {
                     const out = origPaths ? origPaths.apply(this, arguments) : undefined;
                     if (!internalWrite) {
+                        // Typed by hand. The field calls this on every key, so while it has the focus the cards only follow
+                        // (pictureCards) and nothing is stored; leaving it stores the result once. A line cut and pasted
+                        // back keeps its card, and a file name half typed is not a card of its own.
+                        const el = pw.element ?? pw.inputEl;
+                        if (el && document.activeElement === el) {
+                            if (self._lunaTypedFrom === undefined) {
+                                self._lunaTypedFrom = self._lunaPaths || null;
+                                el.addEventListener("blur", () => commitTyped(), { once: true });
+                            }
+                        } else {
+                            commitTyped();
+                        }
                         syncCount(self, readPaths(self).length);
                         self._lunaRender?.();
                     }
@@ -2849,23 +3409,32 @@ app.registerExtension({
             const r = onConn?.apply(this, arguments);
             // setTimeout, not requestAnimationFrame: a background tab never runs the
             // latter, and the lock must be right whenever the node is next seen.
-            if (WIRED_INPUTS.includes(ioSlot?.name)) setTimeout(() => this._lunaRender?.(), 0);
+            if (WIRED_INPUTS.includes(ioSlot?.name) || ioSlot?.name === "chain") setTimeout(() => this._lunaRender?.(), 0);
             return r;
         };
 
         // Right-click > Colors fires no event, so pick the change up on the next
         // draw. syncAccent early-outs unless the colour actually differs.
         const onDraw = nodeType.prototype.onDrawForeground;
+        const onRemoved = nodeType.prototype.onRemoved;
+        nodeType.prototype.onRemoved = function () {
+            this._lunaCloseAudio?.();
+            return onRemoved?.apply(this, arguments);
+        };
         nodeType.prototype.onDrawForeground = function (ctx) {
             const r = onDraw?.apply(this, arguments);
             if (this._lunaRoot) syncAccent(this, this._lunaRoot);
             const sig = wiredSignature(this);
-            if (sig !== this._lunaWiredSig) {
+            const row = currentScene(this);
+            const status = row && upstreamNode(this, "chain")?.lunaSceneStatus?.();
+            if (sig !== this._lunaWiredSig || row !== this._lunaSceneRow || status !== this._lunaStatus) {
+                this._lunaStatus = status;
                 const first = this._lunaWiredSig === undefined;
                 this._lunaWiredSig = sig;
-                if (!first) setTimeout(() => this._lunaRender?.(), 0);
+                this._lunaSceneRow = row;
+                if (!first || row) setTimeout(() => this._lunaRender?.(), 0);
             }
-            if (!this.flags?.collapsed && ctx) drawCtl(this, ctx);
+            if (this.type !== LIBRARY && !this.flags?.collapsed && ctx) drawCtl(this, ctx);
             return r;
         };
 

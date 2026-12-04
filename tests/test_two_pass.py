@@ -187,6 +187,79 @@ class TwoPassTests(unittest.TestCase):
         self.assertTrue(torch.equal(video, native[0]))
         self.assertFalse(torch.equal(audio, native[1]))
 
+    FINISHED = torch.tensor([1.0, 0.6, 0.001])
+
+    def spy_pass_2(self, **kw):
+        """The latent and masks each pass got, and the node's result."""
+        seen = []
+        real = luna_two_pass._sample
+
+        def spy(model, noise, latent, masks, nested, *args, **kwargs):
+            seen.append(([s.clone() for s in latent.unbind()], None if masks is None else [m.clone() for m in masks]))
+            return real(model, noise, latent, masks, nested, *args, **kwargs)
+
+        with patch.object(luna_two_pass, "_sample", spy):
+            result = self.run_two_pass(**kw)
+        return seen, result
+
+    def test_audio_from_pass_1_is_pass_1s_sound_bit_for_bit(self):
+        seen, (latent, low_latent) = self.spy_pass_2(sigmas_low=self.FINISHED, audio_from_pass_1=True)
+        (_, sound), masks = seen[1]
+        self.assertTrue(torch.equal(streams(latent)[1], sound))       # what pass 2 was given is what comes out
+        self.assertTrue(torch.equal(streams(low_latent)[1], sound))
+        self.assertTrue((masks[0] == 1).all() and (masks[1] == 0).all())
+        self.assertIsNone(seen[0][1])                                 # pass 1 still makes the sound
+        self.assertNotIn("noise_mask", latent)
+        redrawn = self.run_two_pass(sigmas_low=self.FINISHED)[0]      # off: pass 2 redraws it
+        self.assertFalse(torch.equal(streams(redrawn)[1], sound))
+
+    def test_audio_from_pass_1_is_what_pass_1_ended_on(self):
+        ends = []
+        real = luna_two_pass._sample
+
+        def spy(*args, **kwargs):
+            inner = kwargs.get("on_x0")
+            if inner is not None:
+                kwargs["on_x0"] = lambda x0: (ends.append([s.clone() for s in x0.unbind()]), inner(x0))
+            return real(*args, **kwargs)
+
+        with patch.object(luna_two_pass, "_sample", spy):
+            latent, _ = self.run_two_pass(sigmas_low=self.FINISHED, audio_from_pass_1=True)
+        scale = float(getattr(self.model.get_model_object("model_sampling"), "audio_scale", 1.0))
+        self.assertTrue(torch.allclose(streams(latent)[1], ends[-1][1] / scale, atol=1e-6))
+
+    def test_audio_from_pass_1_still_lets_pass_2_draw_the_video(self):
+        seen, (latent, _) = self.spy_pass_2(sigmas_low=self.FINISHED, audio_from_pass_1=True)
+        self.assertFalse(torch.equal(streams(latent)[0], seen[1][0][0]))
+
+    def test_audio_from_pass_1_needs_a_finished_pass_1(self):
+        for kw in ({}, {"sigmas_low": torch.tensor([1.0, 0.6, 0.3])}):
+            with self.subTest(kw=kw), patch.object(luna_two_pass, "_sample") as sample:
+                with self.assertRaisesRegex(ValueError, "audio_from_pass_1"):
+                    self.run_two_pass(audio_from_pass_1=True, **kw)
+                sample.assert_not_called()                            # said before anything is rendered
+
+    def test_audio_from_pass_1_keeps_a_locked_song_and_kept_video(self):
+        mask = torch.ones((1, 1, 2, 4, 4))
+        mask[:, :, 0] = 0
+        source = av_latent(video_mask=mask, audio_mask=torch.zeros((1, 1, 2, 8)))
+        video, song = (s.clone() for s in streams(source))
+        latent, low_latent = self.run_two_pass(source, sigmas_low=self.FINISHED, audio_from_pass_1=True)
+        self.assertTrue(torch.equal(streams(latent)[1], song))
+        self.assertTrue(torch.equal(streams(low_latent)[1], song))
+        self.assertTrue(torch.equal(streams(latent)[0][:, :, 0], video[:, :, 0]))
+        self.assertFalse(torch.equal(streams(latent)[0][:, :, 1], video[:, :, 1]))
+
+    def test_audio_from_pass_1_keeps_a_carried_sound_head(self):
+        head = torch.ones((1, 1, 2, 8))
+        head[..., :3] = 0
+        source = av_latent(audio_mask=head)
+        carried = streams(source)[1][..., :3].clone()
+        seen, (latent, _) = self.spy_pass_2(latent=source, sigmas_low=self.FINISHED, audio_from_pass_1=True)
+        self.assertTrue(torch.equal(streams(latent)[1][..., :3], carried))
+        self.assertTrue(torch.equal(streams(latent)[1], seen[1][0][1]))
+        self.assertTrue((seen[1][1][1] == 0).all())
+
     def test_transition_must_be_part_way(self):
         for t in (0, 4):
             with self.assertRaisesRegex(ValueError, "transition"):
@@ -415,6 +488,88 @@ class RecipeMenuPointTests(unittest.TestCase):
         high = arm_sigmas(armed, "simple", 6, 4, False, handover=0.923077)
         self.assertEqual([round(float(s), 3) for s in low], [1.0, 0.988, 0.973, 0.952, 0.923])
         self.assertEqual([round(float(s), 3) for s in high], [0.923, 0.8, 0.0])
+
+
+class ChainThroughTheSamplerTests(unittest.TestCase):
+    """The chain nodes around the real two-pass code and the real H3 code: what ChainContinue makes, the Sampler takes."""
+
+    FRAMES = 73             # 22 video latents
+
+    def setUp(self):
+        import tempfile
+
+        import h3_chain
+        self.chain_module = h3_chain
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = h3_chain._output_dir
+        h3_chain._output_dir = lambda: self.tmp.name
+        self.model = tiny_h3_model()
+
+    def tearDown(self):
+        self.chain_module._output_dir = self.old
+        self.tmp.cleanup()
+
+    def empty(self, locked):
+        steps, sound = self.chain_module.video_steps(self.FRAMES), self.chain_module.audio_steps(self.FRAMES)
+        latent = av_latent(t=steps, h=4, w=8, audio_t=sound, seed=5)
+        video, audio = streams(latent)
+        out = {"samples": comfy.nested_tensor.NestedTensor((torch.zeros_like(video), audio if locked
+                                                            else torch.zeros_like(audio)))}
+        if locked:
+            out["noise_mask"] = comfy.nested_tensor.NestedTensor(
+                (torch.ones((1, 1, steps, 4, 8)), torch.zeros((1, 1, 2, sound))))
+        return out
+
+    def chain(self, clip, locked):
+        class Manager:
+            has_closed_inputs = False
+        return {"clip": clip, "first_clip": 0, "song_locked": locked, "frames": self.FRAMES, "manager": Manager(),
+                "name": "film", "reuse": False, "clips": 2}
+
+    def sample(self, latent, positive, seed, **kw):
+        return two_pass_sample(self.model, positive, empty_cond(), FakeVAE(), latent, sampler("euler"), sampler("euler"),
+                               "simple", 4, 2, seed, 1.0, 1.0, 0.5, 0.0, 0.5, 1.0, lift=nearest_lift, keep_shape=True, **kw)
+
+    def two_clips(self, locked, picture=None, **kw):
+        m = self.chain_module
+        first, low_1 = self.sample(self.empty(locked), empty_cond(), 1)
+        m.LunaH3ChainRemember().remember(self.chain(0, locked), first, "film", low_1, True, 39)
+        chain = dict(self.chain(1, locked), picture=0 if picture is None else 2)
+        latent, low_head, _, positive, _ = m.LunaH3ChainContinue().continue_clip(
+            chain, self.empty(locked), "film", False, overlap=39, positive=empty_cond(), first_image=picture, vae=FakeVAE())
+        second, low_2 = self.sample(latent, positive, 2, low_res_head=low_head, **kw)
+        m.LunaH3ChainRemember().remember(self.chain(1, locked), second, "film", low_2, True, 39)
+        return first, second, latent
+
+    def test_the_lock_goes_through_both_passes(self):
+        for locked in (True, False):
+            with self.subTest(locked=locked):
+                first, second, latent = self.two_clips(locked)
+                (video_1, audio_1), (video_2, audio_2) = streams(first), streams(second)
+                self.assertTrue(torch.isfinite(video_2).all() and torch.isfinite(audio_2).all())
+                # All 39 frames, bit for bit; H3 draws from the 40th.
+                self.assertTrue(torch.equal(video_2[:, :, :12], video_1[:, :, -12:]))
+                self.assertFalse(torch.equal(video_2[:, :, 12:], streams(latent)[0][:, :, 12:]))
+                if locked:
+                    self.assertTrue(torch.equal(audio_2, streams(self.empty(True))[1]))
+                else:
+                    # Held to 45 steps, bit for bit; then let go: near the clip before's sound first, then H3's own.
+                    off = (audio_2[..., :65] - audio_1[..., -65:]).abs().mean(dim=(0, 1, 2))
+                    self.assertTrue(torch.all(off[:45] == 0) and torch.all(off[45:] > 0))
+                    self.assertLess(float(off[45:50].mean()), float(off[60:65].mean()))
+
+    def test_the_sound_of_pass_1_keeps_the_release(self):
+        ends = dict(sigmas_low=torch.tensor([1.0, 0.8, 0.4, 0.001]), sigmas_high=torch.tensor([0.7, 0.4, 0.0]),
+                    audio_from_pass_1=True)
+        first, second, _ = self.two_clips(False, **ends)
+        off = (streams(second)[1][..., :65] - streams(first)[1][..., -65:]).abs().mean(dim=(0, 1, 2))
+        self.assertTrue(torch.all(off[:45] == 0) and torch.all(off[45:] > 0))
+
+    def test_the_start_picture_reaches_the_model_and_the_lock_stays(self):
+        with_picture = self.two_clips(True, picture=torch.full((1, 64, 128, 3), 0.9))
+        without = self.two_clips(True)
+        self.assertFalse(torch.equal(streams(with_picture[1])[0], streams(without[1])[0]))
+        self.assertTrue(torch.equal(streams(with_picture[1])[0][:, :, :12], streams(with_picture[0])[0][:, :, -12:]))
 
 
 def luna_sampler_shift(model):

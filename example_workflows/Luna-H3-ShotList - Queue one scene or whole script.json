@@ -1,0 +1,1064 @@
+{
+  "id": "336b6742-2b89-4389-b3f0-541fff80db32",
+  "revision": 0,
+  "last_node_id": 7,
+  "last_link_id": 12,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "Luna-MetaBatch",
+      "pos": [
+        55,
+        100
+      ],
+      "size": [
+        252,
+        90
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "meta_batch",
+          "type": "VHS_BatchManager",
+          "links": [
+            1,
+            12
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-MetaBatch"
+      },
+      "widgets_values": [
+        16
+      ]
+    },
+    {
+      "id": 2,
+      "type": "Luna-H3-ShotList",
+      "pos": [
+        375,
+        115
+      ],
+      "size": [
+        555,
+        595
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "meta_batch",
+          "type": "VHS_BatchManager",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "scene",
+          "type": "INT",
+          "links": [
+            2
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "scenes",
+          "type": "INT",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "frames",
+          "type": "INT",
+          "links": [
+            3
+          ],
+          "slot_index": 2
+        },
+        {
+          "name": "seconds",
+          "type": "FLOAT",
+          "links": [],
+          "slot_index": 3
+        },
+        {
+          "name": "song_start",
+          "type": "FLOAT",
+          "links": [],
+          "slot_index": 4
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 5
+        },
+        {
+          "name": "overlap",
+          "type": "INT",
+          "links": [],
+          "slot_index": 6
+        },
+        {
+          "name": "info",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 7
+        },
+        {
+          "name": "chain",
+          "type": "LUNA_H3_CHAIN",
+          "links": [],
+          "slot_index": 8
+        },
+        {
+          "name": "visible_start",
+          "type": "INT",
+          "links": [
+            6
+          ],
+          "slot_index": 9
+        },
+        {
+          "name": "visible_frames",
+          "type": "INT",
+          "links": [
+            7
+          ],
+          "slot_index": 10
+        },
+        {
+          "name": "preview_fps",
+          "type": "FLOAT",
+          "links": [
+            8
+          ],
+          "slot_index": 11
+        },
+        {
+          "name": "film_fps",
+          "type": "FLOAT",
+          "links": [
+            10
+          ],
+          "slot_index": 12
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-ShotList"
+      },
+      "widgets_values": [
+        "{\n  \"schema\": \"luna.shotlist/v1\",\n  \"story\": \"A courier returns a key at the station.\",\n  \"video_type\": \"story under music\",\n  \"scenes\": [\n    {\n      \"scene_id\": \"A\",\n      \"frames\": 124,\n      \"overlap\": 0,\n      \"direction\": \"Introduce the courier.\",\n      \"prompt\": \"@image1 arrives at @image2.\",\n      \"mode\": \"reference\",\n      \"sound\": \"external\",\n      \"assets\": [\n        {\n          \"asset_id\": \"courier\",\n          \"role\": \"reference\",\n          \"purpose\": \"character\"\n        },\n        {\n          \"asset_id\": \"station\",\n          \"role\": \"reference\",\n          \"purpose\": \"location\"\n        },\n        {\n          \"asset_id\": \"mix\",\n          \"role\": \"master\"\n        }\n      ]\n    },\n    {\n      \"scene_id\": \"B\",\n      \"frames\": 175,\n      \"overlap\": 39,\n      \"direction\": \"Continue through the doorway.\",\n      \"prompt\": \"Enter the station.\\nHold on the key.\",\n      \"mode\": \"reference\",\n      \"sound\": \"external\",\n      \"assets\": [\n        {\n          \"asset_id\": \"station\",\n          \"role\": \"reference\",\n          \"purpose\": \"location\"\n        },\n        {\n          \"asset_id\": \"doorway\",\n          \"role\": \"opening\"\n        },\n        {\n          \"asset_id\": \"key\",\n          \"role\": \"guide\",\n          \"visible_frame\": 48\n        },\n        {\n          \"asset_id\": \"motion\",\n          \"role\": \"reference\"\n        },\n        {\n          \"asset_id\": \"bell\",\n          \"role\": \"reference\"\n        },\n        {\n          \"asset_id\": \"mix\",\n          \"role\": \"master\"\n        },\n        {\n          \"asset_id\": \"stem\",\n          \"role\": \"vocals\"\n        }\n      ]\n    },\n    {\n      \"scene_id\": \"C\",\n      \"frames\": 141,\n      \"overlap\": 0,\n      \"direction\": \"Reveal the courier.\",\n      \"prompt\": \"@image1 looks back at @image12.\",\n      \"mode\": \"reference\",\n      \"sound\": \"external\",\n      \"assets\": [\n        {\n          \"asset_id\": \"courier\",\n          \"role\": \"reference\"\n        },\n        {\n          \"asset_id\": \"doorway\",\n          \"role\": \"reference\"\n        },\n        {\n          \"asset_id\": \"mix\",\n          \"role\": \"master\"\n        }\n      ]\n    }\n  ]\n}\n",
+        2,
+        "fixed",
+        "H3 (24 fps, 17k+5)",
+        22,
+        "This scene"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "ComfyMathExpression",
+      "pos": [
+        1030,
+        100
+      ],
+      "size": [
+        270,
+        165
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "values.a",
+          "type": "FLOAT,INT,BOOLEAN",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "FLOAT",
+          "type": "FLOAT",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "INT",
+          "type": "INT",
+          "links": [
+            4
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "BOOL",
+          "type": "BOOLEAN",
+          "links": [],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ComfyMathExpression"
+      },
+      "widgets_values": [
+        "16711680 if a == 1 else (65280 if a == 2 else 255)"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "EmptyImage",
+      "pos": [
+        1030,
+        390
+      ],
+      "size": [
+        260,
+        145
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "batch_size",
+          "type": "INT",
+          "link": 3,
+          "widget": {
+            "name": "batch_size"
+          }
+        },
+        {
+          "name": "color",
+          "type": "INT",
+          "link": 4,
+          "widget": {
+            "name": "color"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "EmptyImage"
+      },
+      "widgets_values": [
+        128,
+        72,
+        1,
+        0
+      ]
+    },
+    {
+      "id": 5,
+      "type": "ImageFromBatch",
+      "pos": [
+        1380,
+        405
+      ],
+      "size": [
+        262,
+        105
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "link": 5
+        },
+        {
+          "name": "batch_index",
+          "type": "INT",
+          "link": 6,
+          "widget": {
+            "name": "batch_index"
+          }
+        },
+        {
+          "name": "length",
+          "type": "INT",
+          "link": 7,
+          "widget": {
+            "name": "length"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            9,
+            11
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ImageFromBatch"
+      },
+      "widgets_values": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": 6,
+      "type": "Luna-SaveVideo",
+      "pos": [
+        1780,
+        120
+      ],
+      "size": [
+        355,
+        330
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "link": 9
+        },
+        {
+          "localized_name": "audio",
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "localized_name": "prompt_text",
+          "name": "prompt_text",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "localized_name": "latent",
+          "name": "latent",
+          "shape": 7,
+          "type": "LATENT",
+          "link": null
+        },
+        {
+          "localized_name": "meta_batch",
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "localized_name": "frame_rate",
+          "name": "frame_rate",
+          "type": "FLOAT",
+          "widget": {
+            "name": "frame_rate"
+          },
+          "link": 8
+        },
+        {
+          "localized_name": "codec",
+          "name": "codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "container",
+          "name": "container",
+          "type": "COMBO",
+          "widget": {
+            "name": "container"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "bit_depth",
+          "name": "bit_depth",
+          "type": "COMBO",
+          "widget": {
+            "name": "bit_depth"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "quality",
+          "name": "quality",
+          "type": "INT",
+          "widget": {
+            "name": "quality"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "log_level",
+          "name": "log_level",
+          "type": "COMBO",
+          "widget": {
+            "name": "log_level"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "pingpong",
+          "name": "pingpong",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "pingpong"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_metadata",
+          "name": "save_metadata",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_metadata"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "filename_prefix",
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "output_path",
+          "name": "output_path",
+          "type": "STRING",
+          "widget": {
+            "name": "output_path"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_output",
+          "name": "save_output",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_output"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "pass_frames",
+          "name": "pass_frames",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "pass_frames"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "crop_to_audio",
+          "name": "crop_to_audio",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "crop_to_audio"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "audio_codec",
+          "name": "audio_codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_codec"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "audio_bitrate",
+          "name": "audio_bitrate",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_bitrate"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_first_frame",
+          "name": "save_first_frame",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_first_frame"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_last_frame",
+          "name": "save_last_frame",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_last_frame"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_prompt",
+          "name": "save_prompt",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_prompt"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "color",
+          "name": "color",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "color"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "filename",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": [],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-SaveVideo",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "codec": true,
+            "container": true,
+            "bit_depth": true,
+            "quality": true,
+            "log_level": true,
+            "pingpong": true,
+            "save_metadata": true,
+            "filename_prefix": true,
+            "output_path": true,
+            "save_output": true,
+            "pass_frames": true,
+            "crop_to_audio": true,
+            "audio_codec": true,
+            "audio_bitrate": true,
+            "save_first_frame": true,
+            "save_last_frame": true,
+            "save_prompt": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "lunaSettingsCollapsed": true
+      },
+      "widgets_values": [
+        24,
+        "H.264",
+        "MP4",
+        "Auto",
+        20,
+        "Standard",
+        false,
+        false,
+        "ShotList_scene",
+        "",
+        true,
+        false,
+        false,
+        "Auto",
+        "192k",
+        false,
+        false,
+        false,
+        "SDR",
+        ""
+      ],
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "codec": "H.264",
+        "container": "MP4",
+        "bit_depth": "Auto",
+        "quality": 20,
+        "log_level": "Standard",
+        "pingpong": false,
+        "save_metadata": false,
+        "filename_prefix": "ShotList_scene",
+        "output_path": "",
+        "save_output": true,
+        "pass_frames": false,
+        "crop_to_audio": false,
+        "audio_codec": "Auto",
+        "audio_bitrate": "192k",
+        "save_first_frame": false,
+        "save_last_frame": false,
+        "save_prompt": false,
+        "color": "SDR",
+        "video_preview": ""
+      }
+    },
+    {
+      "id": 7,
+      "type": "Luna-SaveVideo",
+      "pos": [
+        1780,
+        680
+      ],
+      "size": [
+        355,
+        330
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "images",
+          "name": "images",
+          "type": "IMAGE",
+          "link": 11
+        },
+        {
+          "localized_name": "audio",
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "localized_name": "prompt_text",
+          "name": "prompt_text",
+          "shape": 7,
+          "type": "STRING",
+          "link": null
+        },
+        {
+          "localized_name": "latent",
+          "name": "latent",
+          "shape": 7,
+          "type": "LATENT",
+          "link": null
+        },
+        {
+          "localized_name": "meta_batch",
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": 12
+        },
+        {
+          "localized_name": "frame_rate",
+          "name": "frame_rate",
+          "type": "FLOAT",
+          "widget": {
+            "name": "frame_rate"
+          },
+          "link": 10
+        },
+        {
+          "localized_name": "codec",
+          "name": "codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "codec"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "container",
+          "name": "container",
+          "type": "COMBO",
+          "widget": {
+            "name": "container"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "bit_depth",
+          "name": "bit_depth",
+          "type": "COMBO",
+          "widget": {
+            "name": "bit_depth"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "quality",
+          "name": "quality",
+          "type": "INT",
+          "widget": {
+            "name": "quality"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "log_level",
+          "name": "log_level",
+          "type": "COMBO",
+          "widget": {
+            "name": "log_level"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "pingpong",
+          "name": "pingpong",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "pingpong"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_metadata",
+          "name": "save_metadata",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_metadata"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "filename_prefix",
+          "name": "filename_prefix",
+          "type": "STRING",
+          "widget": {
+            "name": "filename_prefix"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "output_path",
+          "name": "output_path",
+          "type": "STRING",
+          "widget": {
+            "name": "output_path"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_output",
+          "name": "save_output",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_output"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "pass_frames",
+          "name": "pass_frames",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "pass_frames"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "crop_to_audio",
+          "name": "crop_to_audio",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "crop_to_audio"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "audio_codec",
+          "name": "audio_codec",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_codec"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "audio_bitrate",
+          "name": "audio_bitrate",
+          "type": "COMBO",
+          "widget": {
+            "name": "audio_bitrate"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_first_frame",
+          "name": "save_first_frame",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_first_frame"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_last_frame",
+          "name": "save_last_frame",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_last_frame"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "save_prompt",
+          "name": "save_prompt",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "save_prompt"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "color",
+          "name": "color",
+          "shape": 7,
+          "type": "COMBO",
+          "widget": {
+            "name": "color"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "links": [],
+          "slot_index": 0
+        },
+        {
+          "name": "filename",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 1
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": [],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-SaveVideo",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "frame_rate": true,
+            "codec": true,
+            "container": true,
+            "bit_depth": true,
+            "quality": true,
+            "log_level": true,
+            "pingpong": true,
+            "save_metadata": true,
+            "filename_prefix": true,
+            "output_path": true,
+            "save_output": true,
+            "pass_frames": true,
+            "crop_to_audio": true,
+            "audio_codec": true,
+            "audio_bitrate": true,
+            "save_first_frame": true,
+            "save_last_frame": true,
+            "save_prompt": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        },
+        "lunaSettingsCollapsed": true
+      },
+      "widgets_values": [
+        24,
+        "H.264",
+        "MP4",
+        "Auto",
+        20,
+        "Standard",
+        false,
+        false,
+        "ShotList_film",
+        "",
+        true,
+        false,
+        false,
+        "Auto",
+        "192k",
+        false,
+        false,
+        false,
+        "SDR",
+        ""
+      ],
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "codec": "H.264",
+        "container": "MP4",
+        "bit_depth": "Auto",
+        "quality": 20,
+        "log_level": "Standard",
+        "pingpong": false,
+        "save_metadata": false,
+        "filename_prefix": "ShotList_film",
+        "output_path": "",
+        "save_output": true,
+        "pass_frames": false,
+        "crop_to_audio": false,
+        "audio_codec": "Auto",
+        "audio_bitrate": "192k",
+        "save_first_frame": false,
+        "save_last_frame": false,
+        "save_prompt": false,
+        "color": "SDR",
+        "video_preview": ""
+      }
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "VHS_BatchManager"
+    ],
+    [
+      2,
+      2,
+      0,
+      3,
+      0,
+      "INT"
+    ],
+    [
+      3,
+      2,
+      2,
+      4,
+      0,
+      "INT"
+    ],
+    [
+      4,
+      3,
+      1,
+      4,
+      1,
+      "INT"
+    ],
+    [
+      5,
+      4,
+      0,
+      5,
+      0,
+      "IMAGE"
+    ],
+    [
+      6,
+      2,
+      9,
+      5,
+      1,
+      "INT"
+    ],
+    [
+      7,
+      2,
+      10,
+      5,
+      2,
+      "INT"
+    ],
+    [
+      8,
+      2,
+      11,
+      6,
+      5,
+      "FLOAT"
+    ],
+    [
+      9,
+      5,
+      0,
+      6,
+      0,
+      "IMAGE"
+    ],
+    [
+      10,
+      2,
+      12,
+      7,
+      5,
+      "FLOAT"
+    ],
+    [
+      11,
+      5,
+      0,
+      7,
+      0,
+      "IMAGE"
+    ],
+    [
+      12,
+      1,
+      0,
+      7,
+      4,
+      "VHS_BatchManager"
+    ]
+  ],
+  "groups": [],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.55,
+      "offset": [
+        18,
+        40
+      ]
+    }
+  },
+  "version": 0.4
+}

@@ -34,6 +34,19 @@ The brief is luna_naming.inventory of the loader's items, the one text the Asset
 the loaders' warnings (`items["extra"]`) stay whatever is switched off. The `refs` output, appended last,
 is the input bundle filtered the same way: what this node delivers, its items and naming remade, and its
 brief this node's asset_brief, so luna_naming.inventory(refs["items"], refs["naming"]) gives that brief.
+(`song_lock` comes after it, in slot 21, so no saved link moves.)
+
+The song lock. `audio` is the song, the full mix, always. `song_lock`, appended last, feeds the audio VAE
+encode of the song lock: the same full mix, or with the `vocals` switch on the vocal stem (`refs["vocals"]`)
+when the bundle has one. Song switch off: both deliver nothing. The vocals switch is the last widget and
+defaults off, so a saved node opens as it was.
+
+A scene's bundle (Luna-H3-AssetLoader on a ShotList scene) carries a `naming` made by
+asset_library.scene_naming: it numbers by the scene's own order and the stored @ numbers, so the switches
+recount it with asset_library.remake_scene, not luna_naming.remake. The opening, the ending and the timed
+guides are never references: this node adds none, their lines stay in `items["extra"]` and their @ names
+read "not sent", whatever is switched. The note this node adds (what the song lock carries) goes into the
+filtered bundle's `items["extra"]` too, so the brief is always luna_naming.inventory of what it delivers.
 
 Socket names are 0-based to match H3's (`ref_image_0`), while the prompt tags in
 `asset_brief` are 1-based (`<Picture 1>`), because that is H3's own
@@ -44,11 +57,13 @@ disagree with the graph.
 
 from __future__ import annotations
 
+from . import asset_library
 from .luna_naming import from_refs, inventory, put_names_line, remake
 
 # Refs Out feeds MiniMax H3 and its inventory lines are MiniMax tags, so its @ names line is always written in
 # the minimax row, whatever row the loader named its items for (a Qwen-target Luna-ImageLoader included).
 ROW = "minimax"
+TAG = "[Luna-H3-RefsOut] "
 MAX_IMAGES = 9
 MAX_VIDEOS = 3
 MAX_AUDIOS = 3
@@ -64,6 +79,7 @@ def _slot(items, i):
 
 
 class LunaH3RefsOut:
+    DEPRECATED = True
     DESCRIPTION = (
         "Unpacks the Luna-H3-AssetLoader's `refs` output into every MiniMax H3 reference "
         "socket. Park it beside the H3 node and the loader stays one wire away, wherever "
@@ -73,8 +89,9 @@ class LunaH3RefsOut:
         "then deliver nothing, which H3 skips, and `asset_brief` is rebuilt for what is left with "
         "the numbering recounted, the @ names line included. Wire this node's `asset_brief` to the prompt "
         "writer. `audio` is the "
-        "song, for the save node and the prompt writer. `refs` is the bundle as this node delivers it, "
-        "for a writer's refs."
+        "song (always the full mix), for the save node and the film. `song_lock` feeds the audio VAE "
+        "encode of the song lock: the full mix, or with `vocals` on the vocal stem. `refs` is the bundle as "
+        "this node delivers it, for a writer's refs."
     )
     CATEGORY = "Luna-MinimaxH3"
     FUNCTION = "unpack"
@@ -86,7 +103,8 @@ class LunaH3RefsOut:
         + ("AUDIO",) * MAX_AUDIOS
         + ("STRING",)
         + ("AUDIO",)     # saved links keep their slots
-        + ("LUNA_H3_REFS",)   # LAST: appended after audio
+        + ("LUNA_H3_REFS",)   # appended after audio
+        + ("AUDIO",)     # LAST: song_lock, appended after refs
     )
     RETURN_NAMES = (
         tuple(f"ref_image_{i}" for i in range(MAX_IMAGES))
@@ -96,6 +114,7 @@ class LunaH3RefsOut:
         + ("asset_brief",)
         + ("audio",)
         + ("refs",)
+        + ("song_lock",)
     )
     OUTPUT_TOOLTIPS = (
         tuple(
@@ -121,12 +140,16 @@ class LunaH3RefsOut:
             "@audio2 = <Audio 1>; ...', 'not sent' for a card that is off or on the shot), always in MiniMax "
             "tags. For Luna-LLMPrompt's or Luna-LLMPromptAPI's asset_brief: the writer takes its @ names map "
             "from this line, so it matches what the ref sockets deliver.",
-            "The song window (the loader's `audio`), when the song switch is on; else empty. For "
-            "Luna-SaveVideo's audio and Luna-LLMPrompt's audio.",
+            "The song window, always the full mix (the loader's `audio`), when the song switch is on; else "
+            "empty. For Luna-SaveVideo's audio (the film's sound). Never for the song lock: that is song_lock, which is "
+            "empty in a scene whose sound is H3's own or silent while this still carries the film's mix.",
             "The refs bundle as this node delivers it: images and roles, videos, video_audios, audios, song and "
             "vocals (the vocal stem follows the song switch) filtered by the switches, items and the @ names "
             "remade for them, brief = this node's asset_brief; every other key (keyframes, width, height) kept. "
             "For Luna-LLMPrompt's or Luna-LLMPromptAPI's refs, so the writer sees what H3 receives.",
+            "The song lock, for the audio VAE encode that makes the song lock's latent: the full mix, or with "
+            "the vocals switch on the vocal stem (the voices alone). Song switch off: empty. Vocals on and the "
+            "song has no stem: the full mix, with a WARNING in the console and in asset_brief.",
         )
     )
 
@@ -160,13 +183,22 @@ class LunaH3RefsOut:
                 }),
                 "song": ("BOOLEAN", {
                     "default": True,
-                    "tooltip": "Off: the `audio` output delivers nothing and the song line leaves "
-                               "asset_brief.",
+                    "tooltip": "Off: the `audio` and `song_lock` outputs deliver nothing, and the song line "
+                               "(and the vocal stem's) leaves asset_brief.",
+                }),
+            },
+            "optional": {
+                "vocals": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Chooses what `song_lock` carries, which feeds the audio VAE encode of the song lock. "
+                               "Off: the full mix. On: the vocal stem, the voices alone, and asset_brief says so. "
+                               "`audio` is the full mix either way. A song with no stem: the full mix, with a WARNING "
+                               "that names the scene and the song. Needs the song switch on.",
                 }),
             },
         }
 
-    def unpack(self, refs, pictures=True, clips=True, clip_sound=True, sounds=True, song=True):
+    def unpack(self, refs, pictures=True, clips=True, clip_sound=True, sounds=True, song=True, vocals=False):
         refs = refs if isinstance(refs, dict) else {}
         # An off category hands back None for every socket of it; clips off also silences
         # the clip soundtracks, which belong to their clip.
@@ -174,21 +206,84 @@ class LunaH3RefsOut:
         videos = (refs.get("videos") or []) if clips else []
         video_audios = (refs.get("video_audios") or []) if clips and clip_sound else []
         audios = (refs.get("audios") or []) if sounds else []
-        brief = build_brief(refs, pictures, clips, clip_sound, sounds, song)
+        brief = build_brief(refs, pictures, clips, clip_sound, sounds, song, vocals)
+        lock, note, missing = song_lock(refs, song, vocals)
+        if missing:
+            print(TAG + note)
         return (
             tuple(_slot(images, i) for i in range(MAX_IMAGES))
             + tuple(_slot(videos, i) for i in range(MAX_VIDEOS))
             + tuple(_slot(video_audios, i) for i in range(MAX_VIDEOS))
             + tuple(_slot(audios, i) for i in range(MAX_AUDIOS))
-            + (brief, refs.get("song") if song else None)
-            + (switched_refs(refs, brief, pictures, clips, clip_sound, sounds, song),)
+            + (brief, _film_audio(refs) if song else None)
+            + (switched_refs(refs, brief, pictures, clips, clip_sound, sounds, song, vocals),)
+            + (lock,)
         )
 
 
-def switched_refs(refs, brief, pictures=True, clips=True, clip_sound=True, sounds=True, song=True) -> dict:
+VOCALS_NOTE = "The song lock is the vocal stem, the voices alone, not the full mix."
+MIX_NOTE = "The song lock is the full mix."
+
+
+def song_lock(refs, song=True, vocals=False):
+    """(the `song_lock` AUDIO or None, the line it adds to the brief or "", True when that line is the missing-stem warning).
+
+    Song switch off, or no song in the bundle: nothing, and nothing to say (no song, so no missing stem).
+    Vocals off: the full mix, no line. Vocals on: the stem (`refs["vocals"]`), and a line saying so.
+    PROPOSED, not decided by the user: vocals on and the song has no stem -> the full mix, and a WARNING that names the
+    scene and the song, printed and in the brief. When the user decides, only this branch changes."""
+    mix = refs.get("song") if song else None
+    stem = refs.get("vocals") if song else None
+    if vocals and stem is not None:
+        return stem, VOCALS_NOTE, False
+    if mix is None or not vocals:
+        # A scene's loader leaves the lock's job to this node's switch, so the brief says it here, in both states.
+        scene = refs.get("scene") if song and refs.get("sound") == "external" else None
+        if isinstance(scene, dict) and mix is not None:
+            return mix, MIX_NOTE, False
+        if isinstance(scene, dict) and stem is not None:
+            return None, (f"WARNING: {asset_library.scene_label(scene)} has a vocal stem and no full mix, and the vocals switch is "
+                          f"off: song_lock is empty."), True
+        return mix, "", False
+    scene = refs.get("scene")
+    where = asset_library.scene_label(scene) if isinstance(scene, dict) else "this bundle"
+    note = (f"WARNING: the vocals switch is on, but {where} has no vocal stem for {_song_name(refs)}; "
+            f"song_lock carries the full mix instead.")
+    return mix, note.encode("ascii", "replace").decode("ascii"), True
+
+
+def _film_audio(refs):
+    """The full mix for the finished film: the song H3 is locked to, else a scene's master that is for the film only
+    (`delivery`: the scene's sound is H3's own, or silent)."""
+    return refs["song"] if refs.get("song") is not None else refs.get("delivery")
+
+
+def _song_name(refs) -> str:
+    """The song as the bundle names it: `song_source` (name, file), else the loader's song line, else plainly."""
+    source = refs.get("song_source")
+    if isinstance(source, dict):
+        name = asset_library.one_line(source.get("name"))
+        file = asset_library.one_line(str(source.get("file") or "").replace("\\", "/").rsplit("/", 1)[-1])
+        if name and file and name != file:
+            return f'the song "{name}" ({file})'
+        if name or file:
+            return f'the song "{name or file}"'
+    items = refs.get("items")
+    line = str(items.get("song") or "") if isinstance(items, dict) else ""
+    line = asset_library.one_line(line.removeprefix("Song:")).rstrip(".")
+    return f"the song ({line})" if line else "the song"
+
+
+def _with_note(items, note):
+    """`items` with the note added to its `extra` lines: a copy, the caller's dict and list stay as they are."""
+    return dict(items, extra=list(items.get("extra") or []) + [note]) if note else items
+
+
+def switched_refs(refs, brief, pictures=True, clips=True, clip_sound=True, sounds=True, song=True, vocals=False) -> dict:
     """The `refs` bundle after the switches: an off category is empty (a clip sound off keeps its clip's slot as
     None, so videos and video_audios stay paired by index), the vocal stem goes with the song, `items` and
-    `naming` are remade for what is on, `brief` is this node's asset_brief; every other key is kept as it came."""
+    `naming` are remade for what is on, `brief` is this node's asset_brief; every other key is kept as it came. The song
+    lock's note joins `items["extra"]` (so inventory(items, naming) still gives the brief); `vocals` changes nothing else."""
     out = dict(refs)
     n_videos = len(refs.get("videos") or []) if clips else 0
     out["images"] = list(refs.get("images") or []) if pictures else []
@@ -198,6 +293,8 @@ def switched_refs(refs, brief, pictures=True, clips=True, clip_sound=True, sound
     out["audios"] = list(refs.get("audios") or []) if sounds else []
     out["song"] = refs.get("song") if song else None
     out["vocals"] = refs.get("vocals") if song else None
+    if "delivery" in refs:
+        out["delivery"] = refs["delivery"] if song else None
     items = refs.get("items")
     if isinstance(items, dict):
         it = dict(items)
@@ -212,7 +309,7 @@ def switched_refs(refs, brief, pictures=True, clips=True, clip_sound=True, sound
             it["audios"] = []
         if not song:
             it["song"], it["vocals"] = "", ""
-        out["items"] = it
+        out["items"] = _with_note(it, song_lock(refs, song, vocals)[1])
     naming = _switched_naming(refs, pictures, clips, clip_sound, sounds)
     if naming is not None or "naming" in refs:
         out["naming"] = naming
@@ -220,29 +317,34 @@ def switched_refs(refs, brief, pictures=True, clips=True, clip_sound=True, sound
     return out
 
 
-def build_brief(refs, pictures=True, clips=True, clip_sound=True, sounds=True, song=True) -> str:
+def build_brief(refs, pictures=True, clips=True, clip_sound=True, sounds=True, song=True, vocals=False) -> str:
     """The inventory for what is switched on, numbered the way H3 numbers it.
 
     H3 gives each type its own 1-based count. A clip's soundtrack takes an <Audio>
     number IMMEDIATELY BEFORE its clip, and standalone sounds continue the count after
-    every clip, so the numbers depend on which switches are on.
+    every clip, so the numbers depend on which switches are on. Vocals on adds one line
+    after the loaders' own (what the song lock carries); off, the brief is what it always was.
     """
     items = refs.get("items")
     at_naming = _switched_naming(refs, pictures, clips, clip_sound, sounds)
+    note = song_lock(refs, song, vocals)[1]
     if not isinstance(items, dict):
-        brief = _fallback_brief(refs, pictures, clips, clip_sound, sounds, song)
+        brief = " ".join(x for x in (_fallback_brief(refs, pictures, clips, clip_sound, sounds, song), note) if x)
         return put_names_line(brief, at_naming, ROW) if at_naming else brief
-    return inventory(items, at_naming, ROW, pictures=pictures, clips=clips, clip_sound=clip_sound, sounds=sounds,
+    return inventory(_with_note(items, note), at_naming, ROW, pictures=pictures, clips=clips, clip_sound=clip_sound, sounds=sounds,
                      song=song)
 
 
 def _switched_naming(refs, pictures, clips, clip_sound, sounds):
-    """The loader's @ names after this node's switches (luna_naming.remake), or None when `refs` carries no
-    naming (older loaders, Luna-H3-ReferenceLoader). A naming without its cards cannot be recounted: it is kept
-    as it is only when every switch is on, else there is no names line."""
+    """The loader's @ names after this node's switches, or None when `refs` carries no naming (older loaders,
+    Luna-H3-ReferenceLoader). A scene's naming (it holds its own `scene` lists, its `cards` is None) is recounted by
+    asset_library.remake_scene; one with cards by luna_naming.remake. Any other cannot be recounted: it is kept as it
+    is only when every switch is on, else there is no names line."""
     naming = from_refs(refs)
     if naming is None:
         return None
+    if isinstance(naming.get("scene"), dict):
+        return asset_library.remake_scene(naming, pictures, clips, clip_sound, sounds)
     if isinstance(naming.get("cards"), dict):
         return remake(naming, pictures, clips, clip_sound, sounds)
     return naming if pictures and clips and clip_sound and sounds else None
@@ -270,5 +372,24 @@ def _fallback_brief(refs, pictures, clips, clip_sound, sounds, song) -> str:
     return " ".join(parts)
 
 
-NODE_CLASS_MAPPINGS = {"Luna-H3-RefsOut": LunaH3RefsOut}
-NODE_DISPLAY_NAME_MAPPINGS = {"Luna-H3-RefsOut": "Luna-H3-RefsOut"}
+if __package__:
+    from .film_ports import REFS, ORDER
+else:
+    from film_ports import REFS, ORDER
+
+
+class LunaRefsOut(LunaH3RefsOut):
+    DEPRECATED = False
+    RETURN_NAMES = tuple(LunaH3RefsOut.RETURN_NAMES[i] for i in ORDER[REFS])
+    RETURN_TYPES = tuple(LunaH3RefsOut.RETURN_TYPES[i] for i in ORDER[REFS])
+    OUTPUT_TOOLTIPS = tuple(LunaH3RefsOut.OUTPUT_TOOLTIPS[i] for i in ORDER[REFS])
+
+    def unpack(self, refs, pictures=True, clips=True, clip_sound=True, sounds=True, song=True, vocals=False):
+        if isinstance(refs, dict) and refs.get("scene"):
+            song = True
+        values = super().unpack(refs, pictures, clips, clip_sound, sounds, song, vocals)
+        return tuple(values[i] for i in ORDER[REFS])
+
+
+NODE_CLASS_MAPPINGS = {"Luna-H3-RefsOut": LunaH3RefsOut, REFS: LunaRefsOut}
+NODE_DISPLAY_NAME_MAPPINGS = {"Luna-H3-RefsOut": "Luna-H3-RefsOut (legacy sockets)", REFS: "Luna-H3-RefsOut"}

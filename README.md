@@ -36,7 +36,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   Every Luna node that makes an H3 frame count uses this one rule.
 - **Luna-H3-ConcatAVLatent**: Merges a video and an audio latent into H3's AV latent.
 - **Luna-H3-ReferenceLoader**: Every H3 reference in one node: 9 images, 3 clips, 3 audio.
-- **Luna-H3-AssetLoader**: Up to 9 ordered reference images, clips and a song; outputs include `video` and `frames`, and it runs empty. Each card shows its @ name (@image2, @video1, @audio1: the card number) and the tag H3 receives; `asset_brief` ends its references with the @ names line (`@image2 = <Picture 1>`), and `refs` carries the map.
+- **Luna-H3-AssetLoader**: Up to 9 ordered reference images, clips and a song; outputs include `video`, `frames` and `start_picture` (the card a chain clip opens on), and it runs empty. Each card shows its @ name (@image2, @video1, @audio1: the card number) and the tag H3 receives; `asset_brief` ends its references with the @ names line (`@image2 = <Picture 1>`), and `refs` carries the map.
   - `frames`: the shot length rounded up onto the Target's grid (H3 17k+5, LTX 8k+1); past 362 frames on H3 the brief warns and
     nothing is cut. `fps` (after `image_9`): the rate of the clip on `video`. All nine `image_N` outputs are always there.
   - Overlap: one row on the node (22, 39, 90, 141, 192 frames), with or without a song; it moves the song, the vocal stem and
@@ -45,16 +45,14 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
     the full mix.
   - `refs` also carries `roles`, the keyframe pictures (`keyframes`) and `vocals`.
 - **Luna-H3-RefsOut**: Unpacks the loader refs into every H3 reference socket; per-category on/off switches, a rebuilt `asset_brief` with the @ names line recounted for the switches, and the song as `audio`. `refs` (last output): the bundle as this node delivers it, filtered by the switches, for a writer's `refs`; the loaders' warnings stay in its brief.
-- **Luna-H3-ShotList**: Scenes of different lengths over one song, one scene per run. Lengths round up onto the grid (110f is
-  124); `overlap` is one of 0, 22, 39, 90, 141, 192 frames, another value snaps to the nearest with a warning in `info`; a
-  written start inside the scene before snaps its overlap and moves to match.
+- **Luna-H3-ShotList**: Plan scenes of different lengths with fresh starts or carried frames. Legacy scripts keep their single-scene controls. In the [review workflow](docs/shotlist-review/README.md), audition and select takes, resume an interrupted film, or use Join only to finish the selected picture and sound. Lengths round up to the H3 grid; use visible frames to set the exact edit.
 - **Luna-H3-LoopStart**: Starts a scene loop from a JSON scene list.
 - **Luna-H3-LoopScene**: The current scene's settings, audio window, seeds and refs. `seconds` (last output): render frames /
   24. A scene past 362 render frames runs with a warning; a scene overlap off the list snaps; 22, or 0 on a carried scene,
   stops the run.
 - **Luna-H3-LoopProfile**: Model, LoRAs, steps and shifts for the scene's profile.
 - **Luna-H3-GuideApply**: Adds the scene's guide keyframes to the positive conditioning.
-- **Luna-H3-GuideClip**: A CLIP that also shows the guide frames to the VLM.
+- **Luna-H3-GuideClip**: A CLIP that also shows the guide frames, or a chain clip's start picture (`image`), to the VLM.
 - **Luna-H3-LoopEnd**: Saves the scene's frames, audio and latent; runs the next scene. Its `fps` must be 24 (its trims are at
   24 fps); any other value stops the run.
 - **Luna-H3-Sampler**: Two-resolution H3 audio+video sampling in one node (see below).
@@ -75,11 +73,20 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   **[Guide: how to set it](docs/Luna-H3-Image.md#3-luna-h3-imagestudy-step-by-step)**
 - Both need a `minimax_h3_latent_upscaler_3d` or `_2d` file in `models/latent_upscale_models`. The shift of H3 Image's own grid
   and `calm` follow ideas of Alex240z's [H3-ImageSigmaFix](https://github.com/Alex240z/H3-ImageSigmaFix).
-- **Luna-H3-Chain**: Many clips in one queue on a Luna-MetaBatch (Luna-Media-Tools) or VHS Meta Batch Manager; clip number, seed and song start per clip.
-- **Luna-H3-ChainContinue**: Puts the end of the clip before at the start of this clip's latent, locked.
-- **Luna-H3-ChainRemember**: Saves the end of this clip, full size and pass 1, for the next clip.
-- **Luna-H3-ChainJoin**: Cuts the copied frames off and gathers the sound into one video. `clip_audio` is each clip's own
-  sound, for a per-clip Luna-SaveVideo that keeps every clip on disk, so a stopped run can be continued and joined later.
+- **Luna-H3-Chain**: A long video from many clips in one queue, with a song or without one, on a Luna-MetaBatch
+  (Luna-Media-Tools). `prompts` holds one prompt per clip; the line of dashes before it says how the clip starts: `---` carries
+  on, `--- fresh` is a new scene with a cut, `--- picture 2` carries on into picture card 2 of Luna-H3-AssetLoader,
+  `--- fresh, picture 2` cuts to it. `carry_on` goes on after a stop: the clips on disk are not made again, and the file holds
+  the whole video.
+- **Luna-H3-ChainContinue**: Puts the end of the clip before at the start of this clip's latent, locked to its very end. H3's own
+  sound is locked too and let go over the last half second. `first_image` (Luna-H3-AssetLoader `start_picture`) is the clip's
+  start picture: on frame 0 of a fresh clip, right after the lock on a clip that carries on; `positive` goes through the node for
+  it, and the references in it stay.
+- **Luna-H3-ChainRemember**: Saves the end of this clip, full size and pass 1, for the next clip, and the whole clip for
+  `carry_on`. Decode from its `latent`.
+- **Luna-H3-ChainJoin**: Cuts the shared frames, 17 frames inside the lock, where both clips have the same picture, and gathers
+  the sound into one video. `clip_audio` is each clip's own sound, for a Luna-SaveVideo that shows every clip when it is done.
+  Interpolated frames are taken.
 - The chain nodes take an `overlap` of 22, 39, 90, 141 or 192 frames; another value snaps to the nearest with a console
   warning, one that snaps to 0 stops the run, and 22 needs `song_locked`.
 
@@ -210,6 +217,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 | A recipe shows "missing" | Put that LoRA file in `models/loras` and reopen the ⚙ menu. |
 | Apply says `sampler_low is not connected` | Wire a `KSamplerSelect` into `sampler_low` and `sampler_high`. |
 | A red node, "missing node type" | Update ComfyUI to a nightly with H3, install this pack, restart. |
+| `audio_from_pass_1 needs a pass 1 that finishes its sound` | Wire a `sigmas_low` that ends at 0.01 or below, or turn the switch off. |
 | `upscaler_model` lists only `none` | Optional: put the upscaler file in `models/latent_upscale_models` and restart. |
 
 ### How it works
@@ -218,7 +226,9 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - Pass 1 runs the first `transition` steps on a grid of `lowres_scale` (0.5 = half size); pass 2 runs the rest at full size.
 - Each pass clones the model, adds its own LoRA and video and audio sigma shift.
 - Between the passes the video is lifted to full size (learned upscaler, optionally blended with the pixel route by `rho`,
-  `w_min`, `w_max`; the pixel route enlarges with bicubic) and re-noised; the audio is handed over, not re-noised.
+  `w_min`, `w_max`; the pixel route enlarges with bicubic) and re-noised; the audio is handed over, not re-noised. When pass 1
+  has finished (`sigmas_low` ends at 0.01 or below) the audio is re-noised too, unless `audio_from_pass_1` is on: then the sound
+  is pass 1's own, locked in pass 2.
 - The working memory pass 1 planned on the GPU is given back before the lift.
 - Mask-0 regions of `latent_image` are restored exactly after each pass.
 - Measured on DOJO2 (12 steps, transition 9): pass 1 sets motion, face and skin; pass 2 refines detail.
@@ -235,7 +245,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   `w_max`.
 - Optional: `low_res_head` (previous scene's `low_res_latent`), `sigmas_low`, `sigmas_high`, `high_res_model`,
   `positive_low`, `negative_low`, `handover_sigma` (a widget, default 0), `upscaler_sharpness` (a widget, 1 to 6, default 1:
-  the 2D upscaler's sharpness; 1 is the most faithful), `keep_shape` (a switch, on in a fresh node).
+  the 2D upscaler's sharpness; 1 is the most faithful), `keep_shape` (a switch, on in a fresh node),
+  `audio_from_pass_1` (a switch, off).
 - Outputs: `latent` (full size) and `low_res_latent` (pass 1 on the low grid, for the next scene's `low_res_head`).
 
 ### Settings in detail

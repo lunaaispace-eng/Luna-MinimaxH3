@@ -27,7 +27,7 @@ INPUT_ORDER = [
     "total_steps", "transition", "highres_denoise", "noise_seed",
     "lowres_scale", "upscaler_model", "rho", "w_min", "w_max",
     "low_res_head", "sigmas_low", "sigmas_high", "high_res_model", "positive_low", "negative_low", "handover_sigma",
-    "upscaler_sharpness", "keep_shape",
+    "upscaler_sharpness", "keep_shape", "audio_from_pass_1",
 ]
 
 
@@ -102,6 +102,8 @@ class NodeTests(unittest.TestCase):
         self.assertEqual((by_id["upscaler_sharpness"].min, by_id["upscaler_sharpness"].max), (1, 6))
         self.assertTrue(by_id["keep_shape"].optional)
         self.assertIs(by_id["keep_shape"].default, True)
+        self.assertTrue(by_id["audio_from_pass_1"].optional)
+        self.assertIs(by_id["audio_from_pass_1"].default, False)
 
     def test_low_res_head_is_lazy_only_when_connected(self):
         self.assertEqual(LunaH3Sampler.check_lazy_status(low_res_head=None), ["low_res_head"])
@@ -178,6 +180,22 @@ class NodeTests(unittest.TestCase):
             LunaH3Sampler.execute(**args)
             LunaH3Sampler.execute(**self.kwargs(keep_shape=True))
         self.assertEqual(seen, [False, True])
+
+    def test_audio_from_pass_1_is_off_unless_asked_and_named_in_the_readout(self):
+        seen = []
+
+        def sample(*args, **kwargs):
+            seen.append(kwargs["audio_from_pass_1"])
+            return args[4], args[4]
+
+        with patch("luna_sampler.two_pass_sample", sample):
+            args = self.kwargs()
+            args.pop("audio_from_pass_1", None)  # an API prompt saved before the switch
+            plain = LunaH3Sampler.execute(**args).ui.as_dict()["text"][0]
+            kept = LunaH3Sampler.execute(**self.kwargs(audio_from_pass_1=True)).ui.as_dict()["text"][0]
+        self.assertEqual(seen, [False, True])
+        self.assertIn("sound: both passes", plain)
+        self.assertIn("sound: pass 1, kept", kept)
 
     def test_readout_names_pass_1_size(self):
         text = LunaH3Sampler.execute(**self.kwargs()).ui.as_dict()["text"][0]

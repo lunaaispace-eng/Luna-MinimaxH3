@@ -5,6 +5,8 @@ grid snapping, JSON, and the errors that name the wrong line.
 """
 
 import os
+import json
+from pathlib import Path
 import sys
 import unittest
 
@@ -17,6 +19,39 @@ overlap: 22
         | 124f | close-up on the guitar  # the red one
 0:30.5  | 3s   | wide shot, the crowd
 """
+
+
+class DeliveryWindowTests(unittest.TestCase):
+    def plan(self, lengths, overlaps=None, **settings):
+        overlaps = overlaps or [0] * len(lengths)
+        rows = [dict(scene_id=f"S{i}", frames=frames, keep_frames=keep, overlap=o,
+                     mode="reference", sound="external", assets=[])
+                for i, ((frames, keep), o) in enumerate(zip(lengths, overlaps))]
+        return plan_scenes(json.dumps(dict(schema="luna.shotlist/v1", scenes=rows, **settings)))
+
+    def test_exact_film_clock_with_grid_padding(self):
+        plan = self.plan([(311, 296), (294, 286), (294, 292), (294, 285), (294, 281)],
+                         film_id="a"*32, audio_fade_frames=60)
+        rows = [s["chain"] for s in plan["scenes"]]
+        self.assertEqual([r["master_start_frame"] for r in rows], [0, 296, 582, 874, 1159])
+        self.assertEqual([r["visible_end"] for r in rows], [296, 286, 292, 285, 281])
+        self.assertEqual((plan["film_frames"], plan["audio_fade_frames"]), (1440,60))
+
+    def test_earlier_cut_inside_carried_head_preserves_master_alignment(self):
+        plan = self.plan([(124,100),(124,100)], [0,39])
+        a,b = [s["chain"] for s in plan["scenes"]]
+        self.assertEqual((a["visible_end"], b["visible_start"]), (100,15))
+        self.assertEqual(a["master_start_frame"]+a["frames"]-39,b["master_start_frame"])
+        self.assertEqual(b["film_start"],b["master_start_frame"]+b["visible_start"])
+        with self.assertRaisesRegex(ValueError,"continuation head"):
+            self.plan([(124,70),(124,100)],[0,39])
+
+    def test_invalid_film_id_duration_and_fade(self):
+        for args in [dict(film_id="../not-valid"), dict(audio_fade_frames=125)]:
+            with self.assertRaises(ValueError):
+                self.plan([(124,124)], **args)
+        with self.assertRaisesRegex(ValueError,"exceeds"):
+            self.plan([(124,125)])
 
 
 class SnapTests(unittest.TestCase):
@@ -184,13 +219,101 @@ class ShotListNodeTests(unittest.TestCase):
 
     def test_schema_order_is_pinned(self):
         inputs = self.node.INPUT_TYPES()
-        self.assertEqual(list(inputs), ["required"])
+        self.assertEqual(list(inputs), ["required", "optional", "hidden"])
+        self.assertEqual(inputs["optional"]["make"][0], ["This scene", "Whole script", "From this scene on", "Resume", "Join only"])
         self.assertEqual(list(inputs["required"]), ["script", "scene", "grid", "overlap"])
         opts = inputs["required"]["overlap"][1]
         self.assertEqual((opts["default"], opts["min"], opts["max"]), (22, 0, 361))   # saved values still load
         self.assertEqual(self.node.RETURN_NAMES,
-                         ("scene", "scenes", "frames", "seconds", "song_start", "prompt", "overlap", "info"))
-        self.assertEqual(self.node.RETURN_TYPES, ("INT", "INT", "INT", "FLOAT", "FLOAT", "STRING", "INT", "STRING"))
+                         ("scene", "scenes", "frames", "seconds", "song_start", "prompt", "overlap", "info", "chain",
+                          "visible_start", "visible_frames", "preview_fps", "film_fps", "external_sound", "seed"))
+        self.assertEqual(self.node.RETURN_TYPES,
+                         ("INT", "INT", "INT", "FLOAT", "FLOAT", "STRING", "INT", "STRING", "LUNA_H3_CHAIN",
+                          "INT", "INT", "FLOAT", "FLOAT", "BOOLEAN", "INT"))
+        self.assertEqual(len(self.node.OUTPUT_TOOLTIPS), len(self.node.RETURN_TYPES))
+
+    def test_selected_b_and_managed_requeues(self):
+        from types import SimpleNamespace
+        from comfy_execution.graph_utils import ExecutionBlocker
+        script = (Path(__file__).parent / "fixtures/shotlist_courier.json").read_text()
+        graph = {"1": {"class_type": "Luna-MetaBatch", "inputs": {}},
+                 "2": {"class_type": "Luna-H3-ShotList", "inputs": {"meta_batch": ["1", 0]}},
+                 "3": {"class_type": "Luna-SaveVideo", "inputs": {"meta_batch": ["1", 0], "frame_rate": ["2", 12]}}}
+        manager = SimpleNamespace(inputs={}, reset=lambda: None, frames_per_batch=16)
+        def pick(mode):
+            output = self.node().pick(script, 2, make=mode, meta_batch=manager, workflow_prompt=graph,
+                                      unique_id="2")
+            number, total = output["result"][:2]
+            self.assertEqual(output["ui"]["luna_scene_progress"], [
+                {"scene": number, "total": total, "whole": mode != "This scene", "film_id": None, "reuse": False}])
+            return output["result"]
+        b = pick("This scene")
+        self.assertEqual((b[0], b[9:12]), (2, (39, 136, 24.0)))
+        self.assertIsInstance(b[12], ExecutionBlocker)
+        for step, length in enumerate([124, 136, 141]):
+            graph["1"]["inputs"]["requeue"] = step
+            row = pick("Whole script")
+            self.assertEqual((row[0], row[10], row[12]), (step + 1, length, 24.0))
+            self.assertIsInstance(row[11], ExecutionBlocker)
+            self.assertEqual((manager.total_frames, manager.has_closed_inputs), (401, step == 2))
+        graph["1"]["inputs"]["requeue"] = 3
+        with self.assertRaisesRegex(ValueError, "past"):
+            pick("Whole script")
+        with self.assertRaisesRegex(ValueError, "Scene 2 has no visible frames"):
+            self.node().pick("0 | 124f | first\n | 22f | short", overlap=39, make="Whole script",
+                             meta_batch=manager, workflow_prompt=graph, unique_id="2")
+        graph["3"]["inputs"]["frame_rate"] = 24
+        with self.assertRaisesRegex(ValueError, "film_fps"):
+            pick("This scene")
+        del graph["3"]
+        with self.assertRaisesRegex(ValueError, "same Luna-MetaBatch"):
+            pick("Whole script")
+        with self.assertRaisesRegex(ValueError, "needs Luna-MetaBatch"):
+            self.node().pick(script, make="Whole script")
+
+    def test_sound_switch_follows_the_selected_row(self):
+        path = Path(__file__).parent / "fixtures/shotlist_courier.json"
+        film = json.loads(path.read_text())
+        modes = ["external", "native", "silent"]
+        for scene, mode in zip(film["scenes"], modes):
+            scene["sound"] = mode
+        for index, mode in enumerate(modes, 1):
+            values = self.node().pick(json.dumps(film), scene=index)["result"]
+            self.assertEqual(values[13], mode == "external")
+            if mode == "native":
+                self.assertEqual(values[8]["predecessor_sound"], "external")
+
+    def test_asset_loader_contract(self):
+        fixtures = Path(__file__).parent / "fixtures"
+        script = (fixtures / "shotlist_courier.json").read_text(encoding="utf-8")
+        expected = json.loads((fixtures / "shotlist_courier_B.json").read_text(encoding="utf-8"))
+        result = self.node().pick(script, 2)["result"]
+        self.assertEqual(result[8], expected)
+        self.assertEqual(result[4], 85 / 24)
+        plan = plan_scenes(script)
+        self.assertEqual(plan["film_frames"], 401)
+        self.assertEqual(plan["scenes"][2]["chain"]["film_start"], 260)
+        self.assertIsNone(self.node().pick("0 | 124f | legacy")["result"][8])
+
+    def test_ordinary_carry_and_empty_assets(self):
+        film = json.loads((Path(__file__).parent / "fixtures/shotlist_courier.json").read_text())
+        film["master_start_frame"] = 240
+        film["scenes"][1]["assets"] = []
+        p = plan_scenes(json.dumps(film))
+        a, b, _ = [s["chain"] for s in p["scenes"]]
+        self.assertEqual((a["visible_end"], b["visible_start"], b["film_start"]), (107, 22, 107))
+        self.assertEqual((b["master_start_frame"], b["assets"]), (325, []))
+
+    def test_bad_rows_identify_the_scene(self):
+        film = json.loads((Path(__file__).parent / "fixtures/shotlist_courier.json").read_text())
+        b = film["scenes"][1]
+        for field, value in (("scene_id", "A"), ("assets", None), ("frames", True),
+                             ("assets", [{"asset_id": "key", "role": "guide", "visible_frame": 175}])):
+            before = b[field]
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "scene (B|2)"):
+                b[field] = value
+                plan_scenes(json.dumps(film))
+            b[field] = before
 
     def test_info_carries_the_overlap_warning_and_scene_1_overlap_is_0(self):
         script = "0 | 124f | a\n | 124f | b"

@@ -11,6 +11,7 @@
 
 import { app } from "../../scripts/app.js";
 import { LUNA } from "./luna_theme.mjs";
+import { outputMenu } from "./luna_film_ports.mjs";
 
 const CANVAS_MULTIPLE = 32;
 const BASE_SHORT_EDGE = 768;
@@ -138,9 +139,11 @@ function resolve(node) {
     const notes = [];
     // Half a grid step — see h3_canvas.py. Below that the snap is unavoidable and
     // the main line already shows the real duration.
-    if (Math.abs(seconds - asked) >= FRAME_GRID / FPS / 2) notes.push(`asked ${asked}s, grid gives ${seconds.toFixed(2)}s`);
-    if (length < TRAINED_MIN) notes.push(`below the trained ${TRAINED_MIN}-${TRAINED_MAX} frames`);
-    if (length > TRAINED_MAX) notes.push(`past the ${TRAINED_MAX} trained frames: kept, not cut`);
+    if (!node._lunaSceneGeometry) {
+        if (Math.abs(seconds - asked) >= FRAME_GRID / FPS / 2) notes.push(`asked ${asked}s, grid gives ${seconds.toFixed(2)}s`);
+        if (length < TRAINED_MIN) notes.push(`below the trained ${TRAINED_MIN}-${TRAINED_MAX} frames`);
+        if (length > TRAINED_MAX) notes.push(`past the ${TRAINED_MAX} trained frames: kept, not cut`);
+    }
     if (width * height > MAX_PIXELS) {
         notes.push(`${(width * height / MAX_PIXELS).toFixed(2)}x the default canvas`);
     }
@@ -188,7 +191,9 @@ function syncWidgets(node) {
         megapixels: mode !== "megapixels",
         resolution: mode !== "preset",
         multiple: mode !== "megapixels" && mode !== "preset",
-        interpolation_factor: widgetValue(node, "interpolation_enabled") === false,
+        duration_seconds: !!node._lunaSceneGeometry,
+        interpolation_enabled: !!node._lunaSceneGeometry,
+        interpolation_factor: !!node._lunaSceneGeometry || widgetValue(node, "interpolation_enabled") === false,
     };
     let changed = false;
     for (const [name, hidden] of Object.entries(wanted)) {
@@ -200,6 +205,21 @@ function syncWidgets(node) {
     if (!changed) return;
     node.setSize(node.computeSize());
     node.setDirtyCanvas(true, true);
+}
+
+// Hide independent timing only when H3 actually takes its length from ShotList
+// and every connected output of this Canvas is a dimension.
+function geometryForShotList(node) {
+    const graph = node.graph;
+    const link = id => graph?.getLink?.(id) ?? graph?.links?.[id];
+    if (node.outputs?.some(o => o.links?.length && !["width", "height"].includes(o.name))) return false;
+    return (node.outputs?.find(o => o.name === "width")?.links || []).some(id => {
+        const target = graph?.getNodeById(link(id)?.target_id);
+        if (target?.type !== "MiniMaxH3ReferenceToVideo") return false;
+        const length = link(target.inputs?.find(i => i.name === "length")?.link);
+        const owner = length && graph.getNodeById(length.origin_id);
+        return owner?.lunaValueOf && owner.outputs?.[length.origin_slot]?.name === "frames";
+    });
 }
 
 // The readout panel: two lines, then one line per note (the first note's baseline at +63, the panel
@@ -250,7 +270,8 @@ function drawReadout(ctx, node, width, y) {
     ctx.fillStyle = LUNA.text;
     ctx.font = "11px sans-serif";
     const rate = r.factor > 1 ? `${FPS} → ${r.outputFps} fps` : `${FPS} fps`;
-    ctx.fillText(`${r.length} frames  ${r.seconds.toFixed(2)}s  ${rate}`, x + pad, y + 44);
+    ctx.fillText(node._lunaSceneGeometry ? "Timing from ShotList"
+        : `${r.length} frames  ${r.seconds.toFixed(2)}s  ${rate}`, x + pad, y + 44);
 
     // One note per line: joined on one line they ran past the panel and were cut off.
     ctx.fillStyle = LUNA.danger;
@@ -282,7 +303,18 @@ app.registerExtension({
     name: "LunaMinimaxH3.H3Canvas",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData?.name !== "Luna-H3-Canvas") return;
+        outputMenu(nodeType.prototype, nodeData, 2, nodeData.output.length);
         nodeData.fallbackWidgetsValuesNames = OLD_ORDER;
+        const onDraw = nodeType.prototype.onDrawForeground;
+        nodeType.prototype.onDrawForeground = function () {
+            const result = onDraw?.apply(this, arguments);
+            const geometry = geometryForShotList(this);
+            if (geometry !== this._lunaSceneGeometry) {
+                this._lunaSceneGeometry = geometry;
+                syncWidgets(this);
+            }
+            return result;
+        };
 
         const onCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {

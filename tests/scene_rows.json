@@ -1,0 +1,485 @@
+{
+ "_": "Luna-H3-ShotList's rows (luna.scene-row/v1), made by its own planner from tests/fixtures/shotlist_courier.json of the ShotList work: A, B and C unchanged, three more for the faults. And a library they fit, and what must come out.",
+ "library": {
+  "image_paths": "lib_01_courier.png\nlib_02_station.png\nlib_03_key.png\nlib_04_map.png\nlib_05_bicycle.png\nlib_06_clock.png\nlib_07_lamp.png\nlib_08_bridge.png\nlib_09_letter.png\nlib_10_coat.png\nlib_11_tunnel.png\nlib_12_doorway.png\nlib_13_stairs.png\nlib_14_window.png\nlib_15_market.png\nlib_16_river.png\nlib_17_rooftop.png\nlib_18_garden.png\nlib_19_phone.png\nlib_20_hat.png",
+  "image_count": 9,
+  "media_state": {
+   "pictures": [
+    {
+     "id": "courier",
+     "file": "lib_01_courier.png",
+     "name": "courier",
+     "alias": "@image1"
+    },
+    {
+     "id": "station",
+     "file": "lib_02_station.png",
+     "name": "station",
+     "alias": "@image2"
+    },
+    {
+     "id": "key",
+     "file": "lib_03_key.png",
+     "name": "key",
+     "alias": "@image3"
+    },
+    {
+     "id": "map",
+     "file": "lib_04_map.png",
+     "name": "map",
+     "alias": "@image4"
+    },
+    {
+     "id": "bicycle",
+     "file": "lib_05_bicycle.png",
+     "name": "bicycle",
+     "alias": "@image5"
+    },
+    {
+     "id": "clock",
+     "file": "lib_06_clock.png",
+     "name": "clock",
+     "alias": "@image6"
+    },
+    {
+     "id": "lamp",
+     "file": "lib_07_lamp.png",
+     "name": "lamp",
+     "alias": "@image7"
+    },
+    {
+     "id": "bridge",
+     "file": "lib_08_bridge.png",
+     "name": "bridge",
+     "alias": "@image8"
+    },
+    {
+     "id": "letter",
+     "file": "lib_09_letter.png",
+     "name": "letter",
+     "alias": "@image9"
+    },
+    {
+     "id": "coat",
+     "file": "lib_10_coat.png",
+     "name": "coat",
+     "alias": "@image10"
+    },
+    {
+     "id": "tunnel",
+     "file": "lib_11_tunnel.png",
+     "name": "tunnel",
+     "alias": "@image11"
+    },
+    {
+     "id": "doorway",
+     "file": "lib_12_doorway.png",
+     "name": "doorway",
+     "alias": "@image12"
+    },
+    {
+     "id": "stairs",
+     "file": "lib_13_stairs.png",
+     "name": "stairs",
+     "alias": "@image13"
+    },
+    {
+     "id": "window",
+     "file": "lib_14_window.png",
+     "name": "window",
+     "alias": "@image14"
+    },
+    {
+     "id": "market",
+     "file": "lib_15_market.png",
+     "name": "market",
+     "alias": "@image15"
+    },
+    {
+     "id": "river",
+     "file": "lib_16_river.png",
+     "name": "river",
+     "alias": "@image16"
+    },
+    {
+     "id": "rooftop",
+     "file": "lib_17_rooftop.png",
+     "name": "rooftop",
+     "alias": "@image17"
+    },
+    {
+     "id": "garden",
+     "file": "lib_18_garden.png",
+     "name": "garden",
+     "alias": "@image18"
+    },
+    {
+     "id": "phone",
+     "file": "lib_19_phone.png",
+     "name": "phone",
+     "alias": "@image19"
+    },
+    {
+     "id": "hat",
+     "file": "lib_20_hat.png",
+     "name": "hat",
+     "alias": "@image20"
+    }
+   ],
+   "video": [
+    {
+     "id": "motion",
+     "name": "motion",
+     "alias": "@video1",
+     "file": "lib_walk.mp4",
+     "start": 0.0,
+     "frames": 39,
+     "fps": "target",
+     "count": "target",
+     "size": "source",
+     "fit": "crop",
+     "nth": 1,
+     "sound": "keep",
+     "precision": "fp32"
+    }
+   ],
+   "audio": [
+    {
+     "id": "mix",
+     "name": "mix",
+     "alias": "@audio1",
+     "file": "lib_master.wav",
+     "vocals": "",
+     "start": 0.0,
+     "duration": 0.0,
+     "fill": "silence"
+    },
+    {
+     "id": "bell",
+     "name": "bell",
+     "alias": "@audio2",
+     "file": "lib_bell.wav",
+     "start": 0.0,
+     "duration": 1.5,
+     "fill": "silence"
+    },
+    {
+     "id": "stem",
+     "name": "stem",
+     "alias": "@audio3",
+     "file": "lib_master_vocals.wav",
+     "start": 0.0,
+     "duration": 0.0,
+     "fill": "silence"
+    }
+   ],
+   "settings": {
+    "overlap": 39
+   }
+  }
+ },
+ "rows": {
+  "A": {
+   "scene_id": "A",
+   "frames": 124,
+   "overlap": 0,
+   "mode": "reference",
+   "sound": "external",
+   "direction": "Introduce the courier.",
+   "prompt": "@image1 arrives at @image2.",
+   "assets": [
+    {
+     "asset_id": "courier",
+     "role": "reference",
+     "purpose": "character"
+    },
+    {
+     "asset_id": "station",
+     "role": "reference",
+     "purpose": "location"
+    },
+    {
+     "asset_id": "mix",
+     "role": "master"
+    }
+   ],
+   "schema": "luna.scene-row/v1",
+   "story": "A courier returns a key at the station.",
+   "video_type": "story under music",
+   "scene": 1,
+   "scenes": 3,
+   "fps": 24,
+   "predecessor_id": null,
+   "visible_start": 0,
+   "visible_end": 124,
+   "film_start": 0,
+   "master_start_frame": 0
+  },
+  "B": {
+   "scene_id": "B",
+   "frames": 175,
+   "overlap": 39,
+   "mode": "reference",
+   "sound": "external",
+   "direction": "Continue through the doorway.",
+   "prompt": "Enter the station.\nHold on the key.",
+   "assets": [
+    {
+     "asset_id": "station",
+     "role": "reference",
+     "purpose": "location"
+    },
+    {
+     "asset_id": "doorway",
+     "role": "opening"
+    },
+    {
+     "asset_id": "key",
+     "role": "guide",
+     "visible_frame": 48
+    },
+    {
+     "asset_id": "motion",
+     "role": "reference"
+    },
+    {
+     "asset_id": "bell",
+     "role": "reference"
+    },
+    {
+     "asset_id": "mix",
+     "role": "master"
+    },
+    {
+     "asset_id": "stem",
+     "role": "vocals"
+    }
+   ],
+   "schema": "luna.scene-row/v1",
+   "story": "A courier returns a key at the station.",
+   "video_type": "story under music",
+   "scene": 2,
+   "scenes": 3,
+   "fps": 24,
+   "predecessor_id": "A",
+   "visible_start": 39,
+   "visible_end": 175,
+   "film_start": 124,
+   "master_start_frame": 85
+  },
+  "C": {
+   "scene_id": "C",
+   "frames": 141,
+   "overlap": 0,
+   "mode": "reference",
+   "sound": "external",
+   "direction": "Reveal the courier.",
+   "prompt": "@image1 looks back at @image12.",
+   "assets": [
+    {
+     "asset_id": "courier",
+     "role": "reference"
+    },
+    {
+     "asset_id": "doorway",
+     "role": "reference"
+    },
+    {
+     "asset_id": "mix",
+     "role": "master"
+    }
+   ],
+   "schema": "luna.scene-row/v1",
+   "story": "A courier returns a key at the station.",
+   "video_type": "story under music",
+   "scene": 3,
+   "scenes": 3,
+   "fps": 24,
+   "predecessor_id": null,
+   "visible_start": 0,
+   "visible_end": 141,
+   "film_start": 260,
+   "master_start_frame": 260
+  },
+  "empty": {
+   "scene_id": "D",
+   "frames": 124,
+   "overlap": 0,
+   "mode": "text",
+   "sound": "silent",
+   "direction": "",
+   "prompt": "Words only.",
+   "assets": [],
+   "schema": "luna.scene-row/v1",
+   "story": "A courier returns a key at the station.",
+   "video_type": "story under music",
+   "scene": 4,
+   "scenes": 6,
+   "fps": 24,
+   "predecessor_id": null,
+   "visible_start": 0,
+   "visible_end": 124,
+   "film_start": 401,
+   "master_start_frame": 401
+  },
+  "missing": {
+   "scene_id": "E",
+   "frames": 124,
+   "overlap": 0,
+   "mode": "reference",
+   "sound": "native",
+   "direction": "",
+   "prompt": "",
+   "assets": [
+    {
+     "asset_id": "courier",
+     "role": "reference"
+    },
+    {
+     "asset_id": "umbrella",
+     "role": "reference"
+    }
+   ],
+   "schema": "luna.scene-row/v1",
+   "story": "A courier returns a key at the station.",
+   "video_type": "story under music",
+   "scene": 5,
+   "scenes": 6,
+   "fps": 24,
+   "predecessor_id": null,
+   "visible_start": 0,
+   "visible_end": 124,
+   "film_start": 525,
+   "master_start_frame": 525
+  },
+  "over_limit": {
+   "scene_id": "F",
+   "frames": 124,
+   "overlap": 0,
+   "mode": "reference",
+   "sound": "native",
+   "direction": "",
+   "prompt": "",
+   "assets": [
+    {
+     "asset_id": "courier",
+     "role": "reference"
+    },
+    {
+     "asset_id": "station",
+     "role": "reference"
+    },
+    {
+     "asset_id": "key",
+     "role": "reference"
+    },
+    {
+     "asset_id": "map",
+     "role": "reference"
+    },
+    {
+     "asset_id": "bicycle",
+     "role": "reference"
+    },
+    {
+     "asset_id": "clock",
+     "role": "reference"
+    },
+    {
+     "asset_id": "lamp",
+     "role": "reference"
+    },
+    {
+     "asset_id": "bridge",
+     "role": "reference"
+    },
+    {
+     "asset_id": "letter",
+     "role": "reference"
+    },
+    {
+     "asset_id": "coat",
+     "role": "reference"
+    }
+   ],
+   "schema": "luna.scene-row/v1",
+   "story": "A courier returns a key at the station.",
+   "video_type": "story under music",
+   "scene": 6,
+   "scenes": 6,
+   "fps": 24,
+   "predecessor_id": null,
+   "visible_start": 0,
+   "visible_end": 124,
+   "film_start": 649,
+   "master_start_frame": 649
+  }
+ },
+ "expected": {
+  "A": {
+   "names": {
+    "@image1": "<Picture 1>",
+    "@image2": "<Picture 2>",
+    "@audio1": null
+   },
+   "sockets": {
+    "ref_image_0": "courier",
+    "ref_image_1": "station"
+   },
+   "start_picture": null,
+   "end_picture": null,
+   "timeline": [],
+   "from_second": [
+    0.0,
+    null
+   ]
+  },
+  "B": {
+   "names": {
+    "@image2": "<Picture 1>",
+    "@image3": null,
+    "@image12": null,
+    "@video1": "<Video 1>",
+    "@audio1": null,
+    "@audio2": "<Audio 2>",
+    "@audio3": null
+   },
+   "sockets": {
+    "ref_image_0": "station",
+    "ref_video_0": "motion",
+    "ref_video_audio_0": "motion",
+    "ref_audio_0": "bell"
+   },
+   "start_picture": "doorway",
+   "end_picture": null,
+   "timeline": [
+    {
+     "asset_id": "key",
+     "at": 48
+    }
+   ],
+   "from_second": [
+    3.542,
+    3.542
+   ]
+  },
+  "C": {
+   "names": {
+    "@image1": "<Picture 1>",
+    "@image12": "<Picture 2>",
+    "@audio1": null
+   },
+   "sockets": {
+    "ref_image_0": "courier",
+    "ref_image_1": "doorway"
+   },
+   "start_picture": null,
+   "end_picture": null,
+   "timeline": [],
+   "from_second": [
+    10.833,
+    null
+   ]
+  }
+ }
+}

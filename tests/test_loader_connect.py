@@ -2,14 +2,16 @@
 the loader's new outputs, no continuation, an empty loader that runs, the canvas size passed on,
 refs["song"] and refs["items"], and Refs Out's switches, rebuilt brief and `audio` output; Build 2
 (SPEC § 1, § 2): one frame count and shot rate per run, the overlap row, the vocal stem, the refs contract and
-Refs Out's `refs` output.
+Refs Out's `refs` output; and a film library with one scene's selection from it (tests/scene_rows.json).
 
     E:\\ComfyUI-Easy-Install\\python_embeded\\python.exe -m unittest discover -s tests -v
 Loads the whole pack through ComfyUI's modules, like test_registration.py.
 """
 
+import copy
 import json
 import os
+import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -36,8 +38,8 @@ RefsOut = RO.LunaH3RefsOut
 
 IMAGE_NAMES = tuple(f"image_{i}" for i in range(1, 10))
 SONG = {"waveform": torch.zeros(1, 2, 100), "sample_rate": 48000}
-# Luna-H3-RefsOut's output slots: 0-17 the H3 sockets, then asset_brief, audio, refs.
-BRIEF, AUDIO, REFS = 18, 19, 20
+# Luna-H3-RefsOut's output slots: 0-17 the H3 sockets, then asset_brief, audio, refs, song_lock.
+BRIEF, AUDIO, REFS, SONG_LOCK = 18, 19, 20, 21
 
 
 def fake_load(path, st=None):
@@ -59,7 +61,7 @@ class LoaderOutputTests(unittest.TestCase):
         self.assertEqual(Loader.RETURN_NAMES[:10], ("images", "width", "height", "asset_brief", "audio", "refs",
                                                     "timeline", "video", "frames", "overlap"))
         self.assertEqual(Loader.RETURN_NAMES[10:19], IMAGE_NAMES)   # all nine, always
-        self.assertEqual(Loader.RETURN_NAMES[19:], ("fps", "vocals"))   # appended after image_9
+        self.assertEqual(Loader.RETURN_NAMES[19:], ("fps", "vocals", "start_picture", "end_picture"))   # appended after image_9
         self.assertEqual(Loader.RETURN_TYPES[7:10], ("IMAGE", "INT", "INT"))
         self.assertEqual(len(Loader.RETURN_TYPES), len(Loader.RETURN_NAMES))
         self.assertEqual(len(Loader.OUTPUT_TOOLTIPS), len(Loader.RETURN_NAMES))
@@ -179,9 +181,9 @@ def refs_with(pictures=2, clip_sounds=(True,), sounds=2, song=True):
 
 class RefsOutTests(unittest.TestCase):
     def test_outputs_and_inputs(self):
-        self.assertEqual(RefsOut.RETURN_NAMES[BRIEF:], ("asset_brief", "audio", "refs"))   # refs appended last
-        self.assertEqual(RefsOut.RETURN_TYPES[BRIEF:], ("STRING", "AUDIO", "LUNA_H3_REFS"))
-        self.assertEqual(len(RefsOut.RETURN_NAMES), 9 + 3 + 3 + 3 + 3)
+        self.assertEqual(RefsOut.RETURN_NAMES[BRIEF:], ("asset_brief", "audio", "refs", "song_lock"))   # song_lock last
+        self.assertEqual(RefsOut.RETURN_TYPES[BRIEF:], ("STRING", "AUDIO", "LUNA_H3_REFS", "AUDIO"))
+        self.assertEqual(len(RefsOut.RETURN_NAMES), 9 + 3 + 3 + 3 + 4)
         self.assertEqual(len(RefsOut.OUTPUT_TOOLTIPS), len(RefsOut.RETURN_NAMES))
         req = RefsOut.INPUT_TYPES()["required"]
         self.assertEqual(list(req), ["refs", "pictures", "clips", "clip_sound", "sounds", "song"])
@@ -189,6 +191,8 @@ class RefsOutTests(unittest.TestCase):
             self.assertEqual(req[k][0], "BOOLEAN")
             self.assertIs(req[k][1]["default"], True)
             self.assertTrue(req[k][1]["tooltip"])
+        opt = RefsOut.INPUT_TYPES()["optional"]          # a call from before it still validates; the last widget
+        self.assertEqual((list(opt), opt["vocals"][0], opt["vocals"][1]["default"]), (["vocals"], "BOOLEAN", False))
 
     def test_all_on_delivers_everything(self):
         out = RefsOut().unpack(refs_with())
@@ -424,7 +428,7 @@ class LoaderChainTests(unittest.TestCase):
     """2026-11-03: the song start, the segment and the overlap are set on the Asset Loader's card."""
 
     CARD = {"file": "song.wav", "start": 0.0, "duration": 5.0, "fill": "silence", "position": "shot",
-            "song_start": 87.44, "shot": 2, "overlap": 22}
+            "song_start": 87.44, "shot": 2, "overlap": 22, "role": "lock"}
 
     def window(self, chain, card=None, song_start=None):
         seen = {}
@@ -445,13 +449,99 @@ class LoaderChainTests(unittest.TestCase):
             self.assertAlmostEqual(seen["start"], 87.44 + (1 + clip) * (124 - 22) / 24)
             self.assertAlmostEqual(seen["want"], 124 / 24)
 
-    def test_chain_needs_shot_mode_and_no_song_start(self):
-        with self.assertRaisesRegex(RuntimeError, "By shot number"):
-            self.window({"clip": 0}, card=dict(self.CARD, position="free"))
-        with self.assertRaisesRegex(RuntimeError, "By shot number"):
-            self.window({"clip": 0}, song_start=10.0)
-        with self.assertRaisesRegex(RuntimeError, "no song"):
-            Loader._song([], 5.0, None, None, {"clip": 0})
+    def test_a_free_card_moves_on_from_its_start(self):
+        free = dict(self.CARD, position="free", start=12.5, song_start=99.0, shot=7)
+        for clip in (0, 1, 2):
+            seen, info = self.window({"clip": clip}, card=free)
+            self.assertEqual(info["shot"], 1 + clip)
+            self.assertAlmostEqual(seen["start"], 12.5 + clip * (124 - 22) / 24)
+
+    def test_a_wired_song_start_places_the_song_of_a_chain(self):
+        seen, info = self.window({"clip": 3}, song_start=10.0)
+        self.assertEqual(seen["start"], 10.0)
+        self.assertTrue(info["start_wired"])
+
+    def test_a_reference_sound_does_not_move(self):
+        card = dict(self.CARD, role="ref", position="free", start=4.0)
+        seen, _ = self.window({"clip": 5, "clips": 900}, card=card)
+        self.assertEqual(seen["start"], 4.0)
+        # With the song locked in the chain the card is the song, whatever its role says.
+        seen, info = self.window({"clip": 2, "clips": 3, "song_locked": True}, card=card)
+        self.assertAlmostEqual(seen["start"], 4.0 + 2 * (124 - 22) / 24)
+
+    def test_a_chain_without_a_song(self):
+        self.assertEqual(Loader._song([], 5.0, None, None, {"clip": 2, "clips": 3}), (None, None, ""))
+
+    def test_a_song_too_short_for_the_chain_is_said_at_the_first_clip(self):
+        # 300 s of song from 87.44 s, shot 2 first: 50 windows of 4.25 s start inside it, so 49 clips.
+        self.window({"clip": 0, "clips": 49, "song_locked": True})
+        with self.assertRaisesRegex(RuntimeError, "too short for this chain"):
+            self.window({"clip": 0, "clips": 51, "song_locked": True})
+        self.window({"clip": 0, "clips": 51, "song_locked": False})   # H3's own sound: the song is not needed
+
+    def test_the_song_may_end_when_h3_makes_the_sound(self):
+        def past_the_end(path, start, want, fill, describe, **k):
+            raise RuntimeError(describe(20.0))
+
+        chain = {"clip": 9, "clips": 10, "song_locked": False}
+        with patch.object(AL, "_media_file", lambda f: "song.wav"), patch.object(AL, "load_audio_window", past_the_end):
+            self.assertEqual(Loader._song([dict(self.CARD)], 124 / 24, None, None, chain), (None, None, ""))
+            with self.assertRaisesRegex(RuntimeError, "lower clips on Luna-H3-Chain"):
+                Loader._song([dict(self.CARD)], 124 / 24, None, None, dict(chain, song_locked=True))
+
+    def test_a_fresh_clip_takes_the_song_from_the_end_of_the_clip_before(self):
+        # Clips 1, 2 (carries on), 3 (fresh), 4 (carries on): 124 frames each, 22 shared where a clip carries on.
+        for clip, joins, frame in ((0, 0, 0), (1, 1, 102), (2, 1, 226), (3, 2, 328)):
+            chain = {"clip": clip, "clips": 4, "joins": joins, "joins_total": 2, "fresh": clip in (0, 2),
+                     "song_locked": True}
+            _, info = self.window(dict(chain), card=dict(self.CARD, position="free", start=4.0))
+            self.assertAlmostEqual(info["start"], 4.0 + frame / 24, places=6)
+            self.assertEqual(info["overlap"], 0 if clip in (0, 2) else 22)
+        starts = Loader._clip_starts([{"file": "a", "start": 1.0, "position": "shot", "shot": 1}], 124 / 24,
+                                     chain={"clip": 3, "joins": 2})
+        self.assertAlmostEqual(starts[0], 1.0 + 328 / 24)
+        # 300 s of song from 4 s: 57 fresh clips of 5.17 s start inside it, and no more.
+        chain = {"clip": 0, "joins": 0, "joins_total": 0, "fresh": True, "song_locked": True}
+        card = dict(self.CARD, position="free", start=4.0)
+        self.window(dict(chain, clips=58), card=card)
+        with self.assertRaisesRegex(RuntimeError, "clip 59 of 59 would start"):
+            self.window(dict(chain, clips=59), card=card)
+
+    def test_clips_of_another_length_need_a_song_start(self):
+        chain = {"clip": 1, "clips": 2, "frames": 192, "joins": 1, "joins_total": 1, "song_locked": True}
+        with self.assertRaisesRegex(RuntimeError, "The shot is 124 frames, every clip of Luna-H3-Chain is 192"):
+            self.window(chain)
+        self.window(chain, song_start=10.0)
+        self.window(dict(chain, frames=124))
+
+    def test_the_start_picture_is_the_card_the_prompt_names(self):
+        media = {"pictures": [{}, {"role": "key", "at": 0}], "settings": {"overlap": 39}}
+        chain = {"clip": 1, "clips": 3, "picture": 2}
+        out = FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain=chain)
+        self.assertIs(out["start_picture"], out["image_2"])
+        self.assertIn("picture card 2", out["asset_brief"])
+        self.assertEqual(len(out["refs"]["images"]), 1, "a keyframe card is the start picture and no reference")
+        for other in ({"clip": 1, "clips": 3, "picture": 0}, dict(chain, reuse=True), None):
+            self.assertIsNone(FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain=other)["start_picture"])
+        with self.assertRaisesRegex(RuntimeError, "name picture 3, but there are 2 picture cards"):
+            FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain=dict(chain, picture=3))
+        with self.assertRaisesRegex(RuntimeError, "are 0 picture cards"):
+            FakeMedia().run({}, "", seconds=124 / 24, chain=chain)
+        with self.assertRaisesRegex(RuntimeError, "name picture 4"):   # at clip 1, hours before the clip that needs it
+            FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain={"clip": 0, "clips": 9, "picture_max": 4})
+
+    def test_another_failure_is_never_hidden(self):
+        def broken(*a, **k):
+            raise RuntimeError("cannot decode")
+
+        with patch.object(AL, "_media_file", lambda f: "song.wav"), patch.object(AL, "load_audio_window", broken):
+            with self.assertRaisesRegex(RuntimeError, "cannot decode"):
+                Loader._song([dict(self.CARD)], 124 / 24, None, None, {"clip": 0, "clips": 1, "song_locked": False})
+
+    def test_a_chain_without_a_song_loads_pictures_and_hands_on_the_overlap(self):
+        out = FakeMedia().run({"settings": {"overlap": 39}}, "a.png", seconds=124 / 24, chain={"clip": 1, "clips": 3})
+        self.assertIsNone(out["audio"])
+        self.assertEqual((out["overlap"], out["frames"]), (39, 124))
 
 
 # --- Build 2: one frame count, one shot rate, the overlap row, the vocal stem, the refs contract -------------------
@@ -502,7 +592,7 @@ class FakeMedia:
 
     @staticmethod
     def assert_declared(result):
-        assert len(result) == len(Loader.RETURN_NAMES) == len(Loader.RETURN_TYPES) == 21
+        assert len(result) == len(Loader.RETURN_NAMES) == len(Loader.RETURN_TYPES) == 23
 
 
 def target(name, **extra):
@@ -671,7 +761,7 @@ class ChainShiftTests(unittest.TestCase):
 class RefsContractTests(unittest.TestCase):
     """SPEC § 2, refs: the keys, roles, keyframes and the one brief text."""
 
-    KEYS = {"images", "roles", "videos", "video_audios", "audios", "song", "vocals", "keyframes", "brief", "items",
+    KEYS = {"images", "roles", "videos", "video_audios", "audios", "song", "vocals", "song_source", "keyframes", "brief", "items",
             "naming", "width", "height"}
 
     def test_keys_roles_and_keyframes(self):
@@ -757,17 +847,473 @@ class RefsOutRefsTests(unittest.TestCase):
         self.assertNotIn("naming", r)
 
 
+LIB = _module("asset_library")
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "scene_rows.json"), encoding="utf8") as _f:
+    ROWS = json.load(_f)
+
+
+def row(key, **changes):
+    """A row of the fixture (Luna-H3-ShotList's own), with fields changed."""
+    return {**copy.deepcopy(ROWS["rows"][key]), **changes}
+
+
+def ref(asset_id, role="reference", **more):
+    return {"asset_id": asset_id, "role": role, **more}
+
+
+class SceneCase(unittest.TestCase):
+    """The film library of tests/scene_rows.json on real files: 20 pictures told apart by their pixels, three sounds told
+    apart by their level, one clip (FakeMedia's stubbed decode)."""
+
+    LEVELS = {"lib_master.wav": 0.25, "lib_master_vocals.wav": -0.5, "lib_bell.wav": 0.75}
+
+    @classmethod
+    def setUpClass(cls):
+        import folder_paths
+        import tempfile
+        from PIL import Image
+        cls.dir = tempfile.TemporaryDirectory(prefix="luna-scene-")
+        cls.was, cls.folder_paths = folder_paths.get_input_directory(), folder_paths
+        folder_paths.set_input_directory(cls.dir.name)
+        cls.paths = ROWS["library"]["image_paths"].split("\n")
+        for i, name in enumerate(cls.paths):
+            Image.new("RGB", (64 + i, 48), (10 * i, 255 - 10 * i, 128)).save(os.path.join(cls.dir.name, name))
+        for name in list(cls.LEVELS) + ["lib_walk.mp4"]:
+            open(os.path.join(cls.dir.name, name), "wb").close()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder_paths.set_input_directory(cls.was)
+        cls.dir.cleanup()
+
+    def setUp(self):
+        self.opened, self.clip_sound, self.decoded = [], SONG, []
+
+    def library(self, **media):
+        lib = copy.deepcopy(ROWS["library"])
+        lib["media_state"].update(media)
+        return lib
+
+    def sounds(self, **of_mix):
+        """The library's sound cards, the master's changed."""
+        cards = copy.deepcopy(ROWS["library"]["media_state"]["audio"])
+        cards[0].update(of_mix)
+        return cards
+
+    def run_row(self, chain, lib=None, **kw):
+        lib = lib or ROWS["library"]
+        media = FakeMedia(24.0, sound=self.clip_sound)
+        real = AL._load
+
+        def load(path, st=None):
+            self.opened.append(path)
+            return real(path, st)
+
+        def audio(path):
+            # The sample's own second is in its value, so a window can be read back.
+            name = os.path.basename(path)
+            t = torch.arange(48000 * 30, dtype=torch.float64) / 48000
+            return (torch.stack([t, t]) / 100 + self.LEVELS[name]).float(), 48000
+
+        with patch.object(AL, "probe_media", media.probe), patch.object(AL, "decode_clip", media.decode), \
+                patch.object(AL, "clip_soundtrack", lambda *a: self.clip_sound), \
+                patch.object(MIO, "_decode_audio", audio), patch.object(AL, "_load", load):
+            state = lib["media_state"]
+            result = Loader().load(lib["image_paths"], lib["image_count"], lib.get("asset_state", ""),
+                                   state if isinstance(state, str) else json.dumps(state), chain=chain, **kw)["result"]
+        self.decoded = media.decodes
+        FakeMedia.assert_declared(result)
+        return dict(zip(Loader.RETURN_NAMES, result))
+
+    def pic(self, t):
+        """The library ID of a picture tensor, by its pixels."""
+        if t is None:
+            return None
+        i = int(t.shape[2]) - 64
+        want = torch.tensor([10 * i, 255 - 10 * i, 128], dtype=torch.float32) / 255
+        self.assertTrue(torch.allclose(t[0, 0, 0], want, atol=1e-6), i)
+        return self.paths[i][7:-4]
+
+    def window(self, audio):
+        """(file level, start second, seconds) read back from the samples."""
+        w = audio["waveform"][0, 0].double()
+        level = min(self.LEVELS.values(), key=lambda v: abs(float(w[0]) - v - 0.15))
+        return level, round((float(w[0]) - level) * 100, 3), round(w.shape[0] / 48000, 4)
+
+    def stops(self, chain, *words, lib=None, **kw):
+        with self.assertRaises(RuntimeError) as e:
+            self.run_row(chain, lib, **kw)
+        for word in words:
+            self.assertIn(word, str(e.exception))
+        str(e.exception).encode("ascii")
+        return str(e.exception)
+
+
+class SceneRowTests(SceneCase):
+    def out(self, o, **sw):
+        return RefsOut().unpack(o["refs"], **sw)
+
+    def check_expected(self, key, o):
+        want = ROWS["expected"][key]
+        out, naming = self.out(o), o["refs"]["naming"]
+        got = {f"ref_image_{i}": self.pic(out[i]) for i in range(9) if out[i] is not None}
+        self.assertEqual(got, {k: v for k, v in want["sockets"].items() if k.startswith("ref_image")})
+        for k, slot in (("ref_video_0", 9), ("ref_video_audio_0", 12), ("ref_audio_0", 15)):
+            self.assertEqual(out[slot] is not None, k in want["sockets"], k)
+        self.assertEqual({n: LN.resolve(n, naming)[0] for n in naming["map"]}, want["names"])
+        self.assertEqual(self.pic(o["start_picture"]), want["start_picture"])
+        self.assertEqual(self.pic(o["end_picture"]), want["end_picture"])
+        self.assertEqual([{"asset_id": i["asset_id"], "at": i["at"]} for i in o["timeline"]["items"]], want["timeline"])
+        self.assertEqual([None if o[k] is None else self.window(o[k])[1] for k in ("audio", "vocals")], want["from_second"])
+
+    def test_a_b_and_c_give_what_the_fixture_says(self):
+        for key in "ABC":
+            with self.subTest(key):
+                self.check_expected(key, self.run_row(row(key)))
+
+    def test_only_the_scenes_own_pictures_are_opened(self):
+        self.run_row(row("B"))
+        self.assertEqual(sorted(self.opened), ["lib_02_station.png", "lib_03_key.png", "lib_12_doorway.png"])
+
+    def test_b_timeline_is_in_visible_frames(self):
+        t = self.run_row(row("B"))["timeline"]
+        self.assertEqual((t["version"], t["space"], t["visible_start"], t["visible_end"], t["frames"]), (3, "visible", 39, 175, 175))
+        item, = t["items"]
+        self.assertEqual((item["kind"], item["alias"], item["at"], self.pic(item["image"])), ("picture", "@image3", 48, "key"))
+
+    def test_the_master_is_the_rows_own_window_and_no_timeline_item(self):
+        o = self.run_row(row("C"))
+        self.assertEqual(self.window(o["audio"]), (0.25, 10.833, 5.875))
+        self.assertEqual((o["timeline"]["items"], o["frames"], o["overlap"]), ([], 141, 0))
+        b = self.run_row(row("B"))
+        self.assertEqual((self.window(b["audio"]), self.window(b["vocals"])), ((0.25, 3.542, 7.2917), (-0.5, 3.542, 7.2917)))
+        self.assertEqual((b["frames"], b["overlap"], b["refs"]["song_source"]["asset_id"]), (175, 39, "mix"))
+
+    def test_no_second_count_and_no_second_shift(self):
+        by_shot = self.library(audio=self.sounds(position="shot", song_start=9.0, shot=4), settings={"overlap": 90})
+        o = self.run_row(row("C"), by_shot, shot=3)
+        self.assertEqual((self.window(o["audio"])[1], o["overlap"]), (10.833, 0))
+        self.assertIn("By shot number", o["asset_brief"])
+        self.stops(row("C"), "Scene input is 7", "scene 3", lib=by_shot, shot=7)
+
+    def test_empty_row(self):
+        o = self.run_row(row("empty"))
+        self.assertEqual(self.opened, [])
+        for k in ("images", "audio", "vocals", "video", "start_picture", "end_picture", "image_1"):
+            self.assertIsNone(o[k], k)
+        self.assertEqual((o["frames"], o["timeline"]["items"], o["refs"]["naming"]["map"]), (124, [], {}))
+        out = self.out(o, vocals=True)
+        self.assertTrue(all(x is None for x in out[:18]) and out[AUDIO] is None and out[SONG_LOCK] is None)
+        self.assertNotIn("<Picture", out[BRIEF])
+
+    def test_image_sockets_are_the_references_in_order(self):
+        o = self.run_row(row("C"))
+        self.assertEqual([self.pic(o[f"image_{i}"]) for i in (1, 2, 3)], ["courier", "doorway", None])
+
+    def test_the_rows_order_counts_not_the_cards(self):
+        o = self.run_row(row("C", assets=[ref("doorway"), ref("courier")]))
+        self.assertEqual([self.pic(x) for x in o["refs"]["images"]], ["doorway", "courier"])
+        self.assertEqual(LN.replace("@image12 @image1", o["refs"]["naming"])[0], "<Picture 1> <Picture 2>")
+
+    def test_instrument_function_uses_scene_picture_number_and_library_holder(self):
+        lib = self.library()
+        pictures = {p["id"]: p for p in lib["media_state"]["pictures"]}
+        pictures["courier"]["image_function"] = "performer"
+        pictures["doorway"].update(image_function="instrument", holder_id="courier")
+        out = self.run_row(row("C", assets=[ref("doorway")]), lib)
+        self.assertIn("instrument, prop, used by courier (@image1)", out["asset_brief"])
+        self.assertEqual(LN.replace("@image12", out["refs"]["naming"])[0], "<Picture 1>")
+
+    def test_one_picture_opens_and_is_a_reference(self):
+        b = row("B")
+        b["assets"].append(ref("doorway"))
+        o = self.run_row(b)
+        self.assertEqual(self.pic(o["start_picture"]), "doorway")
+        self.assertEqual([self.pic(x) for x in o["refs"]["images"]], ["station", "doorway"])
+        self.assertEqual(LN.resolve("@image12", o["refs"]["naming"])[0], "<Picture 2>")
+
+    def test_resize_rule_follows_the_card(self):
+        lib = self.library()
+        lib["asset_state"] = json.dumps({"items": [{}] * 11 + [{"mode": "longest_side", "longest_side": 32}]})
+        self.assertEqual(max(self.run_row(row("B"), lib)["start_picture"].shape[1:3]), 32)
+        self.assertEqual(max(self.run_row(row("C"), lib)["refs"]["images"][1].shape[1:3]), 32)
+
+    def test_every_switch_set_on_b_and_c(self):
+        import itertools
+        for key in "BC":
+            o = self.run_row(row(key))
+            before = copy.copy(o["refs"]["items"]), list(o["refs"]["images"])
+            for flags in itertools.product((True, False), repeat=6):
+                sw = dict(zip(("pictures", "clips", "clip_sound", "sounds", "song", "vocals"), flags))
+                out = self.out(o, **sw)
+                r = out[REFS]
+                self.assertEqual(LN.inventory(r["items"], r["naming"]), out[BRIEF], sw)
+                self.assertEqual(r["brief"], out[BRIEF])
+                n = (sum(x is not None for x in out[0:9]), sum(x is not None for x in out[9:12]),
+                     sum(x is not None for x in out[12:18]))
+                tags = [LN.tag("minimax", *v) for v in r["naming"]["map"].values() if v]
+                for word, count in zip(("Picture", "Video", "Audio"), n):
+                    named = {f"<{word} {i}>" for i in range(1, count + 1)}
+                    self.assertTrue({t for t in tags if t.startswith(f"<{word}")} <= named, sw)
+                    self.assertEqual(set(re.findall(rf"<{word} \d+>(?= =)", out[BRIEF])), named, sw)
+                self.assertEqual((out[AUDIO] is not None, out[SONG_LOCK] is not None), (sw["song"], sw["song"]), sw)
+            self.assertEqual((o["refs"]["items"], list(o["refs"]["images"])), before)
+
+    def test_song_lock(self):
+        o = self.run_row(row("B"))
+        off = self.out(o)
+        self.assertIs(off[SONG_LOCK], o["audio"])
+        self.assertIn("The song lock is the full mix.", off[BRIEF])
+        self.assertNotIn("lip sync", off[BRIEF])            # the switch decides, so no line of the loader says it
+        self.assertNotIn("lip-sync", off[BRIEF])
+        on = self.out(o, vocals=True)
+        self.assertIs(on[SONG_LOCK], o["vocals"])
+        self.assertIs(on[AUDIO], o["audio"])
+        self.assertIn("The song lock is the vocal stem", on[BRIEF])
+
+    def test_the_stem_on_the_masters_own_card(self):
+        o = self.run_row(row("C"), self.library(audio=self.sounds(vocals="lib_master_vocals.wav")))
+        self.assertEqual(self.window(o["vocals"]), (-0.5, 10.833, 5.875))
+        self.assertEqual(o["refs"]["song_source"]["vocals"], "lib_master_vocals.wav")
+
+    def test_a_stem_alone_is_the_lock_when_vocals_is_on(self):
+        o = self.run_row(row("C", assets=[ref("courier"), ref("stem", "vocals")]))
+        self.assertIsNone(o["audio"])
+        self.assertEqual(self.window(o["vocals"]), (-0.5, 10.833, 5.875))
+        self.assertIs(self.out(o, vocals=True)[SONG_LOCK], o["vocals"])
+        self.assertIsNone(self.out(o)[SONG_LOCK])
+        self.assertIn("song_lock is empty", self.out(o)[BRIEF])
+
+    def test_an_external_row_with_nothing_to_lock_says_so(self):
+        o = self.run_row(row("C", assets=[ref("courier")]))
+        self.assertIn('WARNING: Scene 3 "C" has external sound', o["asset_brief"])
+        self.assertNotIn("WARNING", self.run_row(row("C", assets=[ref("courier")], sound="native"))["asset_brief"])
+
+    def test_native_and_silent_rows_lock_nothing(self):
+        # A master there is the delivery mix only: not H3's, so not the writer's.
+        for sound in ("native", "silent"):
+            o = self.run_row(row("B", sound=sound))
+            out = self.out(o, vocals=True)
+            self.assertEqual(self.window(o["audio"])[1], 3.542)
+            self.assertIs(out[AUDIO], o["audio"])
+            self.assertEqual((out[SONG_LOCK], o["vocals"], out[REFS]["song"], out[REFS]["vocals"]), (None, None, None, None))
+            self.assertNotIn("Song:", out[BRIEF])
+            self.assertIn("only for the finished film", out[BRIEF])
+            self.assertIsNotNone(out[15])                       # the bell is its own job
+            self.assertIsNone(self.out(o, song=False)[AUDIO])
+
+    def test_proposed_vocals_on_without_a_stem(self):
+        # Not decided by the user (STATUS Next 2): the full mix and a warning that names the scene and the song.
+        o = self.run_row(row("C"))
+        out = self.out(o, vocals=True)
+        self.assertIs(out[SONG_LOCK], o["audio"])
+        warning = out[BRIEF].split("WARNING")[-1]
+        self.assertIn('Scene 3 "C"', warning)
+        self.assertIn("mix", warning)
+
+    def test_endpoints_and_purpose_in_the_brief(self):
+        b = row("B")
+        b["assets"].append(ref("hat", "ending", purpose="the last thing seen"))
+        brief = self.run_row(b)["asset_brief"]
+        self.assertIn("Opening picture of this scene: doorway (@image12)", brief)
+        self.assertIn("Ending picture of this scene: hat [the last thing seen] (@image20)", brief)
+        self.assertIn("<Picture 1> = station [location]", brief)
+        self.assertIn("frame 48: key (@image3)", brief)
+        self.assertNotIn("<Picture 2>", brief)
+
+    def test_aspect_warning_is_about_the_two_endpoints(self):
+        self.assertNotIn("aspect", self.run_row(row("B"))["asset_brief"])
+        b = row("B")
+        b["assets"].append(ref("hat", "ending"))
+        self.assertIn("aspect", self.run_row(b)["asset_brief"])             # 75x48 and 83x48
+        self.assertNotIn("aspect", self.run_row(row("C"))["asset_brief"])    # two references: each keeps its own
+
+    def test_clip_and_sound_guides(self):
+        b = row("B", assets=[ref("motion", "guide", visible_frame=20), ref("bell", "guide", visible_frame=5)])
+        o = self.run_row(b)
+        self.assertEqual([(i["kind"], i["asset_id"], i["alias"], i["role"], i["at"]) for i in o["timeline"]["items"]],
+                         [("audio", "bell", "@audio2", "guide", 5), ("video", "motion", "@video1", "guide", 20)])
+        self.assertEqual((o["refs"]["videos"], o["refs"]["audios"], o["refs"]["song_source"]), ([], [], None))
+        b["assets"][0]["visible_frame"] = 136 - 39 + 1     # a clip must end in the visible part
+        self.stops(b, 'Scene 2 "B"', "motion")
+
+    def test_any_sound_card_can_be_the_master(self):
+        o = self.run_row(row("B"), self.library(audio=self.sounds()[::-1]))
+        self.assertEqual((self.window(o["audio"])[0], self.window(o["vocals"])[0]), (0.25, -0.5))
+        self.assertEqual(o["refs"]["song_source"]["asset_id"], "mix")
+
+    def test_a_silent_clip_is_counted_as_silent(self):
+        self.clip_sound = None
+        o = self.run_row(row("B"))
+        self.assertIsNone(self.out(o)[12])
+        self.assertEqual(LN.resolve("@audio2", o["refs"]["naming"])[0], "<Audio 1>")
+
+
+class SceneFaultTests(SceneCase):
+    def test_missing_asset(self):
+        self.stops(row("missing"), 'Scene 5 "E"', "umbrella")
+        self.assertEqual(self.opened, [])
+
+    def test_over_the_limit(self):
+        self.stops(row("over_limit"), 'Scene 6 "F"', "10 reference pictures")
+        self.assertEqual(self.opened, [])
+
+    def test_a_selected_file_that_is_gone(self):
+        lib = self.library()
+        lib["image_paths"] = lib["image_paths"].replace("lib_12_doorway.png", "gone.png")
+        lib["media_state"]["pictures"][11]["file"] = "gone.png"
+        self.stops(row("C"), 'Scene 3 "C"', "doorway", "gone.png", lib=lib)
+        self.assertEqual(self.opened, [])
+        self.run_row(row("A"), lib)          # not selected there
+
+    def test_a_missing_stem_file_is_said(self):
+        lost = self.library(audio=self.sounds(vocals="no_stem.wav"))
+        self.stops(row("C"), 'Scene 3 "C"', "no_stem.wav", lib=lost)
+        self.run_row(row("B"), lost)                        # its own `vocals` asset goes before it
+        self.run_row(row("C", sound="native"), lost)        # nothing is locked
+
+    def test_a_file_that_cannot_be_read_names_scene_and_asset(self):
+        with open(os.path.join(self.dir.name, "bad.png"), "wb") as f:
+            f.write(b"no picture")
+        lib = self.library()
+        lib["image_paths"] = lib["image_paths"].replace("lib_02_station.png", "bad.png")
+        self.stops(row("B"), 'Scene 2 "B"', "@image2", "bad.png", lib=lib)
+        cards = self.sounds()
+        cards[1]["start"] = 40.0
+        self.stops(row("B"), 'Scene 2 "B"', "@audio2", lib=self.library(audio=cards))
+
+    def test_wires_that_disagree_with_the_row(self):
+        self.stops(row("C"), 'Scene 3 "C"', "141", "175", seconds=175 / 24)
+        self.stops(row("C"), 'Scene 3 "C"', song_start=3.0)
+        self.run_row(row("C"), seconds=141 / 24, song_start=260 / 24)
+        self.run_row(row("empty"), song_start=3.0)           # no master: nothing to disagree about
+
+    def test_the_masters_start(self):
+        self.stops(row("C", master_start_frame=-12), 'Scene 3 "C"', "-0.500")      # never moved to 0 without a word
+        self.stops(row("C", master_start_frame=24 * 31), 'Scene 3 "C"', "mix", "0:30.00")
+
+    def test_guides(self):
+        b = row("B")
+        b["assets"][2]["visible_frame"] = 135      # the last of 136 visible frames
+        self.run_row(b)
+        b["assets"][2]["visible_frame"] = 136
+        self.stops(b, 'Scene 2 "B"', "key", "136")
+        del b["assets"][2]["visible_frame"]
+        self.stops(b, 'Scene 2 "B"', "visible_frame")
+
+    def test_one_opening_and_known_roles(self):
+        b = row("B")
+        b["assets"].append(ref("hat", "opening"))
+        self.stops(b, 'Scene 2 "B"', "opening")
+        self.stops(row("A", assets=[ref("hat", "master")]), 'Scene 1 "A"', "hat", "reference, opening, ending, guide")
+        self.stops(row("A", assets=[ref("mix", "opening")]), 'Scene 1 "A"', "mix")
+
+    def test_a_row_that_is_not_whole(self):
+        self.stops(row("A", assets=None), 'Scene 1 "A"', "assets is not a list")
+        self.stops(row("A", frames="124"), 'Scene 1 "A"', "frames")
+        self.stops(row("B", visible_end=900), 'Scene 2 "B"', "visible")
+        self.stops(row("A", sound="loud"), 'Scene 1 "A"', "external, native, silent")
+        self.stops(row("A", schema="luna.scene-row/v2"), "luna.scene-row/v2", "luna.scene-row/v1")
+        self.stops(row("A"), 'Scene 1 "A"', "Target", lib=self.library(settings={"target": "ltx"}))
+
+    def test_too_many_cards_without_a_scene(self):
+        for chain in (None, {"clip": 0, "clips": 1, "frames": 124, "fresh": True}):
+            self.stops(chain, "20", "Luna-H3-ShotList")
+        self.assertIs(Loader.VALIDATE_INPUTS(ROWS["library"]["image_paths"], 9), True)
+
+    def test_an_older_chain_keeps_the_old_way(self):
+        lib = {"image_paths": "\n".join(self.paths[:3]), "image_count": 3,
+               "media_state": {"audio": [{"file": "lib_master.wav", "start": 2.0, "vocals": "lib_master_vocals.wav"}], "pictures": [{}, {"role": "key", "at": 7}]}}
+        chain = {"clip": 1, "clips": 3, "fresh": False, "joins": 1, "picture": 2, "song_locked": True, "scene": 2}
+        o = self.run_row(chain, lib)
+        self.assertEqual([self.pic(x) for x in o["refs"]["images"]], ["courier", "key"])
+        self.assertEqual(self.pic(o["start_picture"]), "station")
+        self.assertIsNone(o["end_picture"])
+        self.assertEqual(o["timeline"]["version"], 2)
+        self.assertEqual(self.window(o["audio"])[1], round(2.0 + 124 / 24 - 22 / 24, 3))
+
+
+class OwnNamesTests(SceneCase):
+    """Without a scene a card's own @ number (given while Luna-H3-ShotList was wired) is its name too, as the card shows."""
+
+    LIB = {"image_paths": "lib_12_doorway.png\nlib_01_courier.png", "image_count": 2, "media_state": {
+        "pictures": [{"id": "d", "file": "lib_12_doorway.png", "alias": "@image12"}, {"id": "c", "file": "lib_01_courier.png"}],
+        "audio": [{"file": "lib_master.wav", "role": "ref"}, {"file": "lib_bell.wav", "alias": "@audio7"}]}}
+
+    def test_the_names_on_the_cards(self):
+        o = self.run_row(None, self.LIB)
+        n = o["refs"]["naming"]
+        self.assertEqual(LN.replace("@image12 @image2 @audio1 @audio7", n)[0], "<Picture 1> <Picture 2> <Audio 1> <Audio 2>")
+        out = RefsOut().unpack(o["refs"], pictures=False)
+        self.assertEqual(LN.replace("@image12 @audio7", out[REFS]["naming"])[0], "the picture <Audio 2>")
+        self.assertEqual(LN.inventory(out[REFS]["items"], out[REFS]["naming"]), out[BRIEF])
+
+    def test_a_picture_keeps_its_role_when_a_line_is_put_before_it(self):
+        lib = {"image_paths": "lib_03_key.png\nlib_02_station.png\nlib_01_courier.png", "image_count": 3,
+               "media_state": {"pictures": [{"id": "s", "file": "lib_02_station.png", "role": "key", "at": 9}, {"id": "c", "file": "lib_01_courier.png"}]}}
+        o = self.run_row(None, lib)
+        self.assertEqual([self.pic(i["image"]) for i in o["timeline"]["items"]], ["station"])
+        self.assertEqual([self.pic(x) for x in o["refs"]["images"]], ["key", "courier"])
+
+
+class LibraryTests(unittest.TestCase):
+    """asset_library: IDs and @ names that stay, whatever the cards do."""
+
+    paths, media = ROWS["library"]["image_paths"].split("\n"), ROWS["library"]["media_state"]
+
+    def test_a_catalog_opens_no_file(self):
+        c = LIB.catalog(ROWS["library"]["image_paths"], json.dumps(self.media))
+        self.assertEqual(len(c), 24)
+        self.assertEqual(c[11], {"asset_id": "doorway", "kind": "image", "name": "doorway", "alias": "@image12",
+                                 "file": "lib_12_doorway.png", "role": "reference", "card": 12})
+        self.assertEqual([e["role"] for e in c[20:]], ["reference", "master", "reference", "reference"])
+
+    def test_cards_from_before_ids(self):
+        c = LIB.entries(["sub/a.b.png", "b.png"], {"audio": [{"file": "s.wav"}, {"file": "t.wav", "role": "lock"}], "video": [{"file": "v.mp4"}]})
+        self.assertEqual([(e["id"], e["alias"], e["name"]) for e in c],
+                         [("image-1", "@image1", "a.b"), ("image-2", "@image2", "b"), ("video-1", "@video1", "v"),
+                          ("audio-1", "@audio1", "s"), ("audio-2", "@audio2", "t")])
+        self.assertEqual(c[-1]["role"], "guide")
+
+    def test_moving_adding_and_typing_keep_ids_and_names(self):
+        was = {e["file"]: (e["id"], e["alias"]) for e in LIB.entries(self.paths, self.media)}
+        for order in (list(reversed(range(20))), [5, *range(5), *range(6, 20)]):
+            media = dict(self.media, pictures=[self.media["pictures"][i] for i in order])
+            now = LIB.entries([self.paths[i] for i in order], media)
+            self.assertEqual({e["file"]: (e["id"], e["alias"]) for e in now}, was)
+        typed = ["new.png"] + self.paths[:4] + self.paths[5:]      # a line typed in, a line taken out, by hand
+        now = {e["file"]: (e["id"], e["alias"]) for e in LIB.entries(typed, self.media) if e["kind"] == "image"}
+        self.assertEqual({f: v for f, v in now.items() if f != "new.png"},
+                         {f: v for f, v in was.items() if f in typed})
+        self.assertEqual(len({v[0] for v in now.values()}), len(now))
+        self.assertEqual(len({v[1] for v in now.values()}), len(now))
+
+    def test_another_file_on_a_cards_own_line_is_the_same_card(self):
+        c = LIB.entries(["new.png", "b.png"], {"pictures": [{"id": "x", "file": "a.png", "alias": "@image9", "role": "key"}, {"file": "b.png"}]})
+        self.assertEqual((c[0]["id"], c[0]["alias"], c[0]["role"], c[0]["file"]), ("x", "@image9", "guide", "new.png"))
+
+    def test_twins_get_their_own_id(self):
+        c = LIB.entries(["a.png", "a.png"], {"pictures": [{"id": "x", "alias": "@image7"}, {"id": "x", "alias": "@image7"}]})
+        self.assertEqual(len({e["id"] for e in c}), 2)
+        self.assertEqual(len({e["alias"] for e in c}), 2)
+
+    def test_no_marker_is_an_older_workflow(self):
+        for chain in (None, {}, {"scene": 3, "assets": []}, {"schema": "something else"}, {"schema": 5}, {"clip": 0}):
+            self.assertIsNone(LIB.scene_of(chain))
+        self.assertEqual(LIB.resolve(row("empty"), []), [])
+
+
 class SchemaTests(unittest.TestCase):
     """Saved workflows keep working: every old slot where it was, new ones last."""
 
     def test_loader_outputs_and_inputs(self):
         # SPEC § 2: 10 fixed, then image_1..image_9 always, then fps and vocals; no saved slot moves.
         self.assertEqual(Loader.RETURN_NAMES, ("images", "width", "height", "asset_brief", "audio", "refs", "timeline",
-                                               "video", "frames", "overlap") + IMAGE_NAMES + ("fps", "vocals"))
+                                               "video", "frames", "overlap") + IMAGE_NAMES + ("fps", "vocals", "start_picture", "end_picture"))
         self.assertEqual(Loader.RETURN_TYPES, ("IMAGE", "INT", "INT", "STRING", "AUDIO", "LUNA_H3_REFS",
                                                "LUNA_TIMELINE", "IMAGE", "INT", "INT") + ("IMAGE",) * 9
-                         + ("FLOAT", "AUDIO"))
-        self.assertEqual(len(Loader.OUTPUT_TOOLTIPS), 21)
+                         + ("FLOAT", "AUDIO", "IMAGE", "IMAGE"))
+        self.assertEqual(len(Loader.OUTPUT_TOOLTIPS), 23)
         t = Loader.INPUT_TYPES()
         self.assertEqual(list(t["required"]), ["image_paths", "image_count"])
         self.assertEqual(list(t["optional"]), ["asset_state", "media_state", "seconds", "shot", "width", "height",
@@ -781,8 +1327,8 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(RefsOut.RETURN_NAMES[:BRIEF], tuple(f"ref_image_{i}" for i in range(9))
                          + tuple(f"ref_video_{i}" for i in range(3)) + tuple(f"ref_video_audio_{i}" for i in range(3))
                          + tuple(f"ref_audio_{i}" for i in range(3)))
-        self.assertEqual(RefsOut.RETURN_NAMES[-1], "refs")
-        self.assertIn("Luna-LLMPrompt", RefsOut.OUTPUT_TOOLTIPS[-1])
+        self.assertEqual((RefsOut.RETURN_NAMES[REFS], RefsOut.RETURN_NAMES[-1]), ("refs", "song_lock"))
+        self.assertIn("Luna-LLMPrompt", RefsOut.OUTPUT_TOOLTIPS[REFS])
 
     def test_tooltips_name_the_rule(self):
         tips = dict(zip(Loader.RETURN_NAMES, Loader.OUTPUT_TOOLTIPS))

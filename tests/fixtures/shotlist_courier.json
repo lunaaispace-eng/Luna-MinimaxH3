@@ -1,0 +1,96 @@
+{
+  "schema": "luna.shotlist/v1",
+  "story": "A courier returns a key at the station.",
+  "video_type": "story under music",
+  "scenes": [
+    {
+      "scene_id": "A",
+      "frames": 124,
+      "overlap": 0,
+      "direction": "Introduce the courier.",
+      "prompt": "@image1 arrives at @image2.",
+      "mode": "reference",
+      "sound": "external",
+      "assets": [
+        {
+          "asset_id": "courier",
+          "role": "reference",
+          "purpose": "character"
+        },
+        {
+          "asset_id": "station",
+          "role": "reference",
+          "purpose": "location"
+        },
+        {
+          "asset_id": "mix",
+          "role": "master"
+        }
+      ]
+    },
+    {
+      "scene_id": "B",
+      "frames": 175,
+      "overlap": 39,
+      "direction": "Continue through the doorway.",
+      "prompt": "Enter the station.\nHold on the key.",
+      "mode": "reference",
+      "sound": "external",
+      "assets": [
+        {
+          "asset_id": "station",
+          "role": "reference",
+          "purpose": "location"
+        },
+        {
+          "asset_id": "doorway",
+          "role": "opening"
+        },
+        {
+          "asset_id": "key",
+          "role": "guide",
+          "visible_frame": 48
+        },
+        {
+          "asset_id": "motion",
+          "role": "reference"
+        },
+        {
+          "asset_id": "bell",
+          "role": "reference"
+        },
+        {
+          "asset_id": "mix",
+          "role": "master"
+        },
+        {
+          "asset_id": "stem",
+          "role": "vocals"
+        }
+      ]
+    },
+    {
+      "scene_id": "C",
+      "frames": 141,
+      "overlap": 0,
+      "direction": "Reveal the courier.",
+      "prompt": "@image1 looks back at @image12.",
+      "mode": "reference",
+      "sound": "external",
+      "assets": [
+        {
+          "asset_id": "courier",
+          "role": "reference"
+        },
+        {
+          "asset_id": "doorway",
+          "role": "reference"
+        },
+        {
+          "asset_id": "mix",
+          "role": "master"
+        }
+      ]
+    }
+  ]
+}
