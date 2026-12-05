@@ -77,7 +77,7 @@ LATENT_MULTIPLE = 16
 
 # `preset` lists every size between these areas, in decimal megapixels.
 PRESET_MIN_PIXELS = 200_000
-PRESET_MAX_PIXELS = 2_000_000
+PRESET_MAX_PIXELS = 2_100_000
 
 
 def _round_to(value: float, multiple: int = CANVAS_MULTIPLE) -> int:
@@ -92,7 +92,7 @@ def _nearest_step(num: int, den: int, multiple: int) -> int:
 
 
 def preset_sizes(ratio_w: int, ratio_h: int, multiple: int) -> list[tuple[int, int]]:
-    """Every landscape canvas for the ratio on the grid, 0.2 to 2 MP, smallest first.
+    """Every landscape canvas for the ratio on the grid, 0.2 to 2.1 MP, smallest first.
 
     A size is listed when one edge is on the grid and the other is the grid step
     nearest the exact ratio. Walking both edges, not just the short one, keeps the
@@ -192,7 +192,7 @@ class LunaMiniMaxH3Canvas(io.ComfyNode):
                 "`H3 canvas` gives the model's own resolution for the ratio — no megapixel "
                 "figure to guess. Switch to `megapixels` to push past it (H3 goes to 2K, at "
                 "roughly four times the attention cost for double the area), or to `preset` "
-                "to pick a fixed size: every size for the ratio from 0.2 to 2 MP on the "
+                "to pick a fixed size: every size for the ratio from 0.2 to 2.1 MP on the "
                 "chosen grid (32 = H3's own, 16 also works, 8 is for images: H3 rounds a /8 "
                 "edge down to /16 and `info` says so).\n\n"
                 "Frame count snaps up to H3's sampling grid, and `info` reports the duration "
@@ -220,7 +220,7 @@ class LunaMiniMaxH3Canvas(io.ComfyNode):
                     "size_mode", options=SIZE_MODES, default="H3 canvas",
                     tooltip="H3 canvas: the model's own resolution (1.03 MP at 16:9). "
                             "megapixels: your own target area, same aspect. "
-                            "preset: a fixed size from the resolution list (0.2 to 2 MP).",
+                            "preset: a fixed size from the resolution list (0.2 to 2.1 MP).",
                 ),
                 # New 2026-10-25, placed under size_mode. Saves made before then are
                 # positional; js/luna_h3_canvas.js names their old order in
@@ -235,7 +235,7 @@ class LunaMiniMaxH3Canvas(io.ComfyNode):
                 io.Combo.Input(
                     "resolution", options=ALL_PRESETS, default=DEFAULT_PRESET,
                     tooltip="Only used when size_mode is preset. Every size for the ratio "
-                            "on the chosen grid, 0.2 to 2 MP, smallest first. Listed "
+                            "on the chosen grid, 0.2 to 2.1 MP, smallest first. Listed "
                             "landscape; portrait turns it on its side.",
                 ),
                 io.Float.Input(

@@ -23,7 +23,7 @@ const TRAINED_MIN = 124;
 const TRAINED_MAX = 362;
 const LATENT_MULTIPLE = 16;
 const PRESET_MIN_PIXELS = 200000;
-const PRESET_MAX_PIXELS = 2000000;
+const PRESET_MAX_PIXELS = 2100000;
 
 // Widget order before 2026-10-25, when `multiple` and `resolution` went in under
 // size_mode. Positional-only saves restore through these names.
@@ -110,6 +110,14 @@ function presetLabels(ratioName, multiple) {
 const labelSize = (label) => String(label).split(" ")[0].split("x").map(Number);
 
 const widgetValue = (node, name) => node.widgets?.find((w) => w.name === name)?.value;
+
+// What the `seconds` output will carry, known before a run: frames on the grid / 24, as in
+// h3_canvas.py. Load Audio Pixaroma reads a wired length from `_pixLiveSeconds` on the node
+// at the other end (Duration Pixaroma publishes it the same way).
+function liveSeconds(node) {
+    const asked = Number(widgetValue(node, "duration_seconds"));
+    return asked > 0 ? alignFrames(asked * FPS) / FPS : null;
+}
 
 function resolve(node) {
     const base = ASPECT_RATIOS[widgetValue(node, "ratio")] || [16, 9];
@@ -305,6 +313,14 @@ app.registerExtension({
         if (nodeData?.name !== "Luna-H3-Canvas") return;
         outputMenu(nodeType.prototype, nodeData, 2, nodeData.output.length);
         nodeData.fallbackWidgetsValuesNames = OLD_ORDER;
+        // A getter on the prototype: always the widget's current value, never saved into the
+        // workflow, and no draw needed (a Canvas off screen still answers). Writes are ignored.
+        Object.defineProperty(nodeType.prototype, "_pixLiveSeconds", {
+            configurable: true,
+            enumerable: false,
+            get() { return guard("seconds", () => liveSeconds(this), null); },
+            set(_) {},
+        });
         const onDraw = nodeType.prototype.onDrawForeground;
         nodeType.prototype.onDrawForeground = function () {
             const result = onDraw?.apply(this, arguments);

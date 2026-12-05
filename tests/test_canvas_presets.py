@@ -28,7 +28,7 @@ class PresetListTests(unittest.TestCase):
                 self.assertTrue(sizes, (ratio, multiple))
                 for w, h in sizes:
                     self.assertEqual((w % m, h % m), (0, 0), (ratio, w, h))
-                    self.assertTrue(200_000 <= w * h <= 2_000_000, (ratio, w, h))
+                    self.assertTrue(200_000 <= w * h <= 2_100_000, (ratio, w, h))
                     self.assertGreaterEqual(w, h)
                     # Nearest step on one edge: never more than one /32 step off the
                     # ratio (finer lists also hold the coarser grids' sizes).
@@ -42,8 +42,12 @@ class PresetListTests(unittest.TestCase):
         for ratio in h3_canvas.ASPECT_RATIOS:
             l32, l16, l8 = (set(h3_canvas.preset_labels(ratio, m)) for m in ("32", "16", "8"))
             self.assertTrue(l32 < l16 < l8, ratio)  # changing the grid keeps your size
-        # 1920x1080 is 2.07 MP, past the 2 MP top; 1824x1024 on /8 is in.
-        self.assertNotIn("1920x1080 (2.07 MP)", h3_canvas.ALL_PRESETS)
+        # The 2.1 MP top holds 16:9 at 1920 wide: 1920x1088 on H3's grids, and
+        # 1920x1080 only on /8 (1080 is not /16, H3 video would make 1920x1072).
+        self.assertIn("1920x1088 (2.09 MP)", h3_canvas.preset_labels(WIDE, "32"))
+        self.assertIn("1920x1088 (2.09 MP)", h3_canvas.preset_labels(WIDE, "16"))
+        self.assertNotIn("1920x1080 (2.07 MP)", h3_canvas.preset_labels(WIDE, "16"))
+        self.assertIn("1920x1080 (2.07 MP)", h3_canvas.preset_labels(WIDE, "8"))
         self.assertIn("1824x1024 (1.87 MP)", h3_canvas.preset_labels(WIDE, "8"))
 
     def test_default_and_combo_union(self):
@@ -63,6 +67,16 @@ class PresetRunTests(unittest.TestCase):
         self.assertEqual(out[:2], (1344, 768))
         self.assertNotIn("H3 video makes", out[6])
         self.assertEqual(run(portrait=True)[:2], (768, 1344))
+
+    def test_two_megapixel_widescreen(self):
+        out = run(resolution="1920x1088 (2.09 MP)")
+        self.assertEqual(out[:2], (1920, 1088))
+        self.assertTrue(out[6].startswith("1920x1088 (16:9) | 2.09 MP"), out[6])
+        self.assertNotIn("H3 video makes", out[6])
+        self.assertEqual(run(portrait=True, resolution="1920x1088 (2.09 MP)")[:2], (1088, 1920))
+        out = run(multiple="8", resolution="1920x1080 (2.07 MP)")
+        self.assertEqual(out[:2], (1920, 1080))
+        self.assertIn("H3 video makes 1920x1072", out[6])
 
     def test_eight_grid_says_what_h3_makes(self):
         odd = next(l for l in h3_canvas.preset_labels(WIDE, "8")
