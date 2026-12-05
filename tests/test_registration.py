@@ -1,4 +1,5 @@
-"""The pack registers exactly its 20 nodes, node id = display name, one category, and every
+"""The pack registers exactly its 23 ids (20 nodes; AssetLoader, RefsOut and ShotList also keep their old
+version, hidden, for saved workflows), node id = display name, one category, and every
 frontend file and kit entry names a registered id.
 
     E:/ComfyUI-Easy-Install/python_embeded/python.exe -m pytest tests
@@ -20,7 +21,11 @@ IDS = ["Luna-H3-Canvas", "Luna-H3-ConcatAVLatent", "Luna-H3-ReferenceLoader", "L
        "Luna-H3-RefsOut", "Luna-H3-ShotList", "Luna-H3-LoopStart", "Luna-H3-LoopScene",
        "Luna-H3-LoopProfile", "Luna-H3-GuideApply", "Luna-H3-GuideClip", "Luna-H3-LoopEnd",
        "Luna-H3-Sampler", "Luna-H3-Chain", "Luna-H3-ChainContinue", "Luna-H3-ChainRemember",
-       "Luna-H3-ChainJoin", "Luna-H3-ImageSampler", "Luna-H3-ImageConditioning", "Luna-H3-ImageStudy"]
+       "Luna-H3-ChainJoin", "Luna-H3-ImageSampler", "Luna-H3-ImageConditioning", "Luna-H3-ImageStudy",
+       "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2"]
+# The old version of a V2 node: its id stays for saved workflows, its name says so, and the V2 node has its name.
+LEGACY = {"Luna-H3-AssetLoader": "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOut": "Luna-H3-RefsOutV2",
+          "Luna-H3-ShotList": "Luna-H3-ShotListV2"}
 
 
 def load_pack():
@@ -50,11 +55,18 @@ class RegistrationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.pack = load_pack()
 
-    def test_twenty_ids(self):
+    def test_all_ids(self):
         self.assertEqual(sorted(self.pack.NODE_CLASS_MAPPINGS), sorted(IDS))
 
     def test_id_is_display_name(self):
-        self.assertEqual(dict(self.pack.NODE_DISPLAY_NAME_MAPPINGS), {i: i for i in IDS})
+        names = {i: i for i in IDS}
+        for old, new in LEGACY.items():
+            names[old], names[new] = old + " (legacy sockets)", old
+        self.assertEqual(dict(self.pack.NODE_DISPLAY_NAME_MAPPINGS), names)
+
+    def test_only_the_legacy_ids_are_hidden(self):
+        hidden = {i for i, cls in self.pack.NODE_CLASS_MAPPINGS.items() if getattr(cls, "DEPRECATED", False)}
+        self.assertEqual(hidden, set(LEGACY))
 
     def test_one_category(self):
         for node_id, cls in self.pack.NODE_CLASS_MAPPINGS.items():

@@ -275,7 +275,8 @@ def load_audio_file(path: Path) -> tuple[torch.Tensor, int]:
             chunks.append(out.to_ndarray())
     if not chunks:
         raise ValueError(f"{LOG} {path} has no audio.")
-    wave = torch.from_numpy(__import__("numpy").concatenate(chunks, axis=1)).float()
+    import numpy as np
+    wave = torch.from_numpy(np.concatenate(chunks, axis=1)).float()
     _AUDIO_CACHE.clear()  # one lock file at a time
     _AUDIO_CACHE[key] = (wave, rate)
     return wave, rate

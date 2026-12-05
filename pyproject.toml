@@ -1,0 +1,23 @@
+[project]
+name = "luna-minimaxh3"
+description = "Luna MiniMax H3 nodes for ComfyUI: canvas, AV latent, reference loaders, shot list, scene loop and guide, the two-pass Luna-H3-Sampler and the H3 Image nodes."
+version = "1.0.0"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# The same list as requirements.txt.
+dependencies = [
+    "Pillow",
+    "numpy",
+]
+classifiers = [
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Repository = "https://github.com/lunaaispace-eng/Luna-MinimaxH3"
+Documentation = "https://github.com/lunaaispace-eng/Luna-MinimaxH3#readme"
+"Bug Tracker" = "https://github.com/lunaaispace-eng/Luna-MinimaxH3/issues"
+
+[tool.comfy]
+PublisherId = "lunaaispace"
+DisplayName = "Luna-MinimaxH3"

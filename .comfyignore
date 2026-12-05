@@ -1,0 +1,2 @@
+# Left out of the Registry package (gitignore syntax): the tests run on the developer's machine only.
+tests/
