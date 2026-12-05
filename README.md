@@ -322,7 +322,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - `example_workflows/` holds four working examples, each with its words and a guide inside: pick your model files and queue.
   - **Text to Image**: Luna-H3-ImageSampler, 5472x3072.
   - **Text to Image with KSampler**: Luna-H3-ImageStudy, the same picture size, painted by KSampler.
-  - **Image to Video** and **Reference to Video**: Luna-H3-Sampler, 5 s at 1344x768 with sound.
+  - **Image to Video** and **Reference to Video**: Luna-H3-Sampler, 12 s at 1920x1088, native sound or your song. Their
+    guide note lists every node pack with its link and every model with its download.
 - ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
 - Their picture is in `example_workflows/assets`. At start the pack copies it into ComfyUI's `input` folder if it is not there.
 - Details and credits: `example_workflows/README.md`.

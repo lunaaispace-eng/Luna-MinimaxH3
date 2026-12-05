@@ -1,15 +1,15 @@
 {
-  "id": "61fa910a-fce9-4d95-8b26-f27dd7239ee7",
+  "id": "1620d7be-cea5-4ae2-bd93-82bc4e39d014",
   "revision": 0,
-  "last_node_id": 44,
-  "last_link_id": 19,
+  "last_node_id": 73,
+  "last_link_id": 87,
   "nodes": [
     {
       "id": 1,
       "type": "UNETLoader",
       "pos": [
-        50,
-        65
+        -925.8310992503998,
+        71.75011934601251
       ],
       "size": [
         450,
@@ -18,33 +18,13 @@
       "flags": {},
       "order": 0,
       "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "unet_name",
-          "name": "unet_name",
-          "type": "COMBO",
-          "widget": {
-            "name": "unet_name"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "weight_dtype",
-          "name": "weight_dtype",
-          "type": "COMBO",
-          "widget": {
-            "name": "weight_dtype"
-          },
-          "link": null
-        }
-      ],
+      "inputs": [],
       "outputs": [
         {
-          "localized_name": "MODEL",
           "name": "MODEL",
           "type": "MODEL",
           "links": [
-            1
+            43
           ]
         }
       ],
@@ -53,18 +33,19 @@
         "ver": "0.42.0",
         "Node name for S&R": "UNETLoader",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "unet_name": true,
-            "weight_dtype": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
         "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
         "default"
       ],
+      "widgets_values_named": {
+        "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+        "weight_dtype": "default"
+      },
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -72,49 +53,29 @@
       "id": 2,
       "type": "MiniMaxChunkFeedForward",
       "pos": [
-        50,
-        207
+        -918.2268013917804,
+        419.2208771698574
       ],
       "size": [
-        450,
+        439.7368689560717,
         82
       ],
       "flags": {},
-      "order": 7,
+      "order": 22,
       "mode": 0,
       "inputs": [
         {
-          "localized_name": "model",
           "name": "model",
           "type": "MODEL",
-          "link": 1
-        },
-        {
-          "localized_name": "chunks",
-          "name": "chunks",
-          "type": "INT",
-          "widget": {
-            "name": "chunks"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "seq_threshold",
-          "name": "seq_threshold",
-          "type": "INT",
-          "widget": {
-            "name": "seq_threshold"
-          },
-          "link": null
+          "link": 45
         }
       ],
       "outputs": [
         {
-          "localized_name": "model",
           "name": "model",
           "type": "MODEL",
           "links": [
-            6
+            46
           ]
         }
       ],
@@ -123,18 +84,19 @@
         "ver": "37ca7aff7ed14dde6ba3c0b25713e21c18b28dcb",
         "Node name for S&R": "MiniMaxChunkFeedForward",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "chunks": true,
-            "seq_threshold": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
         2,
         4096
       ],
+      "widgets_values_named": {
+        "chunks": 2,
+        "seq_threshold": 4096
+      },
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -142,49 +104,19 @@
       "id": 3,
       "type": "CLIPLoader",
       "pos": [
-        50,
-        349
+        -918.6260360409624,
+        544.3049769767003
       ],
       "size": [
-        450,
+        440.89315392846584,
         106
       ],
       "flags": {},
       "order": 1,
       "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "clip_name",
-          "name": "clip_name",
-          "type": "COMBO",
-          "widget": {
-            "name": "clip_name"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "type",
-          "name": "type",
-          "type": "COMBO",
-          "widget": {
-            "name": "type"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "device",
-          "name": "device",
-          "shape": 7,
-          "type": "COMBO",
-          "widget": {
-            "name": "device"
-          },
-          "link": null
-        }
-      ],
+      "inputs": [],
       "outputs": [
         {
-          "localized_name": "CLIP",
           "name": "CLIP",
           "type": "CLIP",
           "links": [
@@ -197,20 +129,21 @@
         "ver": "0.42.0",
         "Node name for S&R": "CLIPLoader",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "clip_name": true,
-            "type": true,
-            "device": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
-        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
         "minimax",
         "default"
       ],
+      "widgets_values_named": {
+        "clip_name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "type": "minimax",
+        "device": "default"
+      },
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -218,54 +151,45 @@
       "id": 4,
       "type": "VAELoader",
       "pos": [
-        50,
-        515
+        -917.3262254869387,
+        692.5224059320403
       ],
       "size": [
-        450,
+        440.0652335657003,
         58
       ],
       "flags": {},
       "order": 2,
       "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "vae_name",
-          "name": "vae_name",
-          "type": "COMBO",
-          "widget": {
-            "name": "vae_name"
-          },
-          "link": null
-        }
-      ],
+      "inputs": [],
       "outputs": [
         {
-          "localized_name": "VAE",
           "name": "VAE",
           "type": "VAE",
           "links": [
             3,
-            9,
-            14
+            15,
+            27
           ]
         }
       ],
+      "title": "Load VAE VIDEO",
       "properties": {
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
         "Node name for S&R": "VAELoader",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "vae_name": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
         "minimax_h3_video_vae_int8_convrot.safetensors"
       ],
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+      },
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -273,122 +197,44 @@
       "id": 5,
       "type": "VAELoader",
       "pos": [
-        50,
-        633
+        -918.174245586691,
+        793.2800965699839
       ],
       "size": [
-        450,
+        435.92577071131586,
         58
       ],
       "flags": {},
       "order": 3,
       "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "vae_name",
-          "name": "vae_name",
-          "type": "COMBO",
-          "widget": {
-            "name": "vae_name"
-          },
-          "link": null
-        }
-      ],
+      "inputs": [],
       "outputs": [
         {
-          "localized_name": "VAE",
           "name": "VAE",
           "type": "VAE",
           "links": [
-            16
+            17,
+            51
           ]
         }
       ],
+      "title": "Load VAE AUDIO",
       "properties": {
         "cnr_id": "comfy-core",
         "ver": "0.42.0",
         "Node name for S&R": "VAELoader",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "vae_name": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
         "minimax_h3_audio_vae_fp32.safetensors"
       ],
-      "color": "#af3535",
-      "bgcolor": "#070707"
-    },
-    {
-      "id": 10,
-      "type": "LoadImage",
-      "pos": [
-        560,
-        555
-      ],
-      "size": [
-        460,
-        395
-      ],
-      "flags": {},
-      "order": 4,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "image",
-          "name": "image",
-          "type": "COMBO",
-          "widget": {
-            "name": "image"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "choose file to upload",
-          "name": "upload",
-          "type": "IMAGEUPLOAD",
-          "widget": {
-            "name": "upload"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "localized_name": "IMAGE",
-          "name": "IMAGE",
-          "type": "IMAGE",
-          "links": [
-            4
-          ]
-        },
-        {
-          "localized_name": "MASK",
-          "name": "MASK",
-          "type": "MASK",
-          "links": null
-        }
-      ],
-      "properties": {
-        "cnr_id": "comfy-core",
-        "ver": "0.42.0",
-        "Node name for S&R": "LoadImage",
-        "ue_properties": {
-          "widget_ue_connectable": {
-            "image": true,
-            "upload": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
-        }
+      "widgets_values_named": {
+        "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
       },
-      "widgets_values": [
-        "luna_h3_example_woman.jpg",
-        "image"
-      ],
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -401,10 +247,10 @@
       ],
       "size": [
         460,
-        430
+        300
       ],
       "flags": {},
-      "order": 8,
+      "order": 15,
       "mode": 0,
       "inputs": [
         {
@@ -424,7 +270,7 @@
           "name": "first_frame",
           "shape": 7,
           "type": "IMAGE",
-          "link": 4
+          "link": 33
         },
         {
           "localized_name": "last_frame",
@@ -440,7 +286,7 @@
           "widget": {
             "name": "prompt"
           },
-          "link": null
+          "link": 42
         },
         {
           "localized_name": "width",
@@ -449,7 +295,7 @@
           "widget": {
             "name": "width"
           },
-          "link": null
+          "link": 21
         },
         {
           "localized_name": "height",
@@ -458,7 +304,7 @@
           "widget": {
             "name": "height"
           },
-          "link": null
+          "link": 22
         },
         {
           "localized_name": "length",
@@ -467,25 +313,22 @@
           "widget": {
             "name": "length"
           },
-          "link": null
+          "link": 23
         }
       ],
       "outputs": [
         {
-          "localized_name": "positive",
           "name": "positive",
           "type": "CONDITIONING",
           "links": [
-            5,
-            7
+            85
           ]
         },
         {
-          "localized_name": "LATENT",
           "name": "LATENT",
           "type": "LATENT",
           "links": [
-            10
+            66
           ]
         }
       ],
@@ -505,10 +348,10 @@
         }
       },
       "widgets_values": [
-        "Morning light from the window. The woman in the first frame holds her look for a moment, the smile comes, and she says softly: \"Good morning. I saved you the best seat.\" Then she turns her head toward the sea. The air moves the loose strands of her hair and the white sail drifts. Steady camera. Audio: her warm, quiet voice, soft waves, a distant gull.",
-        1344,
-        768,
-        124
+        "",
+        1920,
+        1088,
+        289
       ],
       "color": "#af3535",
       "bgcolor": "#070707"
@@ -518,30 +361,28 @@
       "type": "ConditioningZeroOut",
       "pos": [
         1080,
-        65
+        185
       ],
       "size": [
         290,
         26
       ],
       "flags": {},
-      "order": 9,
+      "order": 20,
       "mode": 0,
       "inputs": [
         {
-          "localized_name": "conditioning",
           "name": "conditioning",
           "type": "CONDITIONING",
-          "link": 5
+          "link": 86
         }
       ],
       "outputs": [
         {
-          "localized_name": "CONDITIONING",
           "name": "CONDITIONING",
           "type": "CONDITIONING",
           "links": [
-            8
+            26
           ]
         }
       ],
@@ -551,8 +392,8 @@
         "Node name for S&R": "ConditioningZeroOut",
         "ue_properties": {
           "widget_ue_connectable": {},
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "color": "#af3535",
@@ -563,33 +404,22 @@
       "type": "KSamplerSelect",
       "pos": [
         1080,
-        151
+        250
       ],
       "size": [
         290,
         58
       ],
       "flags": {},
-      "order": 5,
+      "order": 4,
       "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "sampler_name",
-          "name": "sampler_name",
-          "type": "COMBO",
-          "widget": {
-            "name": "sampler_name"
-          },
-          "link": null
-        }
-      ],
+      "inputs": [],
       "outputs": [
         {
-          "localized_name": "SAMPLER",
           "name": "SAMPLER",
           "type": "SAMPLER",
           "links": [
-            11
+            29
           ]
         }
       ],
@@ -598,16 +428,17 @@
         "ver": "0.42.0",
         "Node name for S&R": "KSamplerSelect",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "sampler_name": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
         "lcm"
       ],
+      "widgets_values_named": {
+        "sampler_name": "lcm"
+      },
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -616,33 +447,22 @@
       "type": "KSamplerSelect",
       "pos": [
         1080,
-        269
+        350
       ],
       "size": [
         290,
         58
       ],
       "flags": {},
-      "order": 6,
+      "order": 5,
       "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "sampler_name",
-          "name": "sampler_name",
-          "type": "COMBO",
-          "widget": {
-            "name": "sampler_name"
-          },
-          "link": null
-        }
-      ],
+      "inputs": [],
       "outputs": [
         {
-          "localized_name": "SAMPLER",
           "name": "SAMPLER",
           "type": "SAMPLER",
           "links": [
-            12
+            30
           ]
         }
       ],
@@ -651,388 +471,17 @@
         "ver": "0.42.0",
         "Node name for S&R": "KSamplerSelect",
         "ue_properties": {
-          "widget_ue_connectable": {
-            "sampler_name": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "widgets_values": [
         "er_sde"
       ],
-      "color": "#af3535",
-      "bgcolor": "#070707"
-    },
-    {
-      "id": 30,
-      "type": "Luna-H3-Sampler",
-      "pos": [
-        1400,
-        65
-      ],
-      "size": [
-        540,
-        885
-      ],
-      "flags": {},
-      "order": 10,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "model",
-          "name": "model",
-          "type": "MODEL",
-          "link": 6
-        },
-        {
-          "localized_name": "positive",
-          "name": "positive",
-          "type": "CONDITIONING",
-          "link": 7
-        },
-        {
-          "localized_name": "negative",
-          "name": "negative",
-          "type": "CONDITIONING",
-          "link": 8
-        },
-        {
-          "localized_name": "vae",
-          "name": "vae",
-          "type": "VAE",
-          "link": 9
-        },
-        {
-          "localized_name": "latent_image",
-          "name": "latent_image",
-          "type": "LATENT",
-          "link": 10
-        },
-        {
-          "localized_name": "sampler_low",
-          "name": "sampler_low",
-          "type": "SAMPLER",
-          "link": 11
-        },
-        {
-          "localized_name": "sampler_high",
-          "name": "sampler_high",
-          "type": "SAMPLER",
-          "link": 12
-        },
-        {
-          "localized_name": "low_res_head",
-          "name": "low_res_head",
-          "shape": 7,
-          "type": "LATENT",
-          "link": null
-        },
-        {
-          "localized_name": "sigmas_low",
-          "name": "sigmas_low",
-          "shape": 7,
-          "type": "SIGMAS",
-          "link": null
-        },
-        {
-          "localized_name": "sigmas_high",
-          "name": "sigmas_high",
-          "shape": 7,
-          "type": "SIGMAS",
-          "link": null
-        },
-        {
-          "localized_name": "high_res_model",
-          "name": "high_res_model",
-          "shape": 7,
-          "type": "MODEL",
-          "link": null
-        },
-        {
-          "localized_name": "positive_low",
-          "name": "positive_low",
-          "shape": 7,
-          "type": "CONDITIONING",
-          "link": null
-        },
-        {
-          "localized_name": "negative_low",
-          "name": "negative_low",
-          "shape": 7,
-          "type": "CONDITIONING",
-          "link": null
-        },
-        {
-          "localized_name": "lora_low",
-          "name": "lora_low",
-          "type": "COMBO",
-          "widget": {
-            "name": "lora_low"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "strength_low",
-          "name": "strength_low",
-          "type": "FLOAT",
-          "widget": {
-            "name": "strength_low"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "shift_low",
-          "name": "shift_low",
-          "type": "FLOAT",
-          "widget": {
-            "name": "shift_low"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "audio_shift_low",
-          "name": "audio_shift_low",
-          "type": "FLOAT",
-          "widget": {
-            "name": "audio_shift_low"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "cfg_low",
-          "name": "cfg_low",
-          "type": "FLOAT",
-          "widget": {
-            "name": "cfg_low"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "scheduler_low",
-          "name": "scheduler_low",
-          "type": "COMBO",
-          "widget": {
-            "name": "scheduler_low"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "lora_high",
-          "name": "lora_high",
-          "type": "COMBO",
-          "widget": {
-            "name": "lora_high"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "strength_high",
-          "name": "strength_high",
-          "type": "FLOAT",
-          "widget": {
-            "name": "strength_high"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "shift_high",
-          "name": "shift_high",
-          "type": "FLOAT",
-          "widget": {
-            "name": "shift_high"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "audio_shift_high",
-          "name": "audio_shift_high",
-          "type": "FLOAT",
-          "widget": {
-            "name": "audio_shift_high"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "cfg_high",
-          "name": "cfg_high",
-          "type": "FLOAT",
-          "widget": {
-            "name": "cfg_high"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "scheduler_high",
-          "name": "scheduler_high",
-          "type": "COMBO",
-          "widget": {
-            "name": "scheduler_high"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "total_steps",
-          "name": "total_steps",
-          "type": "INT",
-          "widget": {
-            "name": "total_steps"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "transition",
-          "name": "transition",
-          "type": "INT",
-          "widget": {
-            "name": "transition"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "highres_denoise",
-          "name": "highres_denoise",
-          "type": "FLOAT",
-          "widget": {
-            "name": "highres_denoise"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "noise_seed",
-          "name": "noise_seed",
-          "type": "INT",
-          "widget": {
-            "name": "noise_seed"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "lowres_scale",
-          "name": "lowres_scale",
-          "type": "FLOAT",
-          "widget": {
-            "name": "lowres_scale"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "upscaler_model",
-          "name": "upscaler_model",
-          "type": "COMBO",
-          "widget": {
-            "name": "upscaler_model"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "rho",
-          "name": "rho",
-          "type": "FLOAT",
-          "widget": {
-            "name": "rho"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "w_min",
-          "name": "w_min",
-          "type": "FLOAT",
-          "widget": {
-            "name": "w_min"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "w_max",
-          "name": "w_max",
-          "type": "FLOAT",
-          "widget": {
-            "name": "w_max"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "handover_sigma",
-          "name": "handover_sigma",
-          "shape": 7,
-          "type": "FLOAT",
-          "widget": {
-            "name": "handover_sigma"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "localized_name": "latent",
-          "name": "latent",
-          "type": "LATENT",
-          "links": [
-            13,
-            15
-          ]
-        },
-        {
-          "localized_name": "low_res_latent",
-          "name": "low_res_latent",
-          "type": "LATENT",
-          "links": null
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "Luna-H3-Sampler",
-        "ue_properties": {
-          "widget_ue_connectable": {
-            "lora_low": true,
-            "strength_low": true,
-            "shift_low": true,
-            "audio_shift_low": true,
-            "cfg_low": true,
-            "lora_high": true,
-            "strength_high": true,
-            "shift_high": true,
-            "audio_shift_high": true,
-            "cfg_high": true,
-            "total_steps": true,
-            "transition": true,
-            "highres_denoise": true,
-            "noise_seed": true,
-            "lowres_scale": true,
-            "upscaler_model": true,
-            "rho": true,
-            "w_min": true,
-            "w_max": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
-        }
+      "widgets_values_named": {
+        "sampler_name": "er_sde"
       },
-      "widgets_values": [
-        "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors",
-        1,
-        12,
-        2,
-        1,
-        "simple",
-        "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
-        1,
-        12,
-        2,
-        1,
-        "simple",
-        6,
-        4,
-        1,
-        999,
-        "fixed",
-        0.5,
-        "minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors",
-        0,
-        0.5,
-        1,
-        0.923077
-      ],
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -1040,37 +489,34 @@
       "id": 40,
       "type": "VAEDecode",
       "pos": [
-        2000,
-        65
+        1998.303557756781,
+        68.39278957526798
       ],
       "size": [
         250,
         46
       ],
       "flags": {},
-      "order": 11,
+      "order": 27,
       "mode": 0,
       "inputs": [
         {
-          "localized_name": "samples",
           "name": "samples",
           "type": "LATENT",
-          "link": 13
+          "link": 31
         },
         {
-          "localized_name": "vae",
           "name": "vae",
           "type": "VAE",
-          "link": 14
+          "link": 15
         }
       ],
       "outputs": [
         {
-          "localized_name": "IMAGE",
           "name": "IMAGE",
           "type": "IMAGE",
           "links": [
-            17
+            40
           ]
         }
       ],
@@ -1080,8 +526,8 @@
         "Node name for S&R": "VAEDecode",
         "ue_properties": {
           "widget_ue_connectable": {},
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
       "color": "#af3535",
@@ -1099,29 +545,26 @@
         46
       ],
       "flags": {},
-      "order": 12,
+      "order": 28,
       "mode": 0,
       "inputs": [
         {
-          "localized_name": "samples",
           "name": "samples",
           "type": "LATENT",
-          "link": 15
+          "link": 32
         },
         {
-          "localized_name": "vae",
           "name": "vae",
           "type": "VAE",
-          "link": 16
+          "link": 17
         }
       ],
       "outputs": [
         {
-          "localized_name": "AUDIO",
           "name": "AUDIO",
           "type": "AUDIO",
           "links": [
-            18
+            71
           ]
         }
       ],
@@ -1131,203 +574,10 @@
         "Node name for S&R": "VAEDecodeAudio",
         "ue_properties": {
           "widget_ue_connectable": {},
-          "version": "7.8",
-          "input_ue_unconnectable": {}
+          "input_ue_unconnectable": {},
+          "version": "7.8"
         }
       },
-      "color": "#af3535",
-      "bgcolor": "#070707"
-    },
-    {
-      "id": 42,
-      "type": "CreateVideo",
-      "pos": [
-        2310,
-        65
-      ],
-      "size": [
-        310,
-        174
-      ],
-      "flags": {},
-      "order": 13,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "images",
-          "name": "images",
-          "type": "IMAGE",
-          "link": 17
-        },
-        {
-          "localized_name": "audio",
-          "name": "audio",
-          "shape": 7,
-          "type": "AUDIO",
-          "link": 18
-        },
-        {
-          "localized_name": "fps",
-          "name": "fps",
-          "type": "FLOAT",
-          "widget": {
-            "name": "fps"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "bit_depth",
-          "name": "bit_depth",
-          "shape": 7,
-          "type": "COMBO",
-          "widget": {
-            "name": "bit_depth"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "color_space",
-          "name": "color_space",
-          "shape": 7,
-          "type": "COMBO",
-          "widget": {
-            "name": "color_space"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "chroma_subsampling",
-          "name": "chroma_subsampling",
-          "shape": 7,
-          "type": "COMBO",
-          "widget": {
-            "name": "chroma_subsampling"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "codec",
-          "name": "codec",
-          "shape": 7,
-          "type": "COMBO",
-          "widget": {
-            "name": "codec"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "localized_name": "VIDEO",
-          "name": "VIDEO",
-          "type": "VIDEO",
-          "links": [
-            19
-          ]
-        }
-      ],
-      "properties": {
-        "cnr_id": "comfy-core",
-        "ver": "0.42.0",
-        "Node name for S&R": "CreateVideo",
-        "ue_properties": {
-          "widget_ue_connectable": {
-            "fps": true,
-            "bit_depth": true,
-            "color_space": true,
-            "codec": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
-        }
-      },
-      "widgets_values": [
-        24,
-        "auto",
-        "sRGB",
-        "auto",
-        "none"
-      ],
-      "color": "#af3535",
-      "bgcolor": "#070707"
-    },
-    {
-      "id": 43,
-      "type": "SaveVideo",
-      "pos": [
-        2650,
-        65
-      ],
-      "size": [
-        700,
-        885
-      ],
-      "flags": {},
-      "order": 14,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "video",
-          "name": "video",
-          "type": "VIDEO",
-          "link": 19
-        },
-        {
-          "localized_name": "filename_prefix",
-          "name": "filename_prefix",
-          "type": "STRING",
-          "widget": {
-            "name": "filename_prefix"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "format",
-          "name": "format",
-          "type": "COMFY_DYNAMICCOMBO_V3",
-          "widget": {
-            "name": "format"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "codec",
-          "name": "format.codec",
-          "type": "COMFY_DYNAMICCOMBO_V3",
-          "widget": {
-            "name": "format.codec"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "localized_name": "video",
-          "name": "video",
-          "type": "VIDEO",
-          "links": null
-        }
-      ],
-      "properties": {
-        "cnr_id": "comfy-core",
-        "ver": "0.42.0",
-        "Node name for S&R": "SaveVideo",
-        "ue_properties": {
-          "widget_ue_connectable": {
-            "filename_prefix": true,
-            "format": true,
-            "format.codec": true,
-            "codec": true
-          },
-          "version": "7.8",
-          "input_ue_unconnectable": {}
-        }
-      },
-      "widgets_values": [
-        "video/Luna_H3_I2V",
-        "auto",
-        "auto"
-      ],
       "color": "#af3535",
       "bgcolor": "#070707"
     },
@@ -1335,35 +585,1429 @@
       "id": 44,
       "type": "MarkdownNote",
       "pos": [
-        -640,
-        65
+        -1896.7453502401038,
+        72.12091365965112
       ],
       "size": [
-        630,
-        440
+        900,
+        1540
       ],
       "flags": {},
-      "order": 99,
+      "order": 6,
       "mode": 0,
       "inputs": [],
       "outputs": [],
-      "properties": {},
+      "properties": {
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
       "widgets_values": [
-        "## Image to Video\n\n**Pick your files, press Queue.** 5 seconds at 1344x768 with sound. The picture comes with the pack.\n\n| Loader | File |\n|---|---|\n| Load Diffusion Model | `minimax_h3_fl2va_pruned_int8_convrot` |\n| Load CLIP | `qwen3vl_32b_minimax_h3_nvfp4_awq` |\n| first Load VAE | `minimax_h3_video_vae_int8_convrot` |\n| second Load VAE | `minimax_h3_audio_vae_fp32` |\n| `lora_low` | `minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16` |\n| `lora_high` | `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16` |\n| `upscaler_model` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16` |\n\nThe picture is the first frame; the words say what happens next.\nThe upper KSamplerSelect is pass 1, the lower one pass 2. At 1920x1088 set `lowres_scale` to 0.7.\n\nA red loader only means the file sits under another name or folder on your PC: pick it once.\nWhere to download each file: `example_workflows/README.md`.\n"
+        "## Image to Video · Luna-H3-Sampler\n\n**Pick your model files once, press Run.** The example picture is loaded. As set: 12 s at 1920x1088 (2 MP), with sound. Size and length come from Luna-H3-Canvas.\nThe picture is the first frame: Luna-ImageLoader `image_1` goes to `first_frame`. The prompt says what happens next.\n\n### 1 · Node packs: ours, in `ComfyUI/custom_nodes`\n| Pack | Its nodes here | Install |\n|---|---|---|\n| [Luna-MinimaxH3](https://github.com/lunaaispace-eng/Luna-MinimaxH3) | Luna-H3-Canvas, Luna-H3-Sampler | `git clone https://github.com/lunaaispace-eng/Luna-MinimaxH3` |\n| [Luna-Media-Tools](https://github.com/lunaaispace-eng/Luna-Media-Tools) | Luna-ImageLoader, Luna-StatusSwitch, Luna-SaveVideo | `git clone https://github.com/lunaaispace-eng/Luna-Media-Tools` |\n| [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) | Chunk Feed Forward, Low VRAM Attention | ComfyUI Manager |\n| [ComfyUI-Easy-Use](https://github.com/yolain/ComfyUI-Easy-Use) | easy positive (the prompt) | ComfyUI Manager |\n| [ComfyUI-Pixaroma](https://gitlab.com/pixaroma/ComfyUI-Pixaroma) | Load Audio Pixaroma | ComfyUI Manager |\n| [ComfyUI_LayerStyle](https://github.com/chflame163/ComfyUI_LayerStyle) | Purge VRAM | ComfyUI Manager |\n\nOur two packs are not in ComfyUI Manager: run each `git clone` inside `ComfyUI/custom_nodes`, then restart ComfyUI. To update later: `git pull` in each folder. The other four: Manager > Custom Nodes Manager, search the name, Install.\n\n### 2 · Models: download, put in `ComfyUI/models/...`\n| Where it is used | File | Folder | Download |\n|---|---|---|---|\n| Load Diffusion Model | `minimax_h3_fl2va_pruned_int8_convrot` | `diffusion_models` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors) |\n| Load CLIP | `qwen3vl_32b_minimax_h3_int8_convrot` | `text_encoders` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors) |\n| Load VAE VIDEO | `minimax_h3_video_vae_int8_convrot` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/vae/minimax_h3_video_vae_int8_convrot.safetensors) |\n| Load VAE AUDIO | `minimax_h3_audio_vae_fp32` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/vae/minimax_h3_audio_vae_fp32.safetensors) |\n| Sampler `lora_low` (pass 1) | `minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16` | `loras` | [Kijai/MiniMax-H3-experimental](https://huggingface.co/Kijai/MiniMax-H3-experimental/blob/main/loras/minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors) |\n| Sampler `lora_high` (pass 2) | `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16` | `loras` | [Kijai/MiniMax-H3-experimental](https://huggingface.co/Kijai/MiniMax-H3-experimental/blob/main/loras/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors) |\n| Sampler `upscaler_model` at 2 MP (0.70) | `minimax_h3_latent_upscaler_2d_conv_v1_fp16` | `latent_upscale_models` | [LBH-123-AI](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/blob/main/minimax_h3_latent_upscaler_2d_conv_v1/minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors) |\n| Sampler `upscaler_model` at 1 MP (0.50) | `minimax_h3_latent_upscaler_3d_conv_v1_fp16` | `latent_upscale_models` | [LBH-123-AI](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/blob/main/minimax_h3_latent_upscaler_3d_conv_v1/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors) |\n\nRestart ComfyUI after adding files. A red loader only means the file sits under another name or folder: pick it once.\n\n### 3 · Sound: native or your song\n**Audio** in group 8 is the one toggle. It drives the two Luna-StatusSwitch nodes and **If/Else: saved audio**.\n- **OFF = native**: H3 makes the sound. **Song nodes** mutes Load Audio and the song lock in group 7. **Song lock** bypasses Separate and Concat, so the H3 latent goes straight to the Sampler.\n- **ON = your song**: the file in **Load Audio Pixaroma** is locked as the soundtrack and the video is made to it. MiniMaxH3ImageToVideo takes no reference sound, so the prompt has no `<Audio 1>`. Its length follows the Canvas `seconds`; **START AT** picks where in the song. The video is saved with the song file itself, not a decoded copy.\n- Flip only **Audio**. The switches' own `enabled` follows it.\n\n### 4 · Setting Luna-H3-Sampler\n- **Purge VRAM**, before the Sampler, unloads the models loaded so far (the 32B text encoder), so sampling gets the VRAM.\n- **`lowres_scale`**: 1 MP (1344x768) **0.50**, with the 3D upscaler. 2 MP (1920x1088) **0.70**, with the 2D upscaler. Only this changes with the size.\n- **Low res, pass 1**: the first `transition` steps run at the small size (`lowres_scale` x the size) with `lora_low` and the upper KSamplerSelect. It sets motion, face and skin.\n- **The lift**: `upscaler_model` brings the video to full size between the passes.\n- **High res, pass 2**: the remaining steps run at full size with `lora_high` and the lower KSamplerSelect. It refines the detail. The sound runs through both passes.\n- **Steps**: `total_steps` is all steps; `transition` is how many of them run in pass 1; pass 2 gets the rest. `transition` is at least 1 and below `total_steps`. With the DMAD pair: **6 / 4** (Natural skin, faster) or **12 / 8** (DMAD Quality, set here: 8 small, 4 full). Keep `handover_sigma` 0.923077, shift 12, audio shift 2, cfg 1, scheduler `simple`, samplers `lcm` (upper) and `er_sde` (lower).\n\n### 5 · Recipes: the ⚙ on the Sampler's title bar\n- **Load**: ⚙ > **Recipes** > pick one (◆ Tested come with the pack, ★ Mine are yours) > **Validate** > **Apply**. Apply sets the LoRAs, strengths, shifts, steps, `transition`, `handover_sigma`, `lowres_scale` and both KSamplerSelect samplers. The readout under the node then names the recipe. \"missing\" means that LoRA is not in `models/loras`.\n- **Save**: after a clip you liked, ⚙ > **Custom** > **Save as recipe...** > fill in Name, Tested on, Verdict > **Save**. It saves what the node runs now and lists it under ★ Mine. It lives in `ComfyUI/user/default/luna_sampler_recipes.json`, so a pack update never touches it.\n\n### 6 · Prompts: which system prompt for which video\nThis workflow makes I2V: the `fl2va` model with **MiniMaxH3ImageToVideo**. With no picture on `first_frame` it makes T2V. Ref2VA needs the `ref2va` model ([download](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors), `diffusion_models`) with **MiniMaxH3ReferenceToVideo**; our [Reference to Video workflow](https://github.com/lunaaispace-eng/Luna-MinimaxH3/blob/main/example_workflows/Luna-H3-Sampler%20-%20Reference%20to%20Video.json) has it wired.\n\n| Video | Model and node | System prompt for your LLM |\n|---|---|---|\n| T2V, words only | fl2va, MiniMaxH3ImageToVideo, no frame | [T2V Architect](https://github.com/lunaaispace-eng/Luna-LLM-Tools/blob/main/prompts/MinimaxH3_T2V_Architect.md) |\n| I2V, a start picture | fl2va, MiniMaxH3ImageToVideo, `first_frame` | [I2V Architect](https://github.com/lunaaispace-eng/Luna-LLM-Tools/blob/main/prompts/MinimaxH3_I2V_Architect.md) |\n| Ref2VA, native sound (Audio OFF) | ref2va, MiniMaxH3ReferenceToVideo | [Ref2VA Architect](https://github.com/lunaaispace-eng/Luna-LLM-Tools/blob/main/prompts/MinimaxH3_Ref2VA_Architect.md) |\n| Ref2VA, your song (Audio ON) | ref2va, MiniMaxH3ReferenceToVideo | [Ref2VA Song Architect](https://github.com/lunaaispace-eng/Luna-LLM-Tools/blob/main/prompts/MinimaxH3_Ref2VA_Song_Architect.md) |\n\n- The Architects read the pictures themselves, so the LLM must see images. With a text-only LLM, first run a vision model with [I2V Vision](https://github.com/lunaaispace-eng/Luna-LLM-Tools/blob/main/prompts/MinimaxH3_i2v_Vision.md) or [Ref2VA Vision](https://github.com/lunaaispace-eng/Luna-LLM-Tools/blob/main/prompts/MinimaxH3_ref2va_Vision.md), and give its report to the Architect.\n"
       ],
+      "widgets_values_named": {
+        "text": "## Reference to Video · Luna-H3-Sampler\n\n**Pick your files, press Run.** As set: 12 s at 1920x1088 (2 MP), with sound. Size and length come from Luna-H3-Canvas.\nThe picture is who she is, `<Picture 1>` in the prompt; the scene is new.\n\n### 1 · Node packs: ours, in `ComfyUI/custom_nodes`\n| Pack | Its nodes here | Install |\n|---|---|---|\n| [Luna-MinimaxH3](https://github.com/lunaaispace-eng/Luna-MinimaxH3) | Luna-H3-Canvas, Luna-H3-Sampler | `git clone https://github.com/lunaaispace-eng/Luna-MinimaxH3` |\n| [Luna-Media-Tools](https://github.com/lunaaispace-eng/Luna-Media-Tools) | Luna-ImageLoader, Luna-SaveVideo | `git clone https://github.com/lunaaispace-eng/Luna-Media-Tools` |\n\nRun each `git clone` inside `ComfyUI/custom_nodes`, then restart ComfyUI. To update later: `git pull` in each folder.\n\n### 2 · Models: download, put in `ComfyUI/models/...`\n| Where it is used | File | Folder | Download |\n|---|---|---|---|\n| Load Diffusion Model | `minimax_h3_ref2va_pruned_int8_convrot` | `diffusion_models` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors) |\n| Load CLIP | `qwen3vl_32b_minimax_h3_int8_convrot` | `text_encoders` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors) |\n| Load VAE VIDEO | `minimax_h3_video_vae_int8_convrot` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/vae/minimax_h3_video_vae_int8_convrot.safetensors) |\n| Load VAE AUDIO | `minimax_h3_audio_vae_fp32` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/blob/main/vae/minimax_h3_audio_vae_fp32.safetensors) |\n| Sampler `lora_low` (pass 1) | `minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16` | `loras` | [Kijai/MiniMax-H3-experimental](https://huggingface.co/Kijai/MiniMax-H3-experimental/blob/main/loras/minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors) |\n| Sampler `lora_high` (pass 2) | `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16` | `loras` | [Kijai/MiniMax-H3-experimental](https://huggingface.co/Kijai/MiniMax-H3-experimental/blob/main/loras/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors) |\n| Sampler `upscaler_model` at 2 MP (0.70) | `minimax_h3_latent_upscaler_2d_conv_v1_fp16` | `latent_upscale_models` | [LBH-123-AI](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/blob/main/minimax_h3_latent_upscaler_2d_conv_v1/minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors) |\n| Sampler `upscaler_model` at 1 MP (0.50) | `minimax_h3_latent_upscaler_3d_conv_v1_fp16` | `latent_upscale_models` | [LBH-123-AI](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/blob/main/minimax_h3_latent_upscaler_3d_conv_v1/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors) |\n\nRestart ComfyUI after adding files. A red loader only means the file sits under another name or folder: pick it once.\n\n### 3 · Sound: native or your song\nThe **Audio** switch in group 7 drives both If/Else nodes.\n- **OFF = native**: H3 makes the sound. Load Audio is not used.\n- **ON = your song**: the file in **Load Audio Pixaroma** is locked as the soundtrack and the video is made to it. Its length follows the Canvas `seconds`; **START AT** picks where in the song. The video is saved with the song itself.\n\n### 4 · Setting Luna-H3-Sampler\n- **`lowres_scale`**: 1 MP (1344x768) **0.50**, with the 3D upscaler. 2 MP (1920x1088) **0.70**, with the 2D upscaler. Only this changes with the size.\n- **Low res, pass 1**: the first `transition` steps run at the small size (`lowres_scale` x the size) with `lora_low` and the upper KSamplerSelect. It sets motion, face and skin.\n- **The lift**: `upscaler_model` brings the video to full size between the passes.\n- **High res, pass 2**: the remaining steps run at full size with `lora_high` and the lower KSamplerSelect. It refines the detail. The sound runs through both passes.\n- **Steps**: `total_steps` is all steps; `transition` is how many of them run in pass 1; pass 2 gets the rest. `transition` is at least 1 and below `total_steps`. With the DMAD pair: **6 / 4** (Natural skin, faster) or **12 / 8** (DMAD Quality, set here: 8 small, 4 full). Keep `handover_sigma` 0.923077, shift 12, audio shift 2, cfg 1, scheduler `simple`, samplers `lcm` (upper) and `er_sde` (lower).\n\n### 5 · Recipes: the ⚙ on the Sampler's title bar\n- **Load**: ⚙ > **Recipes** > pick one (◆ Tested come with the pack, ★ Mine are yours) > **Validate** > **Apply**. Apply sets the LoRAs, strengths, shifts, steps, `transition`, `handover_sigma`, `lowres_scale` and both KSamplerSelect samplers. The readout under the node then names the recipe. \"missing\" means that LoRA is not in `models/loras`.\n- **Save**: after a clip you liked, ⚙ > **Custom** > **Save as recipe...** > fill in Name, Tested on, Verdict > **Save**. It saves what the node runs now and lists it under ★ Mine. It lives in `ComfyUI/user/default/luna_sampler_recipes.json`, so a pack update never touches it.\n"
+      },
       "color": "#af3535",
       "bgcolor": "#070707"
+    },
+    {
+      "id": 45,
+      "type": "Luna-H3-Canvas",
+      "pos": [
+        1073,
+        450
+      ],
+      "size": [
+        311.8556126786316,
+        431.00526684637566
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "image",
+          "shape": 7,
+          "type": "IMAGE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            21
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            22
+          ]
+        },
+        {
+          "name": "frames",
+          "type": "INT",
+          "links": [
+            23
+          ]
+        },
+        {
+          "name": "fps",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "output_fps",
+          "type": "FLOAT",
+          "links": null
+        },
+        {
+          "name": "interpolation_factor",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "info",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "seconds",
+          "type": "FLOAT",
+          "links": [
+            65
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-Canvas",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "16:9 (widescreen)",
+        false,
+        "preset",
+        "32",
+        "1920x1088 (2.09 MP)",
+        2.09,
+        12,
+        false,
+        2
+      ],
+      "widgets_values_named": {
+        "ratio": "16:9 (widescreen)",
+        "portrait": false,
+        "size_mode": "preset",
+        "multiple": "32",
+        "resolution": "1920x1088 (2.09 MP)",
+        "megapixels": 2.09,
+        "duration_seconds": 12,
+        "interpolation_enabled": false,
+        "interpolation_factor": 2
+      }
+    },
+    {
+      "id": 46,
+      "type": "Luna-H3-Sampler",
+      "pos": [
+        1400,
+        65
+      ],
+      "size": [
+        554.7020248853814,
+        1008
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 47
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 87
+        },
+        {
+          "name": "negative",
+          "type": "CONDITIONING",
+          "link": 26
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 27
+        },
+        {
+          "name": "latent_image",
+          "type": "LATENT",
+          "link": 75
+        },
+        {
+          "name": "sampler_low",
+          "type": "SAMPLER",
+          "link": 29
+        },
+        {
+          "name": "sampler_high",
+          "type": "SAMPLER",
+          "link": 30
+        },
+        {
+          "name": "low_res_head",
+          "shape": 7,
+          "type": "LATENT",
+          "link": null
+        },
+        {
+          "name": "sigmas_low",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        },
+        {
+          "name": "sigmas_high",
+          "shape": 7,
+          "type": "SIGMAS",
+          "link": null
+        },
+        {
+          "name": "high_res_model",
+          "shape": 7,
+          "type": "MODEL",
+          "link": null
+        },
+        {
+          "name": "positive_low",
+          "shape": 7,
+          "type": "CONDITIONING",
+          "link": null
+        },
+        {
+          "name": "negative_low",
+          "shape": 7,
+          "type": "CONDITIONING",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            31,
+            32
+          ]
+        },
+        {
+          "name": "low_res_latent",
+          "type": "LATENT",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-H3-Sampler",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "lunaRecipe": "DMAD Quality · 2 MP"
+      },
+      "widgets_values": [
+        "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors",
+        1,
+        12,
+        2,
+        1,
+        "simple",
+        "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
+        1,
+        12,
+        2,
+        1,
+        "simple",
+        12,
+        8,
+        1,
+        0,
+        "randomize",
+        0.7,
+        "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors",
+        0,
+        0.5,
+        1,
+        0.923077,
+        1,
+        true,
+        false
+      ],
+      "widgets_values_named": {
+        "lora_low": "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors",
+        "strength_low": 1,
+        "shift_low": 12,
+        "audio_shift_low": 2,
+        "cfg_low": 1,
+        "scheduler_low": "simple",
+        "lora_high": "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
+        "strength_high": 1,
+        "shift_high": 12,
+        "audio_shift_high": 2,
+        "cfg_high": 1,
+        "scheduler_high": "simple",
+        "total_steps": 12,
+        "transition": 8,
+        "highres_denoise": 1,
+        "noise_seed": 0,
+        "control_after_generate": "randomize",
+        "lowres_scale": 0.7,
+        "upscaler_model": "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors",
+        "rho": 0,
+        "w_min": 0.5,
+        "w_max": 1,
+        "handover_sigma": 0.923077,
+        "upscaler_sharpness": 1,
+        "keep_shape": true,
+        "audio_from_pass_1": false
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 47,
+      "type": "Luna-ImageLoader",
+      "pos": [
+        -177.3966354152835,
+        82.28463406182634
+      ],
+      "size": [
+        696.519045659003,
+        938.6486809680595
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "width",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": null
+        },
+        {
+          "name": "asset_brief",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "refs",
+          "type": "LUNA_H3_REFS",
+          "links": null
+        },
+        {
+          "name": "image_1",
+          "type": "IMAGE",
+          "links": [
+            33
+          ]
+        },
+        {
+          "name": "image_2",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "image_3",
+          "type": "IMAGE",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-ImageLoader",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "luna_h3_example_woman.jpg",
+        1,
+        "",
+        "",
+        ""
+      ],
+      "widgets_values_named": {
+        "image_paths": "",
+        "image_count": 0,
+        "asset_state": "",
+        "media_state": "",
+        "luna_image_cards": ""
+      }
+    },
+    {
+      "id": 48,
+      "type": "SolidMask",
+      "pos": [
+        -105.78980171659573,
+        1196.2099815863053
+      ],
+      "size": [
+        210,
+        107.2491323381173
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [
+            35,
+            80
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "SolidMask",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "value": true,
+            "width": true,
+            "height": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        0,
+        64,
+        64
+      ],
+      "widgets_values_named": {
+        "value": 0,
+        "width": 64,
+        "height": 64
+      }
+    },
+    {
+      "id": 49,
+      "type": "LTXVAudioVAEEncode",
+      "pos": [
+        -100.5813219067953,
+        1123.8844360644262
+      ],
+      "size": [
+        201.4126953125,
+        46
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 50
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 51
+        }
+      ],
+      "outputs": [
+        {
+          "name": "Audio Latent",
+          "type": "LATENT",
+          "links": [
+            34,
+            79
+          ]
+        }
+      ],
+      "title": "Audio Encode",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "LTXVAudioVAEEncode",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 50,
+      "type": "SetLatentNoiseMask",
+      "pos": [
+        124.99432870952405,
+        1238.8599606351963
+      ],
+      "size": [
+        201.2212890625,
+        46
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 34
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "link": 35
+        }
+      ],
+      "outputs": [
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            37,
+            81
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "SetLatentNoiseMask",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 51,
+      "type": "LTXVConcatAVLatent",
+      "pos": [
+        127.25958319129197,
+        1140.5108192388382
+      ],
+      "size": [
+        154.839453125,
+        46
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video_latent",
+          "type": "LATENT",
+          "link": 36
+        },
+        {
+          "name": "audio_latent",
+          "type": "LATENT",
+          "link": 37
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            75,
+            84
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "LTXVConcatAVLatent",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 52,
+      "type": "LTXVSeparateAVLatent",
+      "pos": [
+        299.01040756003727,
+        1136.0173488425553
+      ],
+      "size": [
+        166.8228515625,
+        46
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "av_latent",
+          "type": "LATENT",
+          "link": 66
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video_latent",
+          "type": "LATENT",
+          "links": [
+            36,
+            83
+          ]
+        },
+        {
+          "name": "audio_latent",
+          "type": "LATENT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "LTXVSeparateAVLatent",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      }
+    },
+    {
+      "id": 53,
+      "type": "Luna-SaveVideo",
+      "pos": [
+        2304.8872075273584,
+        72.02620002259529
+      ],
+      "size": [
+        1027.1476866945468,
+        1178.5205737656825
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 40
+        },
+        {
+          "name": "audio",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 74
+        },
+        {
+          "name": "prompt_text",
+          "shape": 7,
+          "type": "STRING",
+          "link": 48
+        },
+        {
+          "name": "latent",
+          "shape": 7,
+          "type": "LATENT",
+          "link": null
+        },
+        {
+          "name": "meta_batch",
+          "shape": 7,
+          "type": "VHS_BatchManager",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "frames",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "filename",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "Luna-SaveVideo",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        24,
+        "H.264",
+        "MP4",
+        "8-bit",
+        18,
+        "Standard",
+        false,
+        true,
+        "video_%date:hhmmss%",
+        "MinimaxH3",
+        true,
+        false,
+        false,
+        "Auto",
+        "192k",
+        false,
+        false,
+        true,
+        "SDR",
+        ""
+      ],
+      "widgets_values_named": {
+        "frame_rate": 24,
+        "codec": "H.264",
+        "container": "MP4",
+        "bit_depth": "8-bit",
+        "quality": 18,
+        "log_level": "Standard",
+        "pingpong": false,
+        "save_metadata": true,
+        "filename_prefix": "video_%date:hhmmss%",
+        "output_path": "MinimaxH3",
+        "save_output": true,
+        "pass_frames": false,
+        "crop_to_audio": false,
+        "audio_codec": "Auto",
+        "audio_bitrate": "192k",
+        "save_first_frame": false,
+        "save_last_frame": false,
+        "save_prompt": true,
+        "color": "SDR",
+        "video_preview": ""
+      }
+    },
+    {
+      "id": 55,
+      "type": "easy positive",
+      "pos": [
+        558.6034875037031,
+        543.736330393802
+      ],
+      "size": [
+        484.0939893803368,
+        490.818454879776
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "STRING",
+          "links": [
+            42,
+            48
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-easy-use",
+        "ver": "4ba22aa1ec2dd606995574d93d70c6c8a3744859",
+        "Node name for S&R": "easy positive",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        "Morning light from the window. The woman in the first frame holds her look for a moment, the smile comes, and she says softly: \"Good morning. I saved you the best seat.\" Then she turns her head toward the sea. The air moves the loose strands of her hair and the white sail drifts. Steady camera. Audio: her warm, quiet voice, soft waves, a distant gull."
+      ],
+      "widgets_values_named": {
+        "positive": "<Picture 1> is the woman. She sits at a small table on a terrace above the sea, in the same cream linen shirt, her hair loosely tied back as in the picture. Soft morning light falls from the front onto her face. She lifts a white cup, looks over it into the camera, smiles and says: \"See? I told you it would be worth it.\" Medium close-up, steady camera, the blue bay soft behind her. Audio: her warm, close voice, light wind, waves far below."
+      },
+      "color": "#232",
+      "bgcolor": "#353"
+    },
+    {
+      "id": 56,
+      "type": "BlockSparseAttention",
+      "pos": [
+        -444.89970011376204,
+        197.71382946223505
+      ],
+      "size": [
+        226.5266000223835,
+        272.353293956896
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "label": "model",
+          "name": "model",
+          "type": "MODEL",
+          "link": 46
+        },
+        {
+          "label": "selection",
+          "name": "selection",
+          "type": "COMFY_DYNAMICCOMBO_V3",
+          "widget": {
+            "name": "selection"
+          },
+          "link": null
+        },
+        {
+          "label": "start_percent",
+          "name": "start_percent",
+          "type": "FLOAT",
+          "widget": {
+            "name": "start_percent"
+          },
+          "link": null
+        },
+        {
+          "label": "end_percent",
+          "name": "end_percent",
+          "type": "FLOAT",
+          "widget": {
+            "name": "end_percent"
+          },
+          "link": null
+        },
+        {
+          "label": "dense_blocks",
+          "name": "dense_blocks",
+          "type": "STRING",
+          "widget": {
+            "name": "dense_blocks"
+          },
+          "link": null
+        },
+        {
+          "label": "min_tokens",
+          "name": "min_tokens",
+          "type": "INT",
+          "widget": {
+            "name": "min_tokens"
+          },
+          "link": null
+        },
+        {
+          "label": "extra_tokens",
+          "name": "extra_tokens",
+          "type": "INT",
+          "widget": {
+            "name": "extra_tokens"
+          },
+          "link": null
+        },
+        {
+          "label": "sink_conditioning",
+          "name": "sink_conditioning",
+          "type": "COMBO",
+          "widget": {
+            "name": "sink_conditioning"
+          },
+          "link": null
+        },
+        {
+          "label": "verbose",
+          "name": "verbose",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "verbose"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "label": "model",
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            47
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.41.0",
+        "Node name for S&R": "BlockSparseAttention",
+        "ue_properties": {
+          "version": "7.8",
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {}
+        },
+        "ttNbgOverride": {
+          "bgcolor": "#335",
+          "groupcolor": "#88A",
+          "color": "#223"
+        }
+      },
+      "widgets_values": [
+        "sol-attn",
+        1.3,
+        0.2,
+        1,
+        "",
+        12288,
+        256,
+        "exact_kv_and_rows",
+        false
+      ],
+      "widgets_values_named": {
+        "selection": "sol-attn",
+        "selection.tau": 1.3,
+        "start_percent": 0.2,
+        "end_percent": 1,
+        "dense_blocks": "",
+        "min_tokens": 12288,
+        "extra_tokens": 256,
+        "sink_conditioning": "exact_kv_and_rows",
+        "verbose": false
+      },
+      "color": "#223",
+      "bgcolor": "#335"
+    },
+    {
+      "id": 57,
+      "type": "ModelAttentionBackend",
+      "pos": [
+        -922.1612320675729,
+        194.14268528409846
+      ],
+      "size": [
+        444.91677247061114,
+        85.24736287808454
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 43
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            44
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "ModelAttentionBackend",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "attention": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        "comfy kitchen attention"
+      ],
+      "widgets_values_named": {
+        "attention": "comfy kitchen attention"
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 58,
+      "type": "MiniMaxLowVRAMAttention",
+      "pos": [
+        -918.7345858726572,
+        319.8445863319521
+      ],
+      "size": [
+        439.90196471529055,
+        59.50521500540776
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 44
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            45
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "comfyui-kjnodes",
+        "ver": "37ca7aff7ed14dde6ba3c0b25713e21c18b28dcb",
+        "Node name for S&R": "MiniMaxLowVRAMAttention",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        }
+      },
+      "widgets_values": [
+        2
+      ],
+      "widgets_values_named": {
+        "head_chunks": 2
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 60,
+      "type": "PixaromaLoadAudio",
+      "pos": [
+        -515.0795615220538,
+        1091.5204583563352
+      ],
+      "size": [
+        380,
+        250
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "seconds",
+          "shape": 7,
+          "type": "FLOAT",
+          "link": 65
+        }
+      ],
+      "outputs": [
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            50,
+            72,
+            78
+          ]
+        }
+      ],
+      "properties": {
+        "cnr_id": "ComfyUI-Pixaroma",
+        "ver": "2c2b9854b183c0d4c7267fb1c5a43ce5009cdcde",
+        "Node name for S&R": "PixaromaLoadAudio",
+        "ue_properties": {
+          "widget_ue_connectable": {},
+          "input_ue_unconnectable": {},
+          "version": "7.8"
+        },
+        "loadAudioState": {
+          "file": "",
+          "start": 0,
+          "length": 5,
+          "whenUnwired": "length",
+          "whenShort": "silence"
+        }
+      },
+      "widgets_values": [
+        ""
+      ],
+      "widgets_values_named": {
+        "LoadAudioState_ui": ""
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 68,
+      "type": "ComfySwitchNode",
+      "pos": [
+        795,
+        1218
+      ],
+      "size": [
+        230,
+        78
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "on_false",
+          "name": "on_false",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 71
+        },
+        {
+          "localized_name": "on_true",
+          "name": "on_true",
+          "shape": 7,
+          "type": "AUDIO",
+          "link": 72
+        },
+        {
+          "localized_name": "switch",
+          "name": "switch",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "switch"
+          },
+          "link": 73
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "output",
+          "name": "output",
+          "type": "AUDIO",
+          "links": [
+            74
+          ]
+        }
+      ],
+      "title": "If/Else: saved audio",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.42.0",
+        "Node name for S&R": "ComfySwitchNode",
+        "ue_properties": {
+          "widget_ue_connectable": {
+            "switch": true
+          },
+          "version": "7.8",
+          "input_ue_unconnectable": {}
+        }
+      },
+      "widgets_values": [
+        false
+      ],
+      "widgets_values_named": {
+        "switch": false
+      }
+    },
+    {
+      "id": 69,
+      "type": "PrimitiveBoolean",
+      "pos": [
+        505,
+        1128
+      ],
+      "size": [
+        520,
+        58
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "value",
+          "name": "value",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "value"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "BOOLEAN",
+          "name": "BOOLEAN",
+          "type": "BOOLEAN",
+          "links": [
+            73,
+            77,
+            82
+          ]
+        }
+      ],
+      "title": "Audio: ON = external song, OFF = native",
+      "properties": {
+        "Node name for S&R": "PrimitiveBoolean"
+      },
+      "widgets_values": [
+        false
+      ],
+      "widgets_values_named": {
+        "value": false
+      },
+      "color": "#af3535",
+      "bgcolor": "#070707"
+    },
+    {
+      "id": 71,
+      "type": "Luna-StatusSwitch",
+      "pos": [
+        505,
+        1218
+      ],
+      "size": [
+        270,
+        190
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "enabled",
+          "name": "enabled",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enabled"
+          },
+          "link": 77
+        },
+        {
+          "localized_name": "trigger_on",
+          "name": "trigger_on",
+          "type": "COMBO",
+          "widget": {
+            "name": "trigger_on"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "action",
+          "name": "action",
+          "type": "COMBO",
+          "widget": {
+            "name": "action"
+          },
+          "link": null
+        },
+        {
+          "name": "target_01",
+          "type": "*",
+          "link": 78
+        },
+        {
+          "name": "target_02",
+          "type": "*",
+          "link": 79
+        },
+        {
+          "name": "target_03",
+          "type": "*",
+          "link": 80
+        },
+        {
+          "name": "target_04",
+          "type": "*",
+          "link": 81
+        },
+        {
+          "name": "target_05",
+          "type": "*",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "enabled_out",
+          "name": "enabled_out",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "title": "Song nodes: Audio ON",
+      "properties": {
+        "Node name for S&R": "Luna-StatusSwitch"
+      },
+      "widgets_values": [
+        false,
+        "true → active",
+        "mute"
+      ]
+    },
+    {
+      "id": 72,
+      "type": "Luna-StatusSwitch",
+      "pos": [
+        795,
+        1352
+      ],
+      "size": [
+        230,
+        150
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "enabled",
+          "name": "enabled",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "enabled"
+          },
+          "link": 82
+        },
+        {
+          "localized_name": "trigger_on",
+          "name": "trigger_on",
+          "type": "COMBO",
+          "widget": {
+            "name": "trigger_on"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "action",
+          "name": "action",
+          "type": "COMBO",
+          "widget": {
+            "name": "action"
+          },
+          "link": null
+        },
+        {
+          "name": "target_01",
+          "type": "*",
+          "link": 83
+        },
+        {
+          "name": "target_02",
+          "type": "*",
+          "link": 84
+        },
+        {
+          "name": "target_03",
+          "type": "*",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "enabled_out",
+          "name": "enabled_out",
+          "type": "BOOLEAN",
+          "links": null
+        }
+      ],
+      "title": "Song lock: Audio ON",
+      "properties": {
+        "Node name for S&R": "Luna-StatusSwitch"
+      },
+      "widgets_values": [
+        false,
+        "true → active",
+        "bypass"
+      ]
+    },
+    {
+      "id": 73,
+      "type": "LayerUtility: PurgeVRAM V2",
+      "pos": [
+        1080,
+        65
+      ],
+      "size": [
+        228,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [
+        {
+          "localized_name": "anything",
+          "name": "anything",
+          "type": "*",
+          "link": 85
+        },
+        {
+          "localized_name": "purge_cache",
+          "name": "purge_cache",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "purge_cache"
+          },
+          "link": null
+        },
+        {
+          "localized_name": "purge_models",
+          "name": "purge_models",
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "purge_models"
+          },
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "localized_name": "any",
+          "name": "any",
+          "type": "*",
+          "links": [
+            86,
+            87
+          ]
+        }
+      ],
+      "title": "Purge VRAM",
+      "properties": {
+        "cnr_id": "comfyui_layerstyle",
+        "Node name for S&R": "LayerUtility: PurgeVRAM V2"
+      },
+      "widgets_values": [
+        true,
+        true
+      ]
     }
   ],
   "links": [
-    [
-      1,
-      1,
-      0,
-      2,
-      0,
-      "MODEL"
-    ],
     [
       2,
       3,
@@ -1381,132 +2025,356 @@
       "VAE"
     ],
     [
-      4,
-      10,
-      0,
-      11,
-      2,
-      "IMAGE"
-    ],
-    [
-      5,
-      11,
-      0,
-      12,
-      0,
-      "CONDITIONING"
-    ],
-    [
-      13,
-      30,
-      0,
-      40,
-      0,
-      "LATENT"
-    ],
-    [
-      14,
-      4,
-      0,
-      40,
-      1,
-      "VAE"
-    ],
-    [
       15,
-      30,
+      4,
       0,
-      41,
-      0,
-      "LATENT"
-    ],
-    [
-      16,
-      5,
-      0,
-      41,
+      40,
       1,
       "VAE"
     ],
     [
       17,
-      40,
+      5,
       0,
-      42,
-      0,
-      "IMAGE"
-    ],
-    [
-      18,
       41,
-      0,
-      42,
       1,
-      "AUDIO"
+      "VAE"
     ],
     [
-      6,
-      2,
+      21,
+      45,
       0,
-      30,
-      0,
-      "MODEL"
-    ],
-    [
-      7,
       11,
-      0,
-      30,
-      1,
-      "CONDITIONING"
+      5,
+      "INT"
     ],
     [
-      8,
+      22,
+      45,
+      1,
+      11,
+      6,
+      "INT"
+    ],
+    [
+      23,
+      45,
+      2,
+      11,
+      7,
+      "INT"
+    ],
+    [
+      26,
       12,
       0,
-      30,
+      46,
       2,
       "CONDITIONING"
     ],
     [
-      9,
+      27,
       4,
       0,
-      30,
+      46,
       3,
       "VAE"
     ],
     [
-      10,
-      11,
-      1,
-      30,
-      4,
-      "LATENT"
-    ],
-    [
-      11,
+      29,
       20,
       0,
-      30,
+      46,
       5,
       "SAMPLER"
     ],
     [
-      12,
+      30,
       21,
       0,
-      30,
+      46,
       6,
       "SAMPLER"
     ],
     [
-      19,
+      31,
+      46,
+      0,
+      40,
+      0,
+      "LATENT"
+    ],
+    [
+      32,
+      46,
+      0,
+      41,
+      0,
+      "LATENT"
+    ],
+    [
+      33,
+      47,
+      4,
+      11,
+      2,
+      "IMAGE"
+    ],
+    [
+      34,
+      49,
+      0,
+      50,
+      0,
+      "LATENT"
+    ],
+    [
+      35,
+      48,
+      0,
+      50,
+      1,
+      "MASK"
+    ],
+    [
+      36,
+      52,
+      0,
+      51,
+      0,
+      "LATENT"
+    ],
+    [
+      37,
+      50,
+      0,
+      51,
+      1,
+      "LATENT"
+    ],
+    [
+      40,
+      40,
+      0,
+      53,
+      0,
+      "IMAGE"
+    ],
+    [
       42,
+      55,
       0,
+      11,
+      4,
+      "STRING"
+    ],
+    [
       43,
+      1,
       0,
-      "VIDEO"
+      57,
+      0,
+      "MODEL"
+    ],
+    [
+      44,
+      57,
+      0,
+      58,
+      0,
+      "MODEL"
+    ],
+    [
+      45,
+      58,
+      0,
+      2,
+      0,
+      "MODEL"
+    ],
+    [
+      46,
+      2,
+      0,
+      56,
+      0,
+      "MODEL"
+    ],
+    [
+      47,
+      56,
+      0,
+      46,
+      0,
+      "MODEL"
+    ],
+    [
+      48,
+      55,
+      0,
+      53,
+      2,
+      "STRING"
+    ],
+    [
+      50,
+      60,
+      0,
+      49,
+      0,
+      "AUDIO"
+    ],
+    [
+      51,
+      5,
+      0,
+      49,
+      1,
+      "VAE"
+    ],
+    [
+      65,
+      45,
+      7,
+      60,
+      0,
+      "FLOAT"
+    ],
+    [
+      66,
+      11,
+      1,
+      52,
+      0,
+      "LATENT"
+    ],
+    [
+      71,
+      41,
+      0,
+      68,
+      0,
+      "AUDIO"
+    ],
+    [
+      72,
+      60,
+      0,
+      68,
+      1,
+      "AUDIO"
+    ],
+    [
+      73,
+      69,
+      0,
+      68,
+      2,
+      "BOOLEAN"
+    ],
+    [
+      74,
+      68,
+      0,
+      53,
+      1,
+      "AUDIO"
+    ],
+    [
+      75,
+      51,
+      0,
+      46,
+      4,
+      "LATENT"
+    ],
+    [
+      77,
+      69,
+      0,
+      71,
+      0,
+      "BOOLEAN"
+    ],
+    [
+      78,
+      60,
+      0,
+      71,
+      3,
+      "*"
+    ],
+    [
+      79,
+      49,
+      0,
+      71,
+      4,
+      "*"
+    ],
+    [
+      80,
+      48,
+      0,
+      71,
+      5,
+      "*"
+    ],
+    [
+      81,
+      50,
+      0,
+      71,
+      6,
+      "*"
+    ],
+    [
+      82,
+      69,
+      0,
+      72,
+      0,
+      "BOOLEAN"
+    ],
+    [
+      83,
+      52,
+      0,
+      72,
+      3,
+      "*"
+    ],
+    [
+      84,
+      51,
+      0,
+      72,
+      4,
+      "*"
+    ],
+    [
+      85,
+      11,
+      0,
+      73,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      86,
+      73,
+      0,
+      12,
+      0,
+      "CONDITIONING"
+    ],
+    [
+      87,
+      73,
+      0,
+      46,
+      1,
+      "CONDITIONING"
     ]
   ],
   "groups": [
@@ -1514,57 +2382,53 @@
       "id": 6,
       "title": "Read me first",
       "bounding": [
-        -660,
-        2,
-        670,
-        523
+        -1914.7453502401038,
+        -4.0825992931018975,
+        936,
+        1640
       ],
       "color": "#a1309b",
-      "font_size": 24,
       "flags": {}
     },
     {
       "id": 1,
       "title": "1 · Models",
       "bounding": [
-        30,
-        2,
-        490,
-        968
+        -938.3799549449532,
+        6.266445107368048,
+        735.8302227261954,
+        1035.7183965677727
       ],
       "color": "#b06634",
-      "font_size": 24,
       "flags": {}
     },
     {
       "id": 2,
-      "title": "2 · Prompt and picture",
+      "title": "3 · Conditioning",
       "bounding": [
         540,
         2,
-        500,
-        968
+        512.0212355264293,
+        1038.1227529646608
       ],
       "color": "#3f789e",
-      "font_size": 24,
       "flags": {}
     },
     {
       "id": 3,
-      "title": "3 · Sampling",
+      "title": "4 · Sampling",
       "bounding": [
         1060,
         2,
-        900,
-        968
+        907.980139289451,
+        1124.894315826542
       ],
       "color": "#3f789e",
-      "font_size": 24,
       "flags": {}
     },
     {
       "id": 4,
-      "title": "4 · Decode",
+      "title": "5 · Decode",
       "bounding": [
         1980,
         2,
@@ -1572,37 +2436,84 @@
         235
       ],
       "color": "#8A8",
-      "font_size": 24,
       "flags": {}
     },
     {
       "id": 5,
-      "title": "5 · Save",
+      "title": "6 · Save",
       "bounding": [
         2290,
         2,
-        1080,
-        968
+        1086.611217151989,
+        1265.5205854936073
       ],
       "color": "#8A8",
-      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 7,
+      "title": "7 · Song lock (Audio ON)",
+      "bounding": [
+        -116.15746965548769,
+        1055.5515187648525,
+        592.6818380483926,
+        260.95317061661285
+      ],
+      "color": "#88A",
+      "flags": {}
+    },
+    {
+      "id": 8,
+      "title": "2 · Pictures",
+      "bounding": [
+        -196.287922323722,
+        5.428997442812221,
+        723.7454835395697,
+        1033.226309630111
+      ],
+      "color": "#a1309b",
+      "flags": {}
+    },
+    {
+      "id": 9,
+      "title": "8 · Audio: native or your song",
+      "bounding": [
+        488.28,
+        1052.26,
+        559.36,
+        470
+      ],
+      "color": "#8A8",
       "flags": {}
     }
   ],
   "config": {},
   "extra": {
     "ds": {
-      "scale": 0.6,
+      "scale": 0.878460000000013,
       "offset": [
-        760,
-        160
+        -371.4149917840595,
+        165.06753060689516
       ]
-    }
+    },
+    "comfyui_mcp": {
+      "workflow_uuid": "7159b18b-29de-4548-b60c-4448a441bdd7"
+    },
+    "ue_links": [],
+    "links_added_by_ue": [],
+    "frontendVersion": "1.59.6",
+    "VHS_latentpreview": false,
+    "VHS_latentpreviewrate": 0,
+    "VHS_MetadataImage": true,
+    "VHS_KeepIntermediate": true
   },
   "extensions": {
     "seed_widgets": {
       "109": 0
     }
   },
-  "version": 0.4
+  "version": 0.4,
+  "seed_widgets": {
+    "46": 15
+  }
 }

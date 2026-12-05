@@ -7,16 +7,24 @@ ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
 |---|---|---|
 | `Luna-H3-ImageSampler - Text to Image.json` | A woman at a window by the sea, 5472x3072 (16 MP) | 34 s |
 | `Luna-H3-ImageStudy - Text to Image.json` | The same words, the painting by KSampler | 27 s |
-| `Luna-H3-Sampler - Image to Video.json` | That picture comes alive: 5 s, 1344x768, with sound | 87 s |
-| `Luna-H3-Sampler - Reference to Video.json` | The same woman in another scene: 5 s, 1344x768, with sound | 78 s |
+| `Luna-H3-Sampler - Image to Video.json` | That picture comes alive: 12 s, 1920x1088, native sound or your song | 489 s |
+| `Luna-H3-Sampler - Reference to Video.json` | The same woman in another scene: 12 s, 1920x1088, native sound or your song | 466 s |
 
-- Times are whole runs on 2026-11-30, with 64 GB RAM; the first includes loading the models.
+- Times are whole runs with 64 GB RAM: the pictures on 2026-11-30, the first including loading the models; the videos on
+  2026-12-05, Audio OFF.
 - Each workflow has a note with the file for every loader. A red loader only means the file sits under another name or folder.
-- The picture is `assets/luna_h3_example_woman.jpg`, painted by Text to Image. Load Image reads ComfyUI's `input` folder only, so
-  at start the pack copies the picture there if it is not there yet. A file already there is never replaced.
-- Nodes used: ComfyUI core, this pack, and `MiniMaxChunkFeedForward` of
-  [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) in the video ones (memory saving; without it, connect
-  `Load Diffusion Model` straight to `model`).
+  The video ones' note also lists every node pack with its link and install, the sound switch, the Sampler and its recipes, and
+  which system prompt writes the words for which video.
+- The picture is `assets/luna_h3_example_woman.jpg`, painted by Text to Image. Load Image and Luna-ImageLoader read ComfyUI's `input` folder
+  only, so at start the pack copies the picture there if it is not there yet. A file already there is never replaced.
+- Nodes used in the pictures: ComfyUI core and this pack. The videos also use
+  [Luna-Media-Tools](https://github.com/lunaaispace-eng/Luna-Media-Tools) (Luna-ImageLoader, Luna-StatusSwitch, Luna-SaveVideo),
+  [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (Chunk Feed Forward, Low VRAM Attention),
+  [ComfyUI-Easy-Use](https://github.com/yolain/ComfyUI-Easy-Use) (easy positive),
+  [ComfyUI-Pixaroma](https://gitlab.com/pixaroma/ComfyUI-Pixaroma) (Load Audio Pixaroma) and
+  [ComfyUI_LayerStyle](https://github.com/chflame163/ComfyUI_LayerStyle) (Purge VRAM).
+- This pack and Luna-Media-Tools are not in ComfyUI Manager: `git clone` each inside `ComfyUI/custom_nodes`, then restart
+  ComfyUI. The other four install from the Manager.
 
 ## Queue one scene or the whole script
 
@@ -55,21 +63,35 @@ KSampler -> VAEDecode (H3 Image VAE) -> SaveImage
 
 ## Image to Video and Reference to Video
 
+Both are the same graph; only the model and the conditioning node differ. [Reference to Video](sampler-reference-to-video.jpg) ·
+[Image to Video](sampler-image-to-video.jpg)
+
 ```
-UNETLoader -> MiniMaxChunkFeedForward -> model ┐
-CLIPLoader -> MiniMaxH3ReferenceToVideo / ImageToVideo -> positive, latent_image ┤
-                 └-> ConditioningZeroOut -> negative ┤
-VAELoader (video) -> vae ┤
-KSamplerSelect x2 -> sampler_low, sampler_high ┘-> Luna-H3-Sampler -> latent
-latent -> VAEDecode (video VAE) + VAEDecodeAudio (audio VAE) -> CreateVideo -> SaveVideo
+UNETLoader -> ModelAttentionBackend -> MiniMaxLowVRAMAttention -> MiniMaxChunkFeedForward -> BlockSparseAttention -> model
+Luna-ImageLoader -> ref_image_0..2 (Reference) / first_frame (Image)
+Luna-H3-Canvas -> width, height, length
+CLIPLoader + easy positive -> MiniMaxH3ReferenceToVideo / MiniMaxH3ImageToVideo
+   positive -> Purge VRAM -> positive, and -> ConditioningZeroOut -> negative
+   latent -> song lock (Audio ON) -> latent_image
+KSamplerSelect x2 -> sampler_low, sampler_high
+model, positive, negative, latent_image, samplers -> Luna-H3-Sampler -> latent
+latent -> VAEDecode (video VAE) + VAEDecodeAudio (audio VAE) -> Luna-SaveVideo
 ```
 
+- Reference to Video: the `ref2va` model; the picture is who she is, `<Picture 1>` in the prompt, and the scene is new.
+  Image to Video: the `fl2va` model; the picture is the first frame.
+- Luna-H3-Canvas sets the size and the length: 1920x1088, 12 s, 294 frames at 24 fps.
 - The conditioning node builds the latent at the final size; the sampler makes the small pass itself.
+- **Purge VRAM**, before the Sampler, unloads the 32B text encoder, so sampling gets the VRAM.
 - `negative` is `ConditioningZeroOut` of the positive: with CFG 1 it is not used, but the input needs one.
 - Two `KSamplerSelect` nodes, so each pass can take its own sampler (for example `er_sde`, or a Detail Daemon sampler).
-- The sampler settings are the recipe **Natural skin** from the ⚙ menu: DMAD 8-step in pass 1 and DMAD 4-step in pass 2, both
-  at 1.0; `lcm` then `er_sde`, `simple`, 6 steps, transition 4, `handover_sigma` 0.923077, shift 12 / 2.
-- `lowres_scale` is 0.5 at 1344x768; at 1920x1088 set it to 0.7. 124 frames are 5 s at 24 fps.
+- The sampler settings are the recipe **DMAD Quality** from the ⚙ menu: DMAD 8-step in pass 1 and DMAD 4-step in pass 2,
+  both at 1.0; `lcm` then `er_sde`, `simple`, 12 steps, transition 8, `handover_sigma` 0.923077, shift 12 / 2.
+- `lowres_scale` is 0.7 at 1920x1088, with the 2D upscaler; at 1344x768 set it to 0.5 and pick the 3D upscaler.
+- **Audio** is the one toggle. OFF: H3 makes the sound. ON: the song in Load Audio Pixaroma is locked as the soundtrack,
+  from **START AT** for the Canvas `seconds`, and the video is saved with the song file itself. Reference to Video also
+  gives the song to H3 as `ref_audio_0`, `<Audio 1>` in the prompt. Two Luna-StatusSwitch nodes mute the song nodes and
+  bypass the song lock when it is OFF.
 - Every setting: [Luna-H3-Sampler in the README](../README.md#luna-h3-sampler).
 
 ## Models
@@ -81,12 +103,13 @@ latent -> VAEDecode (video VAE) + VAEDecodeAudio (audio VAE) -> CreateVideo -> S
 | `minimax_h3_image_vae_fp16` | `vae` | [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) | Text to Image |
 | `minimax_h3_fl2va_pruned_int8_convrot` | `diffusion_models` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | Image to Video |
 | `minimax_h3_ref2va_pruned_int8_convrot` | `diffusion_models` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | Reference to Video |
-| `qwen3vl_32b_minimax_h3_nvfp4_awq` | `text_encoders` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | both videos |
+| `qwen3vl_32b_minimax_h3_int8_convrot` | `text_encoders` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | both videos |
 | `minimax_h3_video_vae_int8_convrot` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | both videos |
 | `minimax_h3_audio_vae_fp32` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) | both videos |
 | `minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16` (pass 1) | `loras` | [Kijai/MiniMax-H3-experimental](https://huggingface.co/Kijai/MiniMax-H3-experimental) | both videos |
 | `minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16` (pass 2) | `loras` | [Kijai/MiniMax-H3-experimental](https://huggingface.co/Kijai/MiniMax-H3-experimental) | both videos |
-| `minimax_h3_latent_upscaler_3d_conv_v1_bf16` | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler) | all three; in the videos `none` works too |
+| `minimax_h3_latent_upscaler_3d_conv_v1_bf16` | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler) | the pictures; the videos at 1 MP (`lowres_scale` 0.5) |
+| `minimax_h3_latent_upscaler_2d_conv_v1_fp16` | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler) | both videos, as set (2 MP, `lowres_scale` 0.7) |
 
 ## Credits
 

@@ -45,7 +45,7 @@ class ExampleAssetsTests(unittest.TestCase):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as f:
                 graph = json.load(f)
             for node in graph["nodes"]:
-                if node["type"] == "LoadImage" and node["widgets_values"][0] != "example.png":    # ComfyUI ships example.png
+                if node["type"] in ("LoadImage", "Luna-ImageLoader") and node["widgets_values"][0] not in ("example.png", ""):    # ComfyUI ships example.png
                     self.assertIn(node["widgets_values"][0], os.listdir(ASSETS), name)
 
 
