@@ -360,6 +360,10 @@ class LunaAssetLoader:
         "vocals": ("AUDIO", "Sound card 1's vocal stem, cut to exactly the song's window (same start, length and "
                             "fill): the stem for H3's lip-sync lock (MiniMaxH3AddGuide's audio, or the loop's lock "
                             "audio), while `audio` stays the full mix. Empty when the card has no vocal stem."),
+        "start_picture": ("IMAGE", "The start picture of this clip of the chain: the picture card its prompt names on "
+                                   "Luna-H3-Chain (--- picture 2 is card 2), at its original size. Set that card to keyframe "
+                                   "when it is not a reference as well. For Luna-H3-ChainContinue's first_image and "
+                                   "Luna-H3-GuideClip's image. Empty on a clip without one and without a chain."),
     }
     RETURN_TYPES = (("IMAGE", "INT", "INT", "STRING", "AUDIO", "LUNA_H3_REFS", "LUNA_TIMELINE", "IMAGE", "INT", "INT")
                     + ("IMAGE",) * MAX_IMAGES + tuple(t for t, _ in TAIL_OUTPUTS.values()))
@@ -463,7 +467,7 @@ class LunaAssetLoader:
                     "tooltip": "Where in the song this shot starts, in seconds — from Luna-H3-ShotList, for scenes of different lengths. Wired, it wins over the sound card's Start and over 'By shot number'; the window's length still comes from seconds (or the card).",
                 }),
                 "chain": ("LUNA_H3_CHAIN", {
-                    "tooltip": "From Luna-H3-Chain: which clip of the chain this run makes. The sound card must be on 'By shot number'; its Start and Shot and the node's Overlap row stay yours, and clip k plays segment Shot + k - 1. Clip cards on 'By shot number' move the same way; a free clip card stays where it is. Wire this loader's overlap output to Luna-H3-ChainContinue, -ChainRemember and -ChainJoin.",
+                    "tooltip": "From Luna-H3-Chain: which clip of the chain this run makes. With a song on sound card 1 its window moves on with every clip: from the card's Shot on 'By shot number', from its Start when it is free; the node's Overlap row stays yours. A song too short for the chain is said at the first clip. Without a song nothing is needed. A wired song_start places the song instead. Clip cards on 'By shot number' move the same way; a free clip card stays where it is. Wire this loader's overlap output to Luna-H3-ChainContinue, -ChainRemember and -ChainJoin.",
                 }),
             },
         }
@@ -536,6 +540,7 @@ class LunaAssetLoader:
             for line in extra:
                 print(f"[{WHO}] {line}")
             brief = " ".join(["Nothing loaded."] + extra)
+            self._start_picture(chain, [])
             refs = {"images": [], "roles": [], "videos": [], "video_audios": [], "audios": [], "width": 0,
                     "height": 0, "brief": brief, "song": None, "vocals": None, "keyframes": [],
                     "items": {"images": [], "videos": [], "video_audios": [], "audios": [], "song": "",
@@ -544,7 +549,7 @@ class LunaAssetLoader:
             timeline = {"version": 2, "fps": rate, "frames": shot_len, "items": []}
             outs = {"images": None, "width": canvas[0] if canvas else 0, "height": canvas[1] if canvas else 0,
                     "asset_brief": brief, "audio": None, "refs": refs, "timeline": timeline, "video": None,
-                    "frames": shot_len, "overlap": overlap, "fps": rate, "vocals": None}
+                    "frames": shot_len, "overlap": overlap, "fps": rate, "vocals": None, "start_picture": None}
             outs.update({f"image_{i + 1}": None for i in range(MAX_IMAGES)})
             return {"luna_asset_audio": []}, outs
 
@@ -564,6 +569,7 @@ class LunaAssetLoader:
             originals = [o for _, o, _ in loaded]
             notes = [n for _, _, n in loaded]
             dims = [(int(f.shape[2]), int(f.shape[1])) for f in frames]  # (w, h) as delivered
+        start_picture = self._start_picture(chain, frames)
         # A clip at another rate than the shot's: on H3 and LTX it does not fit the shot. Nothing is resampled
         # that the card did not ask for; the brief says so.
         for k, (c, d) in enumerate(zip(clips, decoded), 1):
@@ -666,6 +672,9 @@ class LunaAssetLoader:
         on_shot = self._shot_lines(pic, clips, decoded, cards, song)
         if on_shot:
             items["extra"].append(f"On the shot ({shot_len} frames, {shot_s:.2f} s): " + "; ".join(on_shot) + ".")
+        if start_picture is not None:
+            items["extra"].append(f"Start picture of this clip: picture card {int(chain['picture'])}. H3 gets it after the "
+                                  f"reference pictures, as the last <Picture>.")
         # The loaders' warnings stay in every brief, whatever Refs Out switches off.
         for w in warnings:
             print(f"[{WHO}] WARNING: {w}")
@@ -693,9 +702,32 @@ class LunaAssetLoader:
                 "video": decoded[0]["batch"] if decoded else None, "frames": shot_len, "overlap": overlap,
                 # The rate of the frames on `video` (clip 1, after its own fps choice and every-Nth), else the shot's.
                 "fps": float(decoded[0]["info"].get("fps", rate)) if decoded else float(rate),
-                "vocals": vocals}
+                "vocals": vocals, "start_picture": start_picture}
         outs.update({f"image_{i + 1}": numbered[i] for i in range(MAX_IMAGES)})
         return {"luna_asset_audio": [song] if song else []}, outs
+
+    @staticmethod
+    def _start_picture(chain, frames):
+        """The picture card this clip's prompt names on Luna-H3-Chain (`--- picture 2`), or None. A clip taken from disk
+        needs none."""
+        n = int((chain or {}).get("picture") or 0)
+        most = max(n, int((chain or {}).get("picture_max") or 0))
+        if most > len(frames):   # said at clip 1, not at the clip that needs it
+            raise RuntimeError(f"[{WHO}] The prompts of Luna-H3-Chain name picture {most}, but there "
+                               f"{'is 1 picture card' if len(frames) == 1 else f'are {len(frames)} picture cards'}.")
+        return frames[n - 1] if n and not chain.get("reuse") else None
+
+    @staticmethod
+    def _chain_shift(chain, shot_s, overlap, rate):
+        """How far into the song (or a clip card) this clip of the chain starts after its first one, in seconds. Every clip
+        is shot_s long and a clip that carries on starts `overlap` frames before the end of the one before; a fresh one
+        starts at its end."""
+        if chain.get("frames") and abs(float(shot_s) * float(rate) - int(chain["frames"])) > 0.5:
+            raise RuntimeError(f"[{WHO}] The shot is {float(shot_s) * float(rate):.0f} frames, every clip of Luna-H3-Chain is "
+                               f"{int(chain['frames'])}: the song would not follow. Wire the same length to both, or song_start "
+                               f"for clips of different lengths.")
+        joins = int(chain.get("joins", chain["clip"]))
+        return int(chain["clip"]) * float(shot_s) - joins * int(overlap) / float(rate)
 
     @staticmethod
     def _probe(clips):
@@ -721,12 +753,13 @@ class LunaAssetLoader:
             if c.get("position") != "shot":
                 out.append(c["start"])
                 continue
+            shift = 0.0
             if chain is not None:
-                n = c["shot"] + int(chain["clip"])
+                n, shift = c["shot"], LunaAssetLoader._chain_shift(chain, shot_s, overlap, rate)
             else:
                 n = int(shot) if shot is not None and int(shot) > 0 else c["shot"]
             try:
-                out.append(song_shot_start(c["start"], n, shot_s, overlap, rate))
+                out.append(song_shot_start(c["start"], n, shot_s, overlap, rate) + shift)
             except ValueError as e:
                 raise RuntimeError(f"[{WHO}] Clip V{k} ({c['file']}): {e} Lower the overlap.") from None
         return out
@@ -789,20 +822,21 @@ class LunaAssetLoader:
 
         The window is exactly the shot length, shot_s = frames / the shot's rate (one count per run). A wired
         song_start (Luna-H3-ShotList) places the window itself; the card's own start and its shot-number mode then
-        stand aside. A wired chain (Luna-H3-Chain) moves the card's own shot on by the clip number; the card's Start
-        stays. overlap: the node's overlap in frames (None = the card's own, from saves before the node setting);
-        shot n starts (n - 1) x (shot_s - overlap / rate) after shot 1."""
-        if chain is not None:
-            if not cards:
-                raise RuntimeError(f"[{WHO}] chain is wired but no song is loaded: add the song on "
-                                   "sound card 1 and set its Position to 'By shot number'.")
-            if cards[0]["position"] != "shot" or song_start is not None:
-                raise RuntimeError(f"[{WHO}] chain is wired: set sound card 1's Position to 'By shot "
-                                   "number' and leave song_start unwired, so the card's Start, Shot and the "
-                                   "node's overlap place every clip.")
-            shot = cards[0]["shot"] + int(chain["clip"])
+        stand aside. A wired chain (Luna-H3-Chain) moves the window on by the clip number: from the card's own shot, or
+        from its start when the card is free. A chain without a song has no window, and a sound that is only a reference
+        for H3 (its role, with the song not locked) does not move. overlap: the node's overlap in frames (None = the card's own,
+        from saves before the node setting); shot n starts (n - 1) x (shot_s - overlap / rate) after shot 1. In a chain a
+        fresh clip shares nothing with the one before (_chain_shift)."""
         if not cards:
             return None, None, ""
+        if chain is not None and song_start is None and (cards[0]["role"] != "ref" or chain.get("song_locked")):
+            first = dict(cards[0])
+            if first["position"] != "shot":
+                first.update(position="shot", song_start=first["start"], shot=1)
+            cards = [first] + list(cards[1:])
+            shot = first["shot"] + int(chain["clip"])
+        else:
+            chain = None
         c = cards[0]
         ov = int(c["overlap"] if overlap is None else overlap)
         path = _media_file(c["file"])
@@ -822,29 +856,57 @@ class LunaAssetLoader:
         elif c["position"] == "shot":
             n = int(shot) if shot is not None and int(shot) > 0 else c["shot"]
             try:
-                start = song_shot_start(c["song_start"], n, want, ov, rate)
+                start = song_shot_start(c["song_start"], c["shot"] if chain is not None else n, want, ov, rate)
             except ValueError as e:
                 raise RuntimeError(f"[{WHO}] {e} Lower the overlap.") from None
+            if chain is not None:
+                start += LunaAssetLoader._chain_shift(chain, want, ov, rate)
 
             def describe(total_s, _n=n):
                 count = song_shot_count(total_s, c["song_start"], want, ov, rate)
                 return (f"[{WHO}] Shot {_n} would start at {_clock(start)}, after "
                         f"{c['file']} ends ({_clock(total_s)}). This song has {count} shot(s) of "
                         f"{want:.2f} s with a {ov}-frame overlap, starting at "
-                        f"{_clock(c['song_start'])}.")
-        audio, info = load_audio_window(path, start, want, c["fill"], describe, who=WHO)
+                        f"{_clock(c['song_start'])}."
+                        + (f" The chain makes {chain['clips']} clips: lower clips on Luna-H3-Chain."
+                           if chain is not None and chain.get("clips") else ""))
+        # With H3's own sound in the chain the song is at most a reference: it may end before the chain does.
+        needed = chain is None or chain.get("song_locked", True)
+        ended = []
+        try:
+            audio, info = load_audio_window(path, start, want, c["fill"], describe and (
+                lambda total_s: ended.append(describe(total_s)) or ended[0]), who=WHO)
+        except RuntimeError:
+            if needed or not ended:
+                raise
+            print(f"{ended[0]} The chain makes its own sound here, so this clip goes on without it.")
+            return None, None, ""
+        if chain is not None and needed and chain.get("clips"):
+            # Said at the first clip, not hours later at the first clip the song does not reach.
+            clips = int(chain["clips"])
+            end = dict(chain, clip=clips - 1, joins=chain.get("joins_total", clips - 1))
+            opens = (song_shot_start(c["song_start"], c["shot"], want, ov, rate)
+                     + LunaAssetLoader._chain_shift(end, want, ov, rate))
+            if opens >= float(info["total"]):
+                raise RuntimeError(f"[{WHO}] {c['file']} is too short for this chain: clip {clips} of {clips} would start at "
+                                   f"{_clock(opens)}, the song ends at {_clock(info['total'])}. Lower clips on "
+                                   f"Luna-H3-Chain or start the song earlier.")
         info["start_wired"] = placed
         line = (f"Song: {info['name']} {_clock(info['start'])}-{_clock(info['start'] + info['seconds'])} "
                 f"({info['seconds']:.2f} s{', placed by song_start' if placed else ''}).")
         if n is not None:
             info["shot"] = n
             info["shots"] = song_shot_count(info["total"], c["song_start"], want, ov, rate)
-            info["overlap"] = ov
+            shared = 0 if chain is not None and chain.get("fresh") else ov
+            info["overlap"] = shared
             line = (f"Song: {info['name']}, shot {n} of {info['shots']}, "
                     f"{_clock(info['start'])}-{_clock(info['start'] + info['seconds'])} "
                     f"({info['seconds']:.2f} s"
-                    + (f", sharing its first {ov} frames with shot {n - 1}" if n > 1 and ov else "")
+                    + (f", sharing its first {shared} frames with shot {n - 1}" if n > 1 and shared else "")
                     + ").")
+            if chain is not None and int(chain.get("joins", chain["clip"])) < int(chain["clip"]):
+                # Fresh clips share nothing, so the song holds fewer of them than the overlap says.
+                line = line.replace(f", shot {n} of {info['shots']},", f", shot {n},", 1)
         if info["filled"] > 0.0005:
             line += (f" The file ran out after {info['taken']:.2f} s; the last {info['filled']:.2f} s "
                      f"{'loop back to its start' if info['mode'] == 'loop' else 'are silence'}.")

@@ -53,6 +53,7 @@ function check(names, wired, expectSlots) {
         assert.deepEqual(node.outputs.map((o) => o.name), NAMES);          // every output, in the Python order
         assert.equal(node.outputs[19].name, "fps");
         assert.equal(node.outputs[20].name, "vocals");
+        assert.equal(node.outputs[21].name, "start_picture");
         const now = wiredNames(g);
         assert.deepEqual(now.map(([id, name]) => [id, name]), was.map(([id, name]) => [id, name]));   // names kept
         assert.deepEqual(now.map(([, , slot]) => slot), expectSlots);
@@ -63,9 +64,9 @@ function check(names, wired, expectSlots) {
     assert.equal(JSON.stringify(wf), again);
 }
 
-test("the order is the Python order: 10 fixed, image_1..9, fps, vocals", () => {
-    assert.deepEqual(NAMES, [...FIXED_NAMES, ...images(9), "fps", "vocals"]);
-    assert.equal(NAMES.length, 21);
+test("the order is the Python order: 10 fixed, image_1..9, fps, vocals, start_picture", () => {
+    assert.deepEqual(NAMES, [...FIXED_NAMES, ...images(9), "fps", "vocals", "start_picture"]);
+    assert.equal(NAMES.length, 22);
 });
 
 test("a save with image_1..3 linked keeps every slot and gains image_4..9, fps, vocals", () => {

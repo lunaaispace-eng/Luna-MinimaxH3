@@ -2,7 +2,7 @@
 //
 // Two jobs in one file:
 //   1. keep the node's outputs exactly Python's: the ten fixed outputs, image_1..image_9
-//      whatever the number of picture cards, then fps and vocals (SPEC § 2), and bring
+//      whatever the number of picture cards, then fps, vocals and start_picture (SPEC § 2), and bring
 //      older saves to that order without moving a saved link (the output migration block)
 //   2. a card UI that owns the image_paths field: upload, reorder, remove
 //
@@ -918,7 +918,7 @@ async function uploadFiles(files) {
 
 // --- output migration: begin (pure; tests\test_asset_outputs.mjs runs this block outside ComfyUI) ---
 // Every output, always (Luna-MinimaxH3 SPEC § 2): the ten fixed outputs at slots 0-9, image_1..image_9 at 10-18
-// whatever the number of picture cards, then fps (19) and vocals (20). ComfyUI sends each link's frontend slot
+// whatever the number of picture cards, then fps (19), vocals (20) and start_picture (21). ComfyUI sends each link's frontend slot
 // number with the prompt (graphToPrompt: [origin_id, origin_slot]) and the backend reads that index of the returned
 // tuple, so the slots must be the Python order exactly and none may come or go.
 const MIGRATED_NODE = "Luna-H3-AssetLoader";
@@ -927,7 +927,7 @@ const FIXED_OUTS = [["images", "IMAGE"], ["width", "INT"], ["height", "INT"], ["
                     ["video", "IMAGE"], ["frames", "INT"], ["overlap", "INT"]];
 const FIXED = FIXED_OUTS.length;
 const IMAGE_OUTS = Array.from({ length: 9 }, (_, i) => [`image_${i + 1}`, "IMAGE"]);
-const TAIL_OUTS = [["fps", "FLOAT"], ["vocals", "AUDIO"]];
+const TAIL_OUTS = [["fps", "FLOAT"], ["vocals", "AUDIO"], ["start_picture", "IMAGE"]];
 const ALL_OUTS = [...FIXED_OUTS, ...IMAGE_OUTS, ...TAIL_OUTS];
 
 // The fixed-prefix rule, one rule, not one step per release: a saved node keeps the
@@ -951,8 +951,8 @@ const outSlot = ([name, type]) => ({ name, localized_name: name, type, links: nu
 // workflow JSON before the graph is configured, root graph and subgraph definitions alike:
 //   1. the fixed-prefix rule above (an old save's links leaving image_1 or higher move up);
 //   2. then every slot the save lacks is APPENDED: the image_N it did not show (a save made while the node shrank
-//      to image_1..3 gets image_4..9), then fps and vocals. Appending moves no link.
-// A migrated save has all 21 slots, so it is never changed twice. Returns what it did, one line per change.
+//      to image_1..3 gets image_4..9), then fps, vocals and start_picture. Appending moves no link.
+// A migrated save has all 22 slots, so it is never changed twice. Returns what it did, one line per change.
 function migrateWorkflowJSON(data) {
     const moved = [];
     const fixGraph = (g, where) => {

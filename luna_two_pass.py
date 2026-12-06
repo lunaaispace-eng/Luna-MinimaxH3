@@ -10,6 +10,7 @@ The hand-over between the passes is exact flow arithmetic, not a sampler step:
 - audio: keeps its own trajectory. Its clean estimate and its noise are recovered from pass 1's final state, then
   re-combined at pass 2's first sigma, in each arm's own audio scale. The audio is never cut short: it finishes in
   pass 2, next to the full-size video. A locked song (audio mask 0) is restored bit for bit.
+  With `audio_from_pass_1` a finished pass 1 gives the sound: pass 2 gets it clean and locked, and draws the video to it.
   A pass 1 that stopped at FINISHED_SIGMA or below has no noise left to recover (dividing by that sigma magnifies the
   sampler's own error), so pass 2 draws fresh noise for video and audio from one seed, as a native second pass does.
 """
@@ -253,7 +254,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                     total_steps, transition, noise_seed, cfg_low, cfg_high, lowres_scale, rho, w_min, w_max,
                     latent_lifter=None, high_res_model=None, low_res_head=None, highres_denoise=None,
                     sigmas_low=None, sigmas_high=None, lift=None, positive_low=None, negative_low=None,
-                    scheduler_high=None, handover_sigma=None, keep_shape=False):
+                    scheduler_high=None, handover_sigma=None, keep_shape=False, audio_from_pass_1=False):
     """Return (latent, low_res_latent), both ComfyUI LATENT dicts in VAE space.
 
     `scheduler` builds pass 1's sigmas; `scheduler_high` builds pass 2's and defaults to `scheduler`.
@@ -261,6 +262,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
     `positive_low` / `negative_low` replace `positive` / `negative` in pass 1 only: conditioning built at pass 1's size.
     `handover_sigma` (None or a sigma in (0, 1)) splits the schedule at that noise level instead of at `transition`.
     `keep_shape` lets pass 1's size move so the lift does not stretch people (`low_grid`); off is the plain rounding.
+    `audio_from_pass_1` keeps pass 1's finished sound, locked in pass 2; it needs a pass 1 that ends at FINISHED_SIGMA or below.
     """
     if not 1 <= transition < total_steps:
         raise ValueError("Luna-H3-Sampler: transition must be at least 1 and below total_steps")
@@ -280,6 +282,9 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
     _check_sigmas(sigmas_high, "sigmas_high")
     if not 0.0 < float(sigmas_low[-1]) < 1.0:
         raise ValueError("Luna-H3-Sampler: pass 1 must stop above sigma 0 and below 1 (the transition is part-way)")
+    if audio_from_pass_1 and float(sigmas_low[-1]) > FINISHED_SIGMA:
+        raise ValueError("Luna-H3-Sampler: audio_from_pass_1 needs a pass 1 that finishes its sound: wire sigmas_low ending at "
+                         f"{FINISHED_SIGMA} or below (pass 1 stops at {float(sigmas_low[-1]):.4f}), or turn it off")
     noise_scale_high = float(getattr(ms_high, "noise_scale", 1.0))
     if noise_scale_high == 0.0:
         raise ValueError("Luna-H3-Sampler: high_res_model has noise_scale 0")
@@ -354,7 +359,10 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
         audio_x0 = [torch.where(m == 0, a, x) for x, a, m in zip(audio_x0, audio, masks[1:])]
 
     # Pass 2: the rest of the schedule at the high grid.
-    high_masks = masks if masks is not None else None
+    high_masks, kept = masks, [video] + audio
+    if audio_from_pass_1:  # all of it: what pass 1 kept (a song, a carried head) is in audio_x0 already, bit for bit
+        video_mask = masks[0] if masks is not None else torch.ones(video.shape, device=device)
+        high_masks, kept = [video_mask] + [torch.zeros(a.shape, device=device) for a in audio_x0], [video] + audio_x0
     high_in = [lifted] + audio_x0
     if sigma_k <= FINISHED_SIGMA:
         high_noise = comfy.sample.prepare_noise(_pack(high_in, nested), (noise_seed + 1) % (1 << 64), batch_index)
@@ -370,8 +378,8 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                  "none" if masks is None else "mean %.3f min %.3f" % (float(masks[0].mean()), float(masks[0].min())),
                  float(lifted.float().std()), float((out_streams[0].float() - lifted.float()).abs().mean()),
                  [round(float(s), 4) for s in sigmas_high])
-    if masks is not None:  # after the last cast, so a kept value is not rounded again
-        out_streams = _restore_exact(out_streams, [video] + audio, masks)
+    if high_masks is not None:  # after the last cast, so a kept value is not rounded again
+        out_streams = _restore_exact(out_streams, kept, high_masks)
     latent = latent_image.copy()
     latent["samples"] = _pack(out_streams, nested)
 

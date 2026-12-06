@@ -400,17 +400,24 @@ class LunaH3GuideClip(io.ComfyNode):
                 "For guide_mode add_guide_vlm: a CLIP whose tokenizer also shows the guide frames to the VLM (the "
                 "FL2VA pairing: keyframe latents plus keyframe images). Put it between the text encoder and the "
                 "reference node; the references keep their own items and numbers. In any other mode the CLIP "
-                "comes through unchanged."),
+                "comes through unchanged.\n\nIn a clip chain: Luna-H3-AssetLoader start_picture -> image, and the text encoder "
+                "sees the clip's start picture after the references, as the last <Picture>."),
             inputs=[
                 io.Clip.Input("clip"),
-                GuideType.Input("guide", tooltip="From Luna-H3-LoopScene."),
+                GuideType.Input("guide", optional=True, tooltip="From Luna-H3-LoopScene. Not needed in a clip chain."),
                 io.Int.Input("width", default=1920, min=32, max=16384, step=32,
                              tooltip="The generation canvas the guide frames are fitted to."),
                 io.Int.Input("height", default=1088, min=32, max=16384, step=32),
+                io.Image.Input("image", optional=True,
+                               tooltip="A start picture to show as well: Luna-H3-AssetLoader start_picture. Empty: none."),
             ],
             outputs=[io.Clip.Output(display_name="clip")],
         )
 
     @classmethod
-    def execute(cls, clip, guide, width, height):
-        return io.NodeOutput(vlm_clip(clip, guide, int(width), int(height)))
+    def execute(cls, clip, guide=None, width=1920, height=1088, image=None):
+        clip = vlm_clip(clip, guide, int(width), int(height))
+        if image is not None:
+            picture = {"mode": "add_guide_vlm", "keyframes": [{"images": image[:1]}]}
+            clip = vlm_clip(clip, picture, int(width), int(height))
+        return io.NodeOutput(clip)

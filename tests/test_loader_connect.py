@@ -59,7 +59,7 @@ class LoaderOutputTests(unittest.TestCase):
         self.assertEqual(Loader.RETURN_NAMES[:10], ("images", "width", "height", "asset_brief", "audio", "refs",
                                                     "timeline", "video", "frames", "overlap"))
         self.assertEqual(Loader.RETURN_NAMES[10:19], IMAGE_NAMES)   # all nine, always
-        self.assertEqual(Loader.RETURN_NAMES[19:], ("fps", "vocals"))   # appended after image_9
+        self.assertEqual(Loader.RETURN_NAMES[19:], ("fps", "vocals", "start_picture"))   # appended after image_9
         self.assertEqual(Loader.RETURN_TYPES[7:10], ("IMAGE", "INT", "INT"))
         self.assertEqual(len(Loader.RETURN_TYPES), len(Loader.RETURN_NAMES))
         self.assertEqual(len(Loader.OUTPUT_TOOLTIPS), len(Loader.RETURN_NAMES))
@@ -424,7 +424,7 @@ class LoaderChainTests(unittest.TestCase):
     """2026-11-03: the song start, the segment and the overlap are set on the Asset Loader's card."""
 
     CARD = {"file": "song.wav", "start": 0.0, "duration": 5.0, "fill": "silence", "position": "shot",
-            "song_start": 87.44, "shot": 2, "overlap": 22}
+            "song_start": 87.44, "shot": 2, "overlap": 22, "role": "lock"}
 
     def window(self, chain, card=None, song_start=None):
         seen = {}
@@ -445,13 +445,99 @@ class LoaderChainTests(unittest.TestCase):
             self.assertAlmostEqual(seen["start"], 87.44 + (1 + clip) * (124 - 22) / 24)
             self.assertAlmostEqual(seen["want"], 124 / 24)
 
-    def test_chain_needs_shot_mode_and_no_song_start(self):
-        with self.assertRaisesRegex(RuntimeError, "By shot number"):
-            self.window({"clip": 0}, card=dict(self.CARD, position="free"))
-        with self.assertRaisesRegex(RuntimeError, "By shot number"):
-            self.window({"clip": 0}, song_start=10.0)
-        with self.assertRaisesRegex(RuntimeError, "no song"):
-            Loader._song([], 5.0, None, None, {"clip": 0})
+    def test_a_free_card_moves_on_from_its_start(self):
+        free = dict(self.CARD, position="free", start=12.5, song_start=99.0, shot=7)
+        for clip in (0, 1, 2):
+            seen, info = self.window({"clip": clip}, card=free)
+            self.assertEqual(info["shot"], 1 + clip)
+            self.assertAlmostEqual(seen["start"], 12.5 + clip * (124 - 22) / 24)
+
+    def test_a_wired_song_start_places_the_song_of_a_chain(self):
+        seen, info = self.window({"clip": 3}, song_start=10.0)
+        self.assertEqual(seen["start"], 10.0)
+        self.assertTrue(info["start_wired"])
+
+    def test_a_reference_sound_does_not_move(self):
+        card = dict(self.CARD, role="ref", position="free", start=4.0)
+        seen, _ = self.window({"clip": 5, "clips": 900}, card=card)
+        self.assertEqual(seen["start"], 4.0)
+        # With the song locked in the chain the card is the song, whatever its role says.
+        seen, info = self.window({"clip": 2, "clips": 3, "song_locked": True}, card=card)
+        self.assertAlmostEqual(seen["start"], 4.0 + 2 * (124 - 22) / 24)
+
+    def test_a_chain_without_a_song(self):
+        self.assertEqual(Loader._song([], 5.0, None, None, {"clip": 2, "clips": 3}), (None, None, ""))
+
+    def test_a_song_too_short_for_the_chain_is_said_at_the_first_clip(self):
+        # 300 s of song from 87.44 s, shot 2 first: 50 windows of 4.25 s start inside it, so 49 clips.
+        self.window({"clip": 0, "clips": 49, "song_locked": True})
+        with self.assertRaisesRegex(RuntimeError, "too short for this chain"):
+            self.window({"clip": 0, "clips": 51, "song_locked": True})
+        self.window({"clip": 0, "clips": 51, "song_locked": False})   # H3's own sound: the song is not needed
+
+    def test_the_song_may_end_when_h3_makes_the_sound(self):
+        def past_the_end(path, start, want, fill, describe, **k):
+            raise RuntimeError(describe(20.0))
+
+        chain = {"clip": 9, "clips": 10, "song_locked": False}
+        with patch.object(AL, "_media_file", lambda f: "song.wav"), patch.object(AL, "load_audio_window", past_the_end):
+            self.assertEqual(Loader._song([dict(self.CARD)], 124 / 24, None, None, chain), (None, None, ""))
+            with self.assertRaisesRegex(RuntimeError, "lower clips on Luna-H3-Chain"):
+                Loader._song([dict(self.CARD)], 124 / 24, None, None, dict(chain, song_locked=True))
+
+    def test_a_fresh_clip_takes_the_song_from_the_end_of_the_clip_before(self):
+        # Clips 1, 2 (carries on), 3 (fresh), 4 (carries on): 124 frames each, 22 shared where a clip carries on.
+        for clip, joins, frame in ((0, 0, 0), (1, 1, 102), (2, 1, 226), (3, 2, 328)):
+            chain = {"clip": clip, "clips": 4, "joins": joins, "joins_total": 2, "fresh": clip in (0, 2),
+                     "song_locked": True}
+            _, info = self.window(dict(chain), card=dict(self.CARD, position="free", start=4.0))
+            self.assertAlmostEqual(info["start"], 4.0 + frame / 24, places=6)
+            self.assertEqual(info["overlap"], 0 if clip in (0, 2) else 22)
+        starts = Loader._clip_starts([{"file": "a", "start": 1.0, "position": "shot", "shot": 1}], 124 / 24,
+                                     chain={"clip": 3, "joins": 2})
+        self.assertAlmostEqual(starts[0], 1.0 + 328 / 24)
+        # 300 s of song from 4 s: 57 fresh clips of 5.17 s start inside it, and no more.
+        chain = {"clip": 0, "joins": 0, "joins_total": 0, "fresh": True, "song_locked": True}
+        card = dict(self.CARD, position="free", start=4.0)
+        self.window(dict(chain, clips=58), card=card)
+        with self.assertRaisesRegex(RuntimeError, "clip 59 of 59 would start"):
+            self.window(dict(chain, clips=59), card=card)
+
+    def test_clips_of_another_length_need_a_song_start(self):
+        chain = {"clip": 1, "clips": 2, "frames": 192, "joins": 1, "joins_total": 1, "song_locked": True}
+        with self.assertRaisesRegex(RuntimeError, "The shot is 124 frames, every clip of Luna-H3-Chain is 192"):
+            self.window(chain)
+        self.window(chain, song_start=10.0)
+        self.window(dict(chain, frames=124))
+
+    def test_the_start_picture_is_the_card_the_prompt_names(self):
+        media = {"pictures": [{}, {"role": "key", "at": 0}], "settings": {"overlap": 39}}
+        chain = {"clip": 1, "clips": 3, "picture": 2}
+        out = FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain=chain)
+        self.assertIs(out["start_picture"], out["image_2"])
+        self.assertIn("picture card 2", out["asset_brief"])
+        self.assertEqual(len(out["refs"]["images"]), 1, "a keyframe card is the start picture and no reference")
+        for other in ({"clip": 1, "clips": 3, "picture": 0}, dict(chain, reuse=True), None):
+            self.assertIsNone(FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain=other)["start_picture"])
+        with self.assertRaisesRegex(RuntimeError, "name picture 3, but there are 2 picture cards"):
+            FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain=dict(chain, picture=3))
+        with self.assertRaisesRegex(RuntimeError, "are 0 picture cards"):
+            FakeMedia().run({}, "", seconds=124 / 24, chain=chain)
+        with self.assertRaisesRegex(RuntimeError, "name picture 4"):   # at clip 1, hours before the clip that needs it
+            FakeMedia().run(media, "a.png\nb.png", seconds=124 / 24, chain={"clip": 0, "clips": 9, "picture_max": 4})
+
+    def test_another_failure_is_never_hidden(self):
+        def broken(*a, **k):
+            raise RuntimeError("cannot decode")
+
+        with patch.object(AL, "_media_file", lambda f: "song.wav"), patch.object(AL, "load_audio_window", broken):
+            with self.assertRaisesRegex(RuntimeError, "cannot decode"):
+                Loader._song([dict(self.CARD)], 124 / 24, None, None, {"clip": 0, "clips": 1, "song_locked": False})
+
+    def test_a_chain_without_a_song_loads_pictures_and_hands_on_the_overlap(self):
+        out = FakeMedia().run({"settings": {"overlap": 39}}, "a.png", seconds=124 / 24, chain={"clip": 1, "clips": 3})
+        self.assertIsNone(out["audio"])
+        self.assertEqual((out["overlap"], out["frames"]), (39, 124))
 
 
 # --- Build 2: one frame count, one shot rate, the overlap row, the vocal stem, the refs contract -------------------
@@ -502,7 +588,7 @@ class FakeMedia:
 
     @staticmethod
     def assert_declared(result):
-        assert len(result) == len(Loader.RETURN_NAMES) == len(Loader.RETURN_TYPES) == 21
+        assert len(result) == len(Loader.RETURN_NAMES) == len(Loader.RETURN_TYPES) == 22
 
 
 def target(name, **extra):
@@ -763,11 +849,11 @@ class SchemaTests(unittest.TestCase):
     def test_loader_outputs_and_inputs(self):
         # SPEC § 2: 10 fixed, then image_1..image_9 always, then fps and vocals; no saved slot moves.
         self.assertEqual(Loader.RETURN_NAMES, ("images", "width", "height", "asset_brief", "audio", "refs", "timeline",
-                                               "video", "frames", "overlap") + IMAGE_NAMES + ("fps", "vocals"))
+                                               "video", "frames", "overlap") + IMAGE_NAMES + ("fps", "vocals", "start_picture"))
         self.assertEqual(Loader.RETURN_TYPES, ("IMAGE", "INT", "INT", "STRING", "AUDIO", "LUNA_H3_REFS",
                                                "LUNA_TIMELINE", "IMAGE", "INT", "INT") + ("IMAGE",) * 9
-                         + ("FLOAT", "AUDIO"))
-        self.assertEqual(len(Loader.OUTPUT_TOOLTIPS), 21)
+                         + ("FLOAT", "AUDIO", "IMAGE"))
+        self.assertEqual(len(Loader.OUTPUT_TOOLTIPS), 22)
         t = Loader.INPUT_TYPES()
         self.assertEqual(list(t["required"]), ["image_paths", "image_count"])
         self.assertEqual(list(t["optional"]), ["asset_state", "media_state", "seconds", "shot", "width", "height",
