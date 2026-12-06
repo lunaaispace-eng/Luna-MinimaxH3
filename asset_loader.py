@@ -1,8 +1,19 @@
-"""Luna-H3-AssetLoader — one ordered set of reference images, many consumers.
+"""Luna-H3-AssetLoader — the film's assets, loaded once; each scene takes its own selection.
 
-Loads up to 9 images and hands them out three ways at once:
+The node holds any number of pictures, clips and sounds (the LIBRARY, asset_library.py): each card has an id, a display
+name and an @ name. Two kinds of run:
 
-  image_1 … image_N   each at its ORIGINAL size, in card order, for the native
+  without a scene   Every card plays its own role and is sent, so H3's own sockets are the ceiling: at most 9 reference
+                    pictures, 3 clips and 3 sounds, said at run time when there are more (_ceiling).
+  with a scene      Luna-H3-ShotList's row ("luna.scene-row/v1") comes on `chain`: which assets of the library this scene
+                    takes, each with its own role (reference, opening, ending, timed guide, master, vocals) and, for a
+                    guide, its VISIBLE frame (asset_library). Only those are checked, opened and decoded (_run_scene). The
+                    master starts at the row's own absolute frame; `refs` holds the references only; start_picture and
+                    end_picture are the opening and the ending; the timeline holds the timed guides only (version 3).
+
+A run loads the references and hands them out three ways at once:
+
+  image_1 … image_N   each at its ORIGINAL size, in card order (a scene: in its own order), for the native
                       MiniMax H3 sockets (ref_image_0 … ref_image_8, or slots
                       1 and 2 as first_frame / last_frame in FL2VA)
   images              one conformed IMAGE batch, for prompt writers that only
@@ -51,9 +62,9 @@ song, the vocal stem and the clip cards by shot number all use that count. The
 overlap is one node setting (`settings.overlap`; an old save takes sound card 1's).
 
 Outputs (SPEC § 2): the ten fixed outputs at slots 0-9, image_1..image_9 at 10-18 whatever
-the number of picture cards, then `fps` (19) and `vocals` (20). The frontend sends each
-link's own slot number with the prompt and ComfyUI reads that index of the returned tuple,
-so the node always has all 21 and image_count only labels the image sockets past it.
+the number of picture cards, then `fps` (19), `vocals` (20), `start_picture` (21) and `end_picture` (22). The frontend
+sends each link's own slot number with the prompt and ComfyUI reads that index of the returned tuple,
+so the node always has all 23 and image_count only labels the image sockets past it.
 Workflows saved before this order are migrated in the frontend before the graph is
 configured (web/luna_asset_loader.js, migrateWorkflowJSON): the older fixed outputs go in
 before image_1 as before, then the slots a save lacks are appended, so no saved link moves.
@@ -76,6 +87,7 @@ and the key ignored.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -88,7 +100,7 @@ from PIL import Image, ImageOps
 import folder_paths
 import node_helpers
 
-from . import luna_units
+from . import asset_library, luna_units
 from .asset_images import apply_state, conform, to_rgb
 from .asset_timeline import (ROW, check_placements, h3_tags, naming_cards, normalize_sound_role, shot_frames,
                              target_fps, target_grid, thinning_error)
@@ -129,6 +141,17 @@ def _describe_ar(w: int, h: int) -> str:
     return f"{w}x{h} ({ratio:.2f}:1, nearest standard {nearest}, {orient})"
 
 
+@contextlib.contextmanager
+def _scene_error(where, who=""):
+    """An error while a scene's asset is loaded, said with the scene (and the asset)."""
+    try:
+        yield
+    except (RuntimeError, OSError, ValueError) as e:
+        if isinstance(e, torch.OutOfMemoryError) or where in str(e):
+            raise
+        raise RuntimeError(f"[{WHO}] {where}{': ' + who if who else ''}: {str(e).removeprefix(f'[{WHO}] ')}") from e
+
+
 def _split_paths(raw: str) -> list[str]:
     """One entry per line. The card UI will write this same field later."""
     out: list[str] = []
@@ -137,6 +160,25 @@ def _split_paths(raw: str) -> list[str]:
         if line:
             out.append(line)
     return out
+
+
+def _picture_exists(path: str) -> bool:
+    """Is this picture line a real file in ComfyUI's folders? (_load refuses the same way, once it is asked.)"""
+    resolved = folder_paths.get_annotated_filepath(path)
+    return bool(resolved) and os.path.isfile(resolved)
+
+
+def _ceiling(paths: list, media: dict) -> None:
+    """A run without a scene sends every card to H3, so H3's own sockets are the ceiling. The node itself holds any number
+    of cards: a scene (Luna-H3-ShotList on `chain`) takes only the ones it names."""
+    over = [f"{n} {what} (at most {most})" for n, what, most in
+            ((len(paths), "pictures", MAX_IMAGES), (len(media["video"]), "clips", MAX_VIDEOS),
+             (len(media["audio"]), "sounds", MAX_SOUNDS)) if n > most]
+    if over:
+        raise RuntimeError(f"[{WHO}] MiniMax H3 takes at most {MAX_IMAGES} reference pictures, {MAX_VIDEOS} clips and "
+                           f"{MAX_SOUNDS} sounds in one render, but this node holds " + ", ".join(over) + ". Wire "
+                           f"Luna-H3-ShotList's chain to this node's chain input and choose the assets of each scene, or "
+                           f"take the extra cards off the node.")
 
 
 def _load(path: str, st: dict | None = None) -> tuple[torch.Tensor, tuple[int, int], str | None]:
@@ -198,16 +240,21 @@ def _overlap_setting(data: dict, settings_raw: dict) -> tuple[int, str]:
 
 
 def _parse_media(raw: str) -> dict:
-    """media_state JSON -> {"audio": [card, ...]}. A card: file, start, duration
-    (seconds, kept for old saves; the window is the shot length), fill ("silence" | "loop"); sound card 1 also
-    `vocals` (the vocal stem's file, "" = none)."""
+    """media_state JSON -> {"audio": [card, ...], "video": [...], "pictures": [...], "raw": the parsed JSON, ...}.
+
+    Every card is read, however many there are: the ceiling (9 pictures, 3 clips, 3 sounds) is checked by the run
+    (_ceiling), because a scene takes only what it names. A sound card: file, start, duration (seconds, kept for old
+    saves; the window is the shot length), fill ("silence" | "loop"), `vocals` (the vocal stem's file, "" = none) on
+    every card, though only sound card 1's belongs to a run without a scene."""
     try:
         data = json.loads(raw or "{}")
     except (TypeError, ValueError):
         raise RuntimeError("[Luna-H3-AssetLoader] media_state is not valid JSON. "
                            "Clear the sound cards and add them again.")
+    if not isinstance(data, dict):
+        data = {}
     cards = []
-    for c in (data.get("audio") or [])[:MAX_SOUNDS]:
+    for c in data.get("audio") or []:
         if not isinstance(c, dict) or not c.get("file"):
             continue
         # Sound 1 is the song and drives the shot unless told otherwise; later
@@ -227,11 +274,10 @@ def _parse_media(raw: str) -> dict:
             "shot": max(1, int(c.get("shot") or 1)),
             # Kept for old saves only: the node's overlap is `settings.overlap` (_overlap_setting).
             "overlap": max(0, int(c.get("overlap") if c.get("overlap") is not None else DEFAULT_OVERLAP)),
-            # The vocal stem rides sound card 1 only: the same window as the song.
-            "vocals": str(c.get("vocals") or "") if not cards else "",
+            "vocals": str(c.get("vocals") or ""),
         })
     clips = []
-    for c in (data.get("video") or [])[:MAX_VIDEOS]:
+    for c in data.get("video") or []:
         if not isinstance(c, dict) or not c.get("file"):
             continue
         fps = c.get("fps", "target")
@@ -256,7 +302,7 @@ def _parse_media(raw: str) -> dict:
         })
     # Picture roles, in card order (index-aligned with image_paths). Missing = reference.
     pics = []
-    for p in (data.get("pictures") or [])[:MAX_IMAGES]:
+    for p in data.get("pictures") or []:
         p = p if isinstance(p, dict) else {}
         pics.append({"role": "key" if p.get("role") == "key" else "ref", "at": max(0, int(p.get("at") or 0))})
     shot = data.get("shot") if isinstance(data.get("shot"), dict) else {}
@@ -270,7 +316,7 @@ def _parse_media(raw: str) -> dict:
     }
     return {"audio": cards, "video": clips, "pictures": pics,
             "shot_frames": max(1, int(shot.get("frames") or 124)), "settings": settings,
-            "warnings": [overlap_warning] if overlap_warning else []}
+            "warnings": [overlap_warning] if overlap_warning else [], "raw": data}
 
 
 def _clock(t: float) -> str:
@@ -326,23 +372,30 @@ def _parse_state(raw: str, count: int) -> list[dict]:
 
 class LunaAssetLoader:
     DESCRIPTION = (
-        "Load up to 9 ordered reference images and a song through one node. Numbered "
-        "outputs keep each image at its original size for the MiniMax H3 reference sockets; "
-        "the `images` batch feeds prompt writers. The reference cards, in card order, are <Picture 1>, "
-        "<Picture 2>, and so on (a keyframe card is not counted). In the prompt, point at a card by its @ name, "
-        "its card number: @image2, @video1, @audio2. Each card shows its @ name and the tag H3 receives, and "
-        "asset_brief states that mapping in its @ names line so nothing has to guess it.\n\n"
+        "The film's assets in one node: any number of pictures, clips and sounds, each with an id, a name and an @ name "
+        "(@image12, @video2, @audio1). Alone, the node is one render: its cards play their own roles, at most 9 reference "
+        "pictures, 3 clips and 3 sounds (more stops the run and says so). With Luna-H3-ShotList on `chain` each scene takes "
+        "its own selection from the library, with its own role for each asset (reference, opening, ending, timed guide, "
+        "master, vocals), so the same picture can be a reference in one scene and the opening of the next.\n\n"
+        "Numbered outputs keep each reference picture at its original size for the MiniMax H3 reference sockets; the `images` "
+        "batch feeds prompt writers. The references, in order, are <Picture 1>, <Picture 2>, and so on (a keyframe card or "
+        "a scene's opening, ending and guides are not counted). In the prompt, point at an asset by its @ name; each card "
+        "shows its @ name and the tag H3 receives, and asset_brief states that mapping in its @ names line so nothing has "
+        "to guess it.\n\n"
         "Upload a sound file and it becomes a sound card. Select it to see the whole song: "
         "drag the window to choose the part the shot uses, or type its Start. The window is always the "
         "shot length: wire `seconds` (for example from Luna-H3-Canvas) and the shot follows it; unwired, "
-        "the shot length set on the node is used. `audio` delivers exactly that window; sound card 1 may "
-        "also carry a vocal stem, cut to the same window.\n\n"
+        "the shot length set on the node (or the scene's) is used. `audio` delivers exactly that window; a song may "
+        "also carry a vocal stem, cut to the same window. In a scene the master and the stem start at the scene's own "
+        "place in the whole song.\n\n"
         "`frames` is the shot length rounded UP onto the Target's grid (H3 17k+5, LTX 8k+1); past 362 "
         "frames on H3 the brief warns and nothing is cut. The Overlap row on the node sets how many frames "
-        "each shot shares with the one before, for the song, the vocal stem and the clip cards by shot number.\n\n"
-        "`video` is the frames of the first clip card and `frames` the shot length in frames, for "
+        "each shot shares with the one before, for the song, the vocal stem and the clip cards by shot number "
+        "(in a scene the row's own overlap is used).\n\n"
+        "`video` is the frames of the first clip taken and `frames` the shot length in frames, for "
         "Luna-LLMPrompt. Wire the canvas width and height and they pass straight through; unwired, "
-        "picture 1's size is given. An empty loader runs and delivers nothing."
+        "the first reference picture's size is given. `start_picture` and `end_picture` are a scene's opening and ending "
+        "pictures. An empty loader, or a scene without assets, runs and delivers nothing."
     )
     CATEGORY = "Luna-MinimaxH3"
     FUNCTION = "load"
@@ -350,7 +403,7 @@ class LunaAssetLoader:
     # ComfyUI maps outputs to the returned tuple by INDEX, and the frontend sends each link's own slot number, so
     # every output keeps its index for good: the ten fixed outputs (audio/refs/timeline v3, video/frames v4,
     # overlap v5, moved up for old saves by the frontend migration), image_1..image_9 always all nine, then the
-    # outputs appended after them (TAIL_OUTPUTS: fps, vocals).
+    # outputs appended after them (TAIL_OUTPUTS: fps, vocals, start_picture, end_picture).
     # Appended after image_9 (SPEC § 2): every run makes them (_run), every node has their sockets.
     TAIL_OUTPUTS = {
         "fps": ("FLOAT", "The frame rate of the clips, as FLOAT: clip card V1's delivered rate (its own fps choice, "
@@ -360,6 +413,15 @@ class LunaAssetLoader:
         "vocals": ("AUDIO", "Sound card 1's vocal stem, cut to exactly the song's window (same start, length and "
                             "fill): the stem for H3's lip-sync lock (MiniMaxH3AddGuide's audio, or the loop's lock "
                             "audio), while `audio` stays the full mix. Empty when the card has no vocal stem."),
+        "start_picture": ("IMAGE", "The picture this clip starts on. In a scene run (Luna-H3-ShotList on chain) it is the "
+                                   "scene's opening picture, at its card's own resize rule; without a scene, the picture card "
+                                   "the prompt names on Luna-H3-Chain (--- picture 2 is card 2), at its original size (set "
+                                   "that card to keyframe when it is not a reference as well). For Luna-H3-ChainContinue's "
+                                   "first_image and Luna-H3-GuideClip's image. Empty on a clip without one, on a clip "
+                                   "Luna-H3-Chain takes from disk and without a chain."),
+        "end_picture": ("IMAGE", "The picture this scene ends on: the scene's ending picture (Luna-H3-ShotList on chain), at "
+                                 "its card's own resize rule. Never one of the references. For MiniMaxH3ImageToVideo's last_frame. "
+                                 "Empty without an ending and in a run without a scene."),
     }
     RETURN_TYPES = (("IMAGE", "INT", "INT", "STRING", "AUDIO", "LUNA_H3_REFS", "LUNA_TIMELINE", "IMAGE", "INT", "INT")
                     + ("IMAGE",) * MAX_IMAGES + tuple(t for t, _ in TAIL_OUTPUTS.values()))
@@ -368,17 +430,20 @@ class LunaAssetLoader:
     # ComfyUI shows these when you hover an output socket, and the ⓘ panel lists
     # them too — one definition, both places, so they cannot disagree.
     OUTPUT_TOOLTIPS = (
-        "Every loaded picture as ONE IMAGE batch at image 1's size, each fitted whole with "
-        "black bars (never stretched), because a batch cannot hold mixed dimensions. For prompt writers "
+        "Every reference picture as ONE IMAGE batch at the first one's size, each fitted whole with "
+        "black bars (never stretched), because a batch cannot hold mixed dimensions. In a scene run these are the scene's "
+        "reference pictures; the opening, the ending and the guides are not in it. For prompt writers "
         "(Luna Agent Chat, LLM Prompt) which flatten it to individual JPEGs anyway. Empty when only "
         "clips or sounds are loaded.",
         "The width to generate at. With the width AND height inputs wired (the canvas size) it is "
-        "that width, so the loader and the canvas never disagree; unwired it is image 1's width AFTER "
-        "its resize; with no pictures either, 0.",
-        "The height to generate at. Same rule as width: the wired canvas height, else image 1's height "
-        "AFTER its resize, else 0.",
-        "A one-line inventory — '<Picture 1> = 1920x1056 (20:11, landscape); ...' — with the tag H3 "
-        "receives for each reference; a warning when picture cards 1 and 2 differ in aspect ratio, which "
+        "that width, so the loader and the canvas never disagree; unwired it is the first reference picture's width AFTER "
+        "its resize (a scene without one: the opening's); with no pictures either, 0.",
+        "The height to generate at. Same rule as width: the wired canvas height, else the first reference picture's "
+        "height AFTER its resize, else 0.",
+        "A one-line inventory — '<Picture 1> = 1920x1056 (20:11, landscape); ...' (in a scene run the picture's name "
+        "comes first: '<Picture 1> = station, 1344x768 ...') — with the tag H3 "
+        "receives for each reference; a warning when picture cards 1 and 2 differ in aspect ratio (in a scene: the "
+        "opening and the ending), which "
         "FL2VA silently fixes by stretching the first frame and cropping the last; the @ names line "
         "('@ names: @image1 = not sent; @image2 = <Picture 1>; ...': each card's @imageN, @videoN, @audioN "
         "and the tag it becomes, 'not sent' when it sits on the shot); then the song and the vocal stem with "
@@ -386,20 +451,32 @@ class LunaAssetLoader:
         "shot, an overlap off the list). luna_naming.inventory writes it, the same text Luna-H3-RefsOut writes. "
         "For Luna-LLMPrompt's or Luna-LLMPromptAPI's asset_brief, so the writer knows which reference is which "
         "and what each @ name means. With Luna-H3-RefsOut in the graph, wire its asset_brief instead.",
-        "The song window from sound card 1, the full mix: exactly the shot length (frames / the shot's frame "
-        "rate), from the card's Start or its shot number. For Luna-SaveVideo's audio, so the finished video has "
-        "the same sound, and for a ref_audio socket of MiniMaxH3ReferenceToVideo (H3's reference sound).",
-        "Every reference on one wire, in the order H3 numbers them (keyframes, guide clips and the locked "
-        "song are not in it): `images` with their `roles` (one word each, 'reference'), `videos`, "
-        "`video_audios`, `audios`, the song window (`song`) and its vocal stem (`vocals`, or None), "
-        "`keyframes` (the key pictures: card, frame, picture), the brief, `items` and `naming`, the @ names "
-        "map (each card's @imageN, @videoN, @audioN to the tag H3 receives), `width` and `height`. "
+        "The song window, the full mix: exactly the shot length (frames / the shot's frame "
+        "rate), from sound card 1's Start or its shot number; in a scene run, of the scene's master, from the scene's "
+        "own place in it. Empty without one. For Luna-SaveVideo's audio, so the finished video has "
+        "the same sound; without a scene also for a ref_audio socket of MiniMaxH3ReferenceToVideo (H3's reference "
+        "sound). What H3 is locked to is Luna-H3-RefsOut's song_lock: in a scene whose sound is H3's own or silent this is "
+        "the mix of the finished film only.",
+        "Every reference on one wire, in the order H3 numbers them (keyframes, guide clips, the locked "
+        "song, and in a scene the opening and the ending are not in it): `images` with their `roles` (one word each, "
+        "'reference'), `videos`, "
+        "`video_audios`, `audios`, the song window (`song`) and its vocal stem (`vocals`, or None), `song_source` (which "
+        "sound card gives the song: asset_id, alias, name, file, vocals; None without one), "
+        "`keyframes` (the timed pictures: card, frame, picture; in a scene also asset_id, alias and `space`: the frame is "
+        "visible), the brief, `items` and `naming`, the @ names "
+        "map (each asset's @imageN, @videoN, @audioN to the tag H3 receives), `width` and `height`, and in a scene "
+        "`scene` (scene_id, scene), `sound` (external, native, silent) and `delivery`: a master that is only for the "
+        "finished film, because the scene's sound is H3's own or silent (`song` and `vocals` are then None). "
         "For Luna-H3-RefsOut's refs, which splits it into the ref_image, ref_video, ref_video_audio and "
         "ref_audio sockets and rebuilds the @ names line for its switches; or Luna-LLMPrompt's or "
         "Luna-LLMPromptAPI's refs.",
         "What sits on the shot timeline and where, in frames at the shot's rate (its `fps`): keyframe "
-        "pictures, guide clips and guide or locked sounds (the song's lock also carries the vocal stem).",
-        "The frames of clip card V1 (whatever its role), decoded as the card says. For Luna-LLMPrompt's "
+        "pictures, guide clips and guide or locked sounds (the song's lock also carries the vocal stem). In a scene run "
+        "(version 3) only the timed guides are on it, each with its asset_id, @ name, name and card, at the scene's "
+        "VISIBLE frame (`space` is 'visible'; its render frame is `visible_start` later, which Luna-H3-GuideApply adds); "
+        "the song is not an item, it starts at render frame 0.",
+        "The frames of the first clip taken (clip card V1 without a scene, whatever its role; in a scene the first clip "
+        "it selects), decoded as the card says. For Luna-LLMPrompt's "
         "video input. Empty when no clip is loaded.",
         "The shot length in frames, one count for the whole node: the seconds input at the shot's rate "
         "(H3 24, LTX 25, General clip 1's) when wired, else the length set on the node, rounded UP onto the "
@@ -407,13 +484,14 @@ class LunaAssetLoader:
         "For MiniMaxH3ReferenceToVideo's length and Luna-LLMPrompt's frames.",
         "The node's overlap, in frames (the Overlap row: 22, 39, 90, 141, 192; a saved value off the list snaps "
         "to the nearest with a warning): how many frames each shot shares with the one before, for the song, "
-        "the vocal stem and the clip cards by shot number, with or without a song. For Luna-H3-ChainContinue's, "
+        "the vocal stem and the clip cards by shot number, with or without a song. In a scene run the row's "
+        "own overlap (0: a new scene). For Luna-H3-ChainContinue's, "
         "Luna-H3-ChainRemember's and Luna-H3-ChainJoin's overlap.",
     ) + tuple(
-        f"Picture {i + 1} at its ORIGINAL size (only the batch is conformed), "
-        f"in card order. Wire to the MiniMax H3 ref_image_{i} socket — or in FL2VA, "
+        f"Reference picture {i + 1} at its ORIGINAL size (only the batch is conformed), "
+        f"in card order (a scene run: in the scene's order). Wire to the MiniMax H3 ref_image_{i} socket — or in FL2VA, "
         f"{'first_frame' if i == 0 else 'last_frame' if i == 1 else f'reference {i + 1}'}. "
-        f"Empty when fewer than {i + 1} images are loaded."
+        f"Empty when fewer than {i + 1} reference pictures are loaded."
         for i in range(MAX_IMAGES)
     ) + tuple(tip for _, tip in TAIL_OUTPUTS.values())
 
@@ -423,11 +501,11 @@ class LunaAssetLoader:
             "required": {
                 "image_paths": ("STRING", {
                     "multiline": True, "default": "",
-                    "tooltip": "One image file name per line, from ComfyUI's input folder. Order is everything: line 1 is picture card 1 (@image1), line 2 card 2 (@image2), and so on; the reference cards among them are <Picture 1>, <Picture 2> … in that order (a keyframe card is not counted). In FL2VA the first two lines are the first and last frame.",
+                    "tooltip": "One image file name per line, from ComfyUI's input folder, any number: the film's pictures. Order is the card order: line 1 is picture card 1 (@image1 unless a card has its own @ name), line 2 card 2, and so on. Without Luna-H3-ShotList on chain every card is sent, so at most 9, and the reference cards among them are <Picture 1>, <Picture 2> … in that order (a keyframe card is not counted); with a scene on chain only the pictures the scene names are loaded, each in its scene role. In FL2VA the first two pictures are the first and last frame.",
                 }),
                 "image_count": ("INT", {
                     "default": 2, "min": 1, "max": MAX_IMAGES,
-                    "tooltip": "How many picture cards the node expects. All nine image sockets (image_1 to image_9) are always there, so no saved wire ever moves; the sockets past this number are labelled (spare). Set it with the Image slots stepper at the top left of the node (click the number to type one); it also follows the cards: uploading, removing or typing a file name sets it. Sockets beyond the number of loaded images stay empty.",
+                    "tooltip": "How many reference sockets are in use, 1 to 9. All nine image sockets (image_1 to image_9) are always there, so no saved wire ever moves; the sockets past this number are labelled (spare). Set it with the Image slots stepper at the top left of the node (click the number to type one); it follows the cards up to 9: uploading, removing or typing a file name sets it. Sockets beyond the number of reference pictures stay empty; the node may hold more pictures than that.",
                 }),
             },
             "optional": {
@@ -439,15 +517,15 @@ class LunaAssetLoader:
                 # position, and a widget appended at the end shifts nothing.
                 "media_state": ("STRING", {
                     "default": "",
-                    "tooltip": "The cards and the node settings, as JSON, written by the card UI: {\"audio\": [{\"file\": \"song.mp3\", \"vocals\": \"song_vocals.wav\", \"start\": 42.5, \"fill\": \"silence\"}], \"settings\": {\"overlap\": 22}}. start is seconds; the window is the shot length; vocals (sound card 1 only) is the vocal stem, cut to the same window; fill is what happens when the window runs past the end (silence or loop); settings.overlap is the node's Overlap row (an old save without it takes sound card 1's overlap).",
+                    "tooltip": "The cards and the node settings, as JSON, written by the card UI: {\"audio\": [{\"id\": \"audio-1\", \"name\": \"master\", \"alias\": \"@audio1\", \"file\": \"song.mp3\", \"vocals\": \"song_vocals.wav\", \"start\": 42.5, \"fill\": \"silence\"}], \"pictures\": [{\"id\": \"image-1\", \"file\": \"a.png\"}], \"settings\": {\"overlap\": 22}}. Each card keeps its id (what a scene's asset list names), its display name and its @ name. start is seconds; the window is the shot length; vocals is the vocal stem of a sound (any sound card in a scene run, sound card 1 only without one), cut to the same window; fill is what happens when the window runs past the end (silence or loop); settings.overlap is the node's Overlap row (an old save without it takes sound card 1's overlap).",
                 }),
                 "seconds": ("FLOAT", {
                     "forceInput": True,
-                    "tooltip": "The shot length in seconds, from Luna-H3-Canvas's seconds. Wired, it becomes `frames` at the shot's rate, rounded UP onto the Target's grid (5.0 s is 124 on H3; past 362 a warning, no cut), and the song window, the vocal stem and the clip cards by shot number follow it. Unwired, the shot length set on the node is used.",
+                    "tooltip": "The shot length in seconds, from Luna-H3-Canvas's seconds. Wired, it becomes `frames` at the shot's rate, rounded UP onto the Target's grid (5.0 s is 124 on H3; past 362 a warning, no cut), and the song window, the vocal stem and the clip cards by shot number follow it. Unwired, the scene's own seconds (Luna-H3-ShotList on chain) or else the shot length set on the node is used. In a scene run, seconds that make another frame count than the scene's stop the run.",
                 }),
                 "shot": ("INT", {
                     "forceInput": True,
-                    "tooltip": "Which shot of the song this run makes, counting from 1. Only used when the sound card's Position is 'By shot number': shot n starts where shot n-1 started plus the shot length minus the overlap. Unwired, the shot number on the sound card is used.",
+                    "tooltip": "Which shot of the song this run makes, counting from 1. Only used when the sound card's Position is 'By shot number': shot n starts where shot n-1 started plus the shot length minus the overlap. Unwired, the shot number on the sound card is used. Not used in a scene run: a scene's song starts where the scene says.",
                 }),
                 "width": ("INT", {
                     "forceInput": True,
@@ -460,10 +538,10 @@ class LunaAssetLoader:
                 # Added LAST, like every input since media_state: nothing saved shifts.
                 "song_start": ("FLOAT", {
                     "forceInput": True,
-                    "tooltip": "Where in the song this shot starts, in seconds — from Luna-H3-ShotList, for scenes of different lengths. Wired, it wins over the sound card's Start and over 'By shot number'; the window's length still comes from seconds (or the card).",
+                    "tooltip": "Where in the song this shot starts, in seconds — from Luna-H3-ShotList, for scenes of different lengths. Wired, it wins over the sound card's Start and over 'By shot number'; the window's length still comes from seconds (or the card). In a scene run the row on chain already says where the master starts; a wired song_start must agree with it, else the run stops and names the scene.",
                 }),
                 "chain": ("LUNA_H3_CHAIN", {
-                    "tooltip": "From Luna-H3-Chain: which clip of the chain this run makes. The sound card must be on 'By shot number'; its Start and Shot and the node's Overlap row stay yours, and clip k plays segment Shot + k - 1. Clip cards on 'By shot number' move the same way; a free clip card stays where it is. Wire this loader's overlap output to Luna-H3-ChainContinue, -ChainRemember and -ChainJoin.",
+                    "tooltip": "From Luna-H3-ShotList (chain) or Luna-H3-Chain. Luna-H3-ShotList's row makes a scene run: it names the assets of the library this scene takes, the role of each, the render length, the overlap, and where the master starts; the loader uses those numbers as they are and never moves the song or a clip card by clip number. From Luna-H3-Chain it says which clip of the chain this run makes. Without a scene, with a song on sound card 1 its window moves on with every clip: from the card's Shot on 'By shot number', from its Start when it is free; the node's Overlap row stays yours. A song too short for the chain is said at the first clip. Without a song nothing is needed. A wired song_start places the song instead. Clip cards on 'By shot number' move the same way; a free clip card stays where it is. Wire this loader's overlap output to Luna-H3-ChainContinue, -ChainRemember and -ChainJoin.",
                 }),
             },
         }
@@ -472,13 +550,19 @@ class LunaAssetLoader:
     def IS_CHANGED(cls, image_paths, image_count, asset_state="", media_state="", **kwargs):
         # Hash the file contents, not just the names: re-uploading a changed
         # picture under the same name must re-run the graph. Songs are big, so
-        # they are keyed on size and modification time instead.
+        # they are keyed on size and modification time instead; so are the pictures of a big library (more than
+        # MAX_IMAGES), of which a scene run takes a few.
         m = hashlib.sha256()
         m.update(f"{image_count}|{asset_state}|{media_state}".encode("utf-8"))
-        for p in _split_paths(image_paths):
+        paths = _split_paths(image_paths)
+        for p in paths:
             resolved = folder_paths.get_annotated_filepath(p)
             m.update(p.encode("utf-8"))
             if resolved and os.path.isfile(resolved):
+                if len(paths) > MAX_IMAGES:
+                    st = os.stat(resolved)
+                    m.update(f"|{st.st_size}|{st.st_mtime_ns}".encode("utf-8"))
+                    continue
                 with open(resolved, "rb") as fh:
                     m.update(fh.read())
         try:
@@ -490,16 +574,14 @@ class LunaAssetLoader:
         for name in files:
             resolved = folder_paths.get_annotated_filepath(name)
             if resolved and os.path.isfile(resolved):
-                s = os.stat(resolved)
-                m.update(f"{name}|{s.st_size}|{s.st_mtime_ns}".encode("utf-8"))
+                st = os.stat(resolved)
+                m.update(f"{name}|{st.st_size}|{st.st_mtime_ns}".encode("utf-8"))
         return m.hexdigest()
 
     @classmethod
     def VALIDATE_INPUTS(cls, image_paths, image_count, **kwargs):
-        paths = _split_paths(image_paths)
-        if len(paths) > MAX_IMAGES:
-            return (f"MiniMax H3 takes at most {MAX_IMAGES} reference images, "
-                    f"but {len(paths)} lines are listed.")
+        # No ceiling here: the node holds any number of cards, and a run without a scene checks H3's own limits itself
+        # (_ceiling), once it knows whether a scene is on the chain.
         return True
 
     def load(self, image_paths, image_count, asset_state="", media_state="", seconds=None, shot=None,
@@ -511,9 +593,17 @@ class LunaAssetLoader:
     def _run(self, image_paths, image_count, asset_state="", media_state="", seconds=None, shot=None,
              width=None, height=None, song_start=None, chain=None):
         """One run -> (ui, {output name: value}). Every output is made here, fps and vocals included,
-        so `load` only picks the declared sockets out by name."""
+        so `load` only picks the declared sockets out by name. Luna-H3-ShotList's row on `chain` is a scene run
+        (_run_scene); without one every card plays its own role."""
         paths = _split_paths(image_paths)
         media = _parse_media(media_state)
+        try:
+            row = asset_library.scene_of(chain)
+        except ValueError as e:
+            raise RuntimeError(f"[{WHO}] {e}") from None
+        if row is not None:
+            return self._run_scene(row, paths, media, asset_state, seconds, width, height, song_start)
+        _ceiling(paths, media)
         cards, clips, settings = media["audio"], media["video"], media["settings"]
         target, overlap = settings["target"], settings["overlap"]
         grid = target_grid(target)
@@ -536,15 +626,17 @@ class LunaAssetLoader:
             for line in extra:
                 print(f"[{WHO}] {line}")
             brief = " ".join(["Nothing loaded."] + extra)
+            self._start_picture(chain, [])
             refs = {"images": [], "roles": [], "videos": [], "video_audios": [], "audios": [], "width": 0,
-                    "height": 0, "brief": brief, "song": None, "vocals": None, "keyframes": [],
+                    "height": 0, "brief": brief, "song": None, "vocals": None, "song_source": None, "keyframes": [],
                     "items": {"images": [], "videos": [], "video_audios": [], "audios": [], "song": "",
                               "vocals": "", "extra": extra},
                     "naming": make_naming(ROW)}
             timeline = {"version": 2, "fps": rate, "frames": shot_len, "items": []}
             outs = {"images": None, "width": canvas[0] if canvas else 0, "height": canvas[1] if canvas else 0,
                     "asset_brief": brief, "audio": None, "refs": refs, "timeline": timeline, "video": None,
-                    "frames": shot_len, "overlap": overlap, "fps": rate, "vocals": None}
+                    "frames": shot_len, "overlap": overlap, "fps": rate, "vocals": None, "start_picture": None,
+                    "end_picture": None}
             outs.update({f"image_{i + 1}": None for i in range(MAX_IMAGES)})
             return {"luna_asset_audio": []}, outs
 
@@ -564,6 +656,7 @@ class LunaAssetLoader:
             originals = [o for _, o, _ in loaded]
             notes = [n for _, _, n in loaded]
             dims = [(int(f.shape[2]), int(f.shape[1])) for f in frames]  # (w, h) as delivered
+        start_picture = self._start_picture(chain, frames)
         # A clip at another rate than the shot's: on H3 and LTX it does not fit the shot. Nothing is resampled
         # that the card did not ask for; the brief says so.
         for k, (c, d) in enumerate(zip(clips, decoded), 1):
@@ -577,8 +670,9 @@ class LunaAssetLoader:
                         "ltx": "; LTX plays it at 25 fps, so it does not fit the shot."}.get(target, ".")))
 
         # --- roles, tags, placements --------------------------------------------
-        pic = [media["pictures"][i] if i < len(media["pictures"]) else {"role": "ref", "at": 0}
-               for i in range(len(paths))]
+        pic = [{"role": "key" if c.get("role") == "key" else "ref", "at": max(0, int(c.get("at") or 0))}
+               for c in asset_library.picture_cards(paths, media["raw"].get("pictures"))]
+        library = asset_library.entries(paths, media["raw"])
         pic_roles = [p["role"] for p in pic]
         clip_cards = [{"role": c["role"], "sound": d["sound"] is not None} for c, d in zip(clips, decoded)]
         tags = h3_tags(pic_roles, clip_cards, [c["role"] for c in cards])
@@ -588,6 +682,15 @@ class LunaAssetLoader:
         naming = make_naming(ROW, *naming_cards(
             pic_roles, clip_cards,
             [c["role"] if c["role"] != "ref" or extra_sounds.get(j) else "off" for j, c in enumerate(cards)]))
+        if any(e["alias"] != f"@{e['kind']}{e['card']}" for e in library):
+            # Cards with @ numbers of their own (given while Luna-H3-ShotList was wired): the name on the card is the name
+            # in every run. No save from before them has any.
+            by = {kind: [e["alias"] for e in library if e["kind"] == kind] for kind in asset_library.KINDS}
+            sent = {"pictures": [by["image"][i] for i, r in enumerate(pic_roles) if r == "ref"],
+                    "clips": [{"alias": by["video"][k], "sound": c["sound"]} for k, c in enumerate(clip_cards) if c["role"] == "ref"],
+                    "sounds": [by["audio"][j] for j, c in enumerate(cards) if c["role"] == "ref" and extra_sounds.get(j)]}
+            on = set(sent["pictures"]) | {c["alias"] for c in sent["clips"]} | set(sent["sounds"])
+            naming = asset_library.scene_naming(dict(sent, placed=[e["alias"] for e in library if e["alias"] not in on]))
         placed = [(f"Picture card {i + 1}", p["at"], 1) for i, p in enumerate(pic) if p["role"] == "key"]
         placed += [(f"Clip V{k + 1} ({c['file']})", c["at"], int(d["batch"].shape[0]))
                    for k, (c, d) in enumerate(zip(clips, decoded)) if c["role"] == "guide"]
@@ -612,6 +715,8 @@ class LunaAssetLoader:
                 # The song window, so Luna-H3-RefsOut can hand it on (its `audio` output), and its vocal stem.
                 "song": audio,
                 "vocals": vocals,
+                # Which sound card gives the song (None without one): Luna-H3-RefsOut names a missing stem by it.
+                "song_source": self._song_source(library, cards, song),
                 # The key pictures on the shot: picture card number (1-based), frame, picture.
                 "keyframes": [{"card": i + 1, "at": p["at"], "image": frames[i]}
                               for i, p in enumerate(pic) if p["role"] == "key"],
@@ -666,6 +771,9 @@ class LunaAssetLoader:
         on_shot = self._shot_lines(pic, clips, decoded, cards, song)
         if on_shot:
             items["extra"].append(f"On the shot ({shot_len} frames, {shot_s:.2f} s): " + "; ".join(on_shot) + ".")
+        if start_picture is not None:
+            items["extra"].append(f"Start picture of this clip: picture card {int(chain['picture'])}. H3 gets it after the "
+                                  f"reference pictures, as the last <Picture>.")
         # The loaders' warnings stay in every brief, whatever Refs Out switches off.
         for w in warnings:
             print(f"[{WHO}] WARNING: {w}")
@@ -693,9 +801,317 @@ class LunaAssetLoader:
                 "video": decoded[0]["batch"] if decoded else None, "frames": shot_len, "overlap": overlap,
                 # The rate of the frames on `video` (clip 1, after its own fps choice and every-Nth), else the shot's.
                 "fps": float(decoded[0]["info"].get("fps", rate)) if decoded else float(rate),
-                "vocals": vocals}
+                "vocals": vocals, "start_picture": start_picture, "end_picture": None}
         outs.update({f"image_{i + 1}": numbered[i] for i in range(MAX_IMAGES)})
         return {"luna_asset_audio": [song] if song else []}, outs
+
+    def _run_scene(self, scene, paths, media, asset_state, seconds, width, height, song_start):
+        """A scene run (Luna-H3-ShotList's row on `chain`, asset_library): the row names which assets of the library it takes
+        and the role of each; the run's own helpers then load that selection. Nothing unselected is opened or probed. Every
+        time is the row's own (asset_library.timing): no chain shift, no shot number, no overlap arithmetic."""
+        where = asset_library.scene_label(scene)
+        cards, clips, settings = media["audio"], media["video"], media["settings"]
+        target, grid = settings["target"], target_grid(settings["target"])
+        try:
+            when = asset_library.timing(scene)
+            chosen = asset_library.resolve(scene, asset_library.entries(paths, media["raw"]))
+        except ValueError as e:
+            raise RuntimeError(f"[{WHO}] {e}") from None
+        rows = chosen
+        for r in rows:
+            r["card"] = {"video": clips, "audio": cards}.get(r["entry"]["kind"], [None] * len(paths))[r["entry"]["card"] - 1]
+
+        def who(r):
+            return f'{r["entry"]["alias"]} "{r["entry"]["name"]}"'
+
+        def brackets(r):
+            return f" [{r['purpose']}]" if r["purpose"] else ""
+
+        # The stem on the master's own card is used when the master is locked and no `vocals` asset goes before it.
+        own_stem = when["sound"] == "external" and not any(r["role"] == "vocals" for r in rows)
+
+        # Every selected file is checked BEFORE anything is decoded; one message names them all.
+        missing, seen = [], set()
+        for r in rows:
+            e = r["entry"]
+            if e["id"] in seen:
+                continue
+            seen.add(e["id"])
+            if e["kind"] == "image":
+                if not _picture_exists(paths[e["card"] - 1]):
+                    missing.append(f"{who(r)}: {paths[e['card'] - 1]}")
+            elif not _media_file(r["card"]["file"]):
+                missing.append(f"{who(r)}: {r['card']['file']}")
+            if r["role"] == "master" and own_stem and r["card"]["vocals"] and not _media_file(r["card"]["vocals"]):
+                missing.append(f"{who(r)} vocal stem: {r['card']['vocals']}")
+        if missing:
+            raise RuntimeError(f"[{WHO}] {where}: {len(missing)} file(s) not found in ComfyUI's folders: "
+                               + "; ".join(missing) + ". Put them back or take the assets out of the scene.")
+        pic_rows = [r for r in rows if r["entry"]["kind"] == "image"]
+        clip_rows = [r for r in rows if r["entry"]["kind"] == "video"]
+        song_rows = [r for r in rows if r["role"] == "master"]
+        stem_rows = [r for r in rows if r["role"] == "vocals"]
+        snd_rows = [r for r in rows if r["entry"]["kind"] == "audio" and r["role"] not in ("master", "vocals")]
+        clip_k = {id(r): k for k, r in enumerate(clip_rows)}
+        snd_k = {id(r): j for j, r in enumerate(snd_rows)}
+        warnings = []
+
+        # --- one count per run ------------------------------------------------------------------------------------
+        clip_view = [dict(r["card"], role="ref" if r["role"] == "reference" else "guide", at=r["at"] or 0) for r in clip_rows]
+        with _scene_error(where):
+            probes = self._probe(clip_view)
+        rate = luna_units.fps_for(target, _delivered_fps(clip_view[0], probes[0], target) if clip_view else None)
+        if abs(rate - when["fps"]) > 1e-6:
+            raise RuntimeError(f"[{WHO}] {where}: the scene is {when['fps']} fps, but this node's Target gives {rate:g}. Set the "
+                               f"Target to MiniMax H3.")
+        shot_len = when["frames"]
+        wired = shot_frames(seconds, 1, target, rate) if seconds is not None and float(seconds) > 0 else None
+        if wired and wired != shot_len:
+            raise RuntimeError(f"[{WHO}] {where}: the wired seconds ({float(seconds):g} s) make {wired} frames, but the "
+                               f"scene is {shot_len}. Wire the scene's own seconds from Luna-H3-ShotList, or leave seconds unwired.")
+        shot_s = shot_len / rate
+        hidden, visible = when["start"], when["end"] - when["start"]
+        overlap, locked = when["overlap"], when["sound"] == "external"
+        if luna_units.frames_warning(shot_len, grid):
+            warnings.append("The shot: " + luna_units.frames_warning(shot_len, grid))
+        canvas = (int(width), int(height)) if width and height and int(width) > 0 and int(height) > 0 else None
+
+        # --- the master and the stem: where they start is the row's own, absolute ---------------------------------------
+        audio = song = vocals = None
+        song_line = vocals_line = ""
+        start = when["master_start"]
+        if song_rows or stem_rows:
+            if song_start is not None and abs(float(song_start) - start) > 0.0005:
+                raise RuntimeError(f"[{WHO}] {where}: the scene's master starts at {start:.3f} s, but song_start is wired to "
+                                   f"{float(song_start):.3f} s. Wire the scene's own song_start from Luna-H3-ShotList, or leave "
+                                   f"it unwired.")
+            if start < 0:
+                # Never moved to 0: the whole window would come late by that much.
+                raise RuntimeError(f"[{WHO}] {where}: its master would start at {start:.3f} s, before the file begins.")
+        song_source = None
+        if song_rows or stem_rows:
+            lead = (song_rows or stem_rows)[0]   # a stem alone is cut like a master
+            # A `vocals` asset goes before the stem file on the master's own card.
+            stem = stem_rows[0]["card"]["file"] if stem_rows else lead["card"]["vocals"] if locked else ""
+            card = dict(lead["card"], role="lock", position="free", start=start, vocals=stem if song_rows else "")
+            if lead["card"]["position"] == "shot":
+                warnings.append(f"Sound {who(lead)} is set By shot number; in a scene it starts at the scene's own start, "
+                                f"{_clock(start)}.")
+
+            def past_end(total):
+                return (f"[{WHO}] {where}: {who(lead)} starts at {_clock(start)}, but the file ends at {_clock(total)}. Check the "
+                        f"scene's start in the shot list.")
+            try:
+                audio, song, song_line = self._song([card], shot_s, None, None, None, overlap, rate, past_end=past_end, job=False)
+                song["wired"] = seconds is not None and float(seconds) > 0
+                if song_rows and stem:
+                    vocals, vocals_line = self._vocals([card], song, job=False)
+                elif stem_rows:
+                    audio, vocals, song_line = None, audio, ""
+                    vocals_line = f"Vocal stem: {song['name']} {_clock(song['start'])}-{_clock(song['start'] + song['seconds'])} ({song['seconds']:.2f} s), the voices alone."
+            except RuntimeError as e:
+                raise RuntimeError(str(e) if where in str(e) else f"{e} ({where})") from None
+            if song_rows:
+                e = song_rows[0]["entry"]
+                song_source = {"asset_id": e["id"], "alias": e["alias"], "name": e["name"], "file": card["file"], "vocals": stem or ""}
+            if not locked:
+                # The master is for the finished film only: H3 is not given it, so the writer is not either.
+                vocals, song_line, vocals_line = None, "", ""
+        elif locked:
+            warnings.append(f"{where} has external sound, but no master and no vocals are chosen: nothing is locked.")
+        # Reference and guide sounds keep their own window, at most the scene.
+        extra_sounds = {}
+        for j, r in enumerate(snd_rows):
+            with _scene_error(where, who(r)):
+                extra_sounds[j] = self._sounds([dict(r["card"], role="ref" if r["role"] == "reference" else "guide")], shot_s,
+                                               song_first=False)[0]
+
+        # --- clips and pictures -----------------------------------------------------------------------------------------
+        for r in clip_rows:
+            if r["card"]["position"] == "shot":
+                warnings.append(f"Clip {who(r)} is set By shot number; in a scene it opens at its own start, "
+                                f"{_clock(r['card']['start'])}.")
+        with _scene_error(where):
+            decoded = self._clips(clip_view, width, height, settings, probes, [c["start"] for c in clip_view],
+                                  [who(r) for r in clip_rows])
+        for r, d in zip(clip_rows, decoded):
+            if d.get("warning"):
+                warnings.append(f"Clip {who(r)}: {d['warning']}")
+            got = float(d["info"].get("fps", rate))
+            if abs(got - rate) > 1e-3:
+                warnings.append(f"Clip {who(r)} is delivered at {got:g} fps, not the shot's {rate:g} fps"
+                                + ({"h3": "; MiniMax H3 plays every clip at 24 fps, so it does not fit the shot.",
+                                    "ltx": "; LTX plays it at 25 fps, so it does not fit the shot."}.get(target, ".")))
+        states = _parse_state(asset_state, len(paths))
+        loaded = {}   # card index -> (frame, size as delivered, original size, note)
+        for r in pic_rows:
+            i = r["entry"]["card"] - 1
+            if i not in loaded:
+                with _scene_error(where, who(r)):
+                    f, original, note = _load(paths[i], states[i])
+                loaded[i] = (f, (int(f.shape[2]), int(f.shape[1])), original, note)
+
+        def pic(r):
+            return loaded[r["entry"]["card"] - 1]
+
+        # --- guides must fit in the visible part --------------------------------------------------------------------------
+        guides = [r for r in rows if r["role"] == "guide"]
+        placed = [(who(r), r["at"], int(decoded[clip_k[id(r)]]["batch"].shape[0]) if r["entry"]["kind"] == "video" else 1)
+                  for r in guides]
+        errors = check_placements(visible, placed, target)
+        if errors:
+            raise RuntimeError(f"[{WHO}] {where}: " + " ".join(errors) + (
+                f" {visible} of its {shot_len} render frames are seen, from frame {hidden}; a guide counts from the first seen."
+                if visible != shot_len else " Move the guide in the scene."))
+
+        # --- references, the @ names, the brief ---------------------------------------------------------------------------
+        ref_pics = [r for r in pic_rows if r["role"] == "reference"]
+        ref_clips = [r for r in clip_rows if r["role"] == "reference"]
+        ref_sounds = [r for r in snd_rows if r["role"] == "reference" and extra_sounds.get(snd_k[id(r)])]
+        opening = next((r for r in pic_rows if r["role"] == "opening"), None)
+        ending = next((r for r in pic_rows if r["role"] == "ending"), None)
+        sent = {r["entry"]["alias"] for r in ref_pics + ref_clips + ref_sounds}
+        naming = asset_library.scene_naming({
+            "pictures": [r["entry"]["alias"] for r in ref_pics],
+            "clips": [{"alias": r["entry"]["alias"], "sound": decoded[clip_k[id(r)]]["sound"] is not None} for r in ref_clips],
+            "sounds": [r["entry"]["alias"] for r in ref_sounds],
+            "placed": [r["entry"]["alias"] for r in chosen if r["entry"]["alias"] not in sent]})
+        items = {"images": [], "videos": [], "video_audios": [decoded[clip_k[id(r)]]["sound"] is not None for r in ref_clips],
+                 "audios": [], "song": song_line or "", "vocals": vocals_line or "", "extra": []}
+        for r in ref_pics:
+            _, (w, h), (ow, oh), note = pic(r)
+            desc = f"{r['entry']['name']}{brackets(r)}, {_describe_ar(w, h)}"
+            if (w, h) != (ow, oh):
+                desc += f" [resized from {ow}x{oh}]"
+            if note:
+                desc += f" [{note}]"
+            items["images"].append(desc)
+        for r in ref_clips:
+            k = clip_k[id(r)]
+            line = f"{r['entry']['name']}{brackets(r)}: {decoded[k]['line']}"
+            if clip_view[k]["sound"] == "keep" and decoded[k]["sound"] is None:
+                line += "; it has no sound"
+            items["videos"].append(line)
+        for r in ref_sounds:
+            items["audios"].append(f"{r['entry']['name']}{brackets(r)}: {extra_sounds[snd_k[id(r)]][1]}")
+        if not rows:
+            items["extra"].append("There are no assets in this scene.")
+        if song_rows and not locked:
+            items["extra"].append(f"The sound of this scene is {'MiniMax H3 own sound' if when['sound'] == 'native' else 'silent'}; "
+                                  f"the master is only for the finished film.")
+        for label, row, job in (("Opening", opening, "The scene opens on it"), ("Ending", ending, "The scene ends on it")):
+            if row is not None:
+                _, (w, h), (ow, oh), _note = pic(row)
+                e = row["entry"]
+                items["extra"].append(
+                    f"{label} picture of this scene: {e['name']}{brackets(row)} ({e['alias']}), {_describe_ar(w, h)}"
+                    + (f" [resized from {ow}x{oh}]" if (w, h) != (ow, oh) else "")
+                    + f". {job}; it is not one of the references.")
+        if opening is not None and ending is not None:
+            (ow_, oh_), (ew, eh) = pic(opening)[1], pic(ending)[1]
+            if abs(ow_ / oh_ - ew / eh) / max(ow_ / oh_, ew / eh) > 0.02:
+                warn = (f"WARNING: the opening picture {opening['entry']['name']} and the ending picture "
+                        f"{ending['entry']['name']} have different aspect ratios ({_describe_ar(ow_, oh_)} vs "
+                        f"{_describe_ar(ew, eh)}). In FL2VA the first frame gets stretched and the last centre-cropped.")
+                print(f"[{WHO}] {warn}")
+                items["extra"].append(warn)
+        lines = []
+        for r in guides:
+            e, at = r["entry"], r["at"]
+            head = f"{e['name']}{brackets(r)} ({e['alias']})"
+            if e["kind"] == "image":
+                lines.append((at, f"frame {at}: {head}, a picture guide"))
+            elif e["kind"] == "video":
+                d = decoded[clip_k[id(r)]]
+                lines.append((at, f"frames {at}-{at + int(d['batch'].shape[0]) - 1}: {head}, a clip guide"
+                                  + (" with its sound" if d["sound"] is not None else "")))
+            else:
+                lines.append((at, f"from frame {at}: {head}, a sound guide"))
+        if lines:
+            items["extra"].append(f"Timed guides, in frames 0-{visible - 1} as seen"
+                                  + (f" (the first {hidden} frames of the render are not seen)" if hidden else "") + ": "
+                                  + "; ".join(t for _, t in sorted(lines, key=lambda x: x[0])) + ".")
+        for w in warnings:
+            print(f"[{WHO}] WARNING: {w}")
+            items["extra"].append(f"WARNING: {w}")
+        brief = inventory(items, naming, ROW)
+        print(f"[{WHO}] {brief}")
+
+        # --- outputs --------------------------------------------------------------------------------------------------------
+        ref_frames = [pic(r)[0] for r in ref_pics]
+        first_dims = pic(ref_pics[0])[1] if ref_pics else pic(opening)[1] if opening else None
+        scene_id = {"scene_id": scene.get("scene_id"), "scene": scene.get("scene")}
+        refs = {"images": ref_frames, "roles": ["reference"] * len(ref_frames),
+                "videos": [decoded[clip_k[id(r)]]["batch"] for r in ref_clips],
+                "video_audios": [decoded[clip_k[id(r)]]["sound"] for r in ref_clips],
+                "audios": [extra_sounds[snd_k[id(r)]][0] for r in ref_sounds],
+                "width": first_dims[0] if first_dims else 0, "height": first_dims[1] if first_dims else 0,
+                # `song` is what H3 is locked to; `delivery` a master that is only for the finished film (RefsOut.audio gives
+                # whichever there is).
+                "song": audio if locked else None, "vocals": vocals, "delivery": None if locked else audio,
+                "sound": when["sound"], "song_source": song_source,
+                "keyframes": [{"card": r["entry"]["card"], "asset_id": r["entry"]["id"], "alias": r["entry"]["alias"], "at": r["at"],
+                               "image": pic(r)[0], "space": "visible"} for r in guides if r["entry"]["kind"] == "image"],
+                "naming": naming, "brief": brief, "items": items, "scene": scene_id}
+        tl = []
+        for r in guides:
+            e = r["entry"]
+            item = {"asset_id": e["id"], "alias": e["alias"], "name": e["name"], "role": "guide", "card": e["card"], "at": r["at"]}
+            if e["kind"] == "image":
+                item.update(kind="picture", image=pic(r)[0])
+            elif e["kind"] == "video":
+                d = decoded[clip_k[id(r)]]
+                item.update(kind="video", file=d["info"]["name"], frames=d["batch"], audio=d["sound"])
+            else:
+                item.update(kind="audio", file=r["card"]["file"], audio=extra_sounds[snd_k[id(r)]][0])
+            tl.append(item)
+        tl.sort(key=lambda it: it["at"])
+        timeline = {"version": 3, "fps": rate, "frames": shot_len, "space": "visible", "scene": scene_id,
+                    "visible_start": when["start"], "visible_end": when["end"], "items": tl}
+        numbered = [ref_frames[i] if i < len(ref_frames) else None for i in range(MAX_IMAGES)]
+        w, h = canvas or first_dims or (0, 0)
+        outs = {"images": conform(ref_frames) if ref_frames else None, "width": w, "height": h, "asset_brief": brief,
+                "audio": audio, "refs": refs, "timeline": timeline,
+                "video": decoded[0]["batch"] if decoded else None, "frames": shot_len, "overlap": overlap,
+                "fps": float(decoded[0]["info"].get("fps", rate)) if decoded else float(rate),
+                "vocals": vocals,
+                "start_picture": pic(opening)[0] if opening is not None else None,
+                "end_picture": pic(ending)[0] if ending is not None else None}
+        outs.update({f"image_{i + 1}": numbered[i] for i in range(MAX_IMAGES)})
+        return {"luna_asset_audio": [song] if song else []}, outs
+
+    @staticmethod
+    def _song_source(library, cards, song):
+        """The sound card that gives the song -> {"asset_id", "alias", "name", "file", "vocals" (its stem's file or "")}, or None
+        without a song. A run without a scene takes sound card 1."""
+        sounds = [e for e in library if e["kind"] == "audio"]
+        if song is None or not cards or not sounds:
+            return None
+        e = sounds[0]
+        return {"asset_id": e["id"], "alias": e["alias"], "name": e["name"], "file": e["file"], "vocals": cards[0]["vocals"]}
+
+    @staticmethod
+    def _start_picture(chain, frames):
+        """The picture card this clip's prompt names on Luna-H3-Chain (`--- picture 2`), or None. A clip taken from disk
+        needs none."""
+        n = int((chain or {}).get("picture") or 0)
+        most = max(n, int((chain or {}).get("picture_max") or 0))
+        if most > len(frames):   # said at clip 1, not at the clip that needs it
+            raise RuntimeError(f"[{WHO}] The prompts of Luna-H3-Chain name picture {most}, but there "
+                               f"{'is 1 picture card' if len(frames) == 1 else f'are {len(frames)} picture cards'}.")
+        return frames[n - 1] if n and not chain.get("reuse") else None
+
+    @staticmethod
+    def _chain_shift(chain, shot_s, overlap, rate):
+        """How far into the song (or a clip card) this clip of the chain starts after its first one, in seconds. Every clip
+        is shot_s long and a clip that carries on starts `overlap` frames before the end of the one before; a fresh one
+        starts at its end."""
+        if chain.get("frames") and abs(float(shot_s) * float(rate) - int(chain["frames"])) > 0.5:
+            raise RuntimeError(f"[{WHO}] The shot is {float(shot_s) * float(rate):.0f} frames, every clip of Luna-H3-Chain is "
+                               f"{int(chain['frames'])}: the song would not follow. Wire the same length to both, or song_start "
+                               f"for clips of different lengths.")
+        joins = int(chain.get("joins", chain["clip"]))
+        return int(chain["clip"]) * float(shot_s) - joins * int(overlap) / float(rate)
 
     @staticmethod
     def _probe(clips):
@@ -721,20 +1137,22 @@ class LunaAssetLoader:
             if c.get("position") != "shot":
                 out.append(c["start"])
                 continue
+            shift = 0.0
             if chain is not None:
-                n = c["shot"] + int(chain["clip"])
+                n, shift = c["shot"], LunaAssetLoader._chain_shift(chain, shot_s, overlap, rate)
             else:
                 n = int(shot) if shot is not None and int(shot) > 0 else c["shot"]
             try:
-                out.append(song_shot_start(c["start"], n, shot_s, overlap, rate))
+                out.append(song_shot_start(c["start"], n, shot_s, overlap, rate) + shift)
             except ValueError as e:
                 raise RuntimeError(f"[{WHO}] Clip V{k} ({c['file']}): {e} Lower the overlap.") from None
         return out
 
     @staticmethod
-    def _clips(clips, width, height, settings=None, probes=None, starts=None):
+    def _clips(clips, width, height, settings=None, probes=None, starts=None, labels=None):
         """Video cards -> [{"batch", "sound", "info", "line"}], in card order. probes: _probe's facts (made here
-        when None); starts: where each card opens (_clip_starts; each card's own start when None)."""
+        when None); starts: where each card opens (_clip_starts; each card's own start when None); labels: how a
+        message names each card (a scene run names it by its @ name; default "Clip V1")."""
         out = []
         settings = settings or {"target": "h3", "memory_gb": MEMORY_CAP / 1024 ** 3}
         cap, grid_t = settings["memory_gb"] * 1024 ** 3, target_grid(settings["target"])
@@ -744,10 +1162,11 @@ class LunaAssetLoader:
             path = _media_file(c["file"])
             if not path:
                 raise RuntimeError(f"[{WHO}] Clip not found in the input folder: {c['file']}")
+            who = labels[k - 1] if labels else f"Clip V{k}"
             grid = grid_t if c["count"] == "target" else "free"
             bad = thinning_error("target" if grid != "free" else "free", c["nth"])
             if bad:
-                raise RuntimeError(f"[{WHO}] Clip V{k} ({c['file']}): {bad}")
+                raise RuntimeError(f"[{WHO}] {who} ({c['file']}): {bad}")
             info = probes[k - 1]
             fps = _card_fps(c, info, settings["target"])
             # The card's length, rounded UP onto the grid (no 362 cut); a file that ends first is cut down.
@@ -764,7 +1183,7 @@ class LunaAssetLoader:
             cost = clip_bytes(-(-frames // c["nth"]), ow, oh, c["precision"])
             if cost > cap:
                 raise RuntimeError(
-                    f"[{WHO}] Clip V{k} ({c['file']}) would need {cost / 1024 ** 3:.1f} GB as "
+                    f"[{WHO}] {who} ({c['file']}) would need {cost / 1024 ** 3:.1f} GB as "
                     f"{frames} frames at {ow}x{oh} {c['precision']}, more than the {cap / 1024 ** 3:g} GB "
                     f"this node allows (the Memory cap setting). Shorten it, use fp16 or a smaller size, or raise "
                     f"the cap" + ("." if grid != "free" else ", or take every 2nd frame."))
@@ -784,25 +1203,27 @@ class LunaAssetLoader:
         return out
 
     @staticmethod
-    def _song(cards, shot_s, shot=None, song_start=None, chain=None, overlap=None, rate=FPS):
+    def _song(cards, shot_s, shot=None, song_start=None, chain=None, overlap=None, rate=FPS, past_end=None, job=True):
         """Sound card 1 -> (AUDIO or None, info dict or None, one brief line).
 
         The window is exactly the shot length, shot_s = frames / the shot's rate (one count per run). A wired
         song_start (Luna-H3-ShotList) places the window itself; the card's own start and its shot-number mode then
-        stand aside. A wired chain (Luna-H3-Chain) moves the card's own shot on by the clip number; the card's Start
-        stays. overlap: the node's overlap in frames (None = the card's own, from saves before the node setting);
-        shot n starts (n - 1) x (shot_s - overlap / rate) after shot 1."""
-        if chain is not None:
-            if not cards:
-                raise RuntimeError(f"[{WHO}] chain is wired but no song is loaded: add the song on "
-                                   "sound card 1 and set its Position to 'By shot number'.")
-            if cards[0]["position"] != "shot" or song_start is not None:
-                raise RuntimeError(f"[{WHO}] chain is wired: set sound card 1's Position to 'By shot "
-                                   "number' and leave song_start unwired, so the card's Start, Shot and the "
-                                   "node's overlap place every clip.")
-            shot = cards[0]["shot"] + int(chain["clip"])
+        stand aside. A wired chain (Luna-H3-Chain) moves the window on by the clip number: from the card's own shot, or
+        from its start when the card is free. A chain without a song has no window, and a sound that is only a reference
+        for H3 (its role, with the song not locked) does not move. overlap: the node's overlap in frames (None = the card's own,
+        from saves before the node setting); shot n starts (n - 1) x (shot_s - overlap / rate) after shot 1. In a chain a
+        fresh clip shares nothing with the one before (_chain_shift). past_end: how a scene run words a start past the
+        end of the song (total seconds -> message); the card is then free and its start is used as it is."""
         if not cards:
             return None, None, ""
+        if chain is not None and song_start is None and (cards[0]["role"] != "ref" or chain.get("song_locked")):
+            first = dict(cards[0])
+            if first["position"] != "shot":
+                first.update(position="shot", song_start=first["start"], shot=1)
+            cards = [first] + list(cards[1:])
+            shot = first["shot"] + int(chain["clip"])
+        else:
+            chain = None
         c = cards[0]
         ov = int(c["overlap"] if overlap is None else overlap)
         path = _media_file(c["file"])
@@ -822,40 +1243,72 @@ class LunaAssetLoader:
         elif c["position"] == "shot":
             n = int(shot) if shot is not None and int(shot) > 0 else c["shot"]
             try:
-                start = song_shot_start(c["song_start"], n, want, ov, rate)
+                start = song_shot_start(c["song_start"], c["shot"] if chain is not None else n, want, ov, rate)
             except ValueError as e:
                 raise RuntimeError(f"[{WHO}] {e} Lower the overlap.") from None
+            if chain is not None:
+                start += LunaAssetLoader._chain_shift(chain, want, ov, rate)
 
             def describe(total_s, _n=n):
                 count = song_shot_count(total_s, c["song_start"], want, ov, rate)
                 return (f"[{WHO}] Shot {_n} would start at {_clock(start)}, after "
                         f"{c['file']} ends ({_clock(total_s)}). This song has {count} shot(s) of "
                         f"{want:.2f} s with a {ov}-frame overlap, starting at "
-                        f"{_clock(c['song_start'])}.")
-        audio, info = load_audio_window(path, start, want, c["fill"], describe, who=WHO)
+                        f"{_clock(c['song_start'])}."
+                        + (f" The chain makes {chain['clips']} clips: lower clips on Luna-H3-Chain."
+                           if chain is not None and chain.get("clips") else ""))
+        elif past_end is not None:
+            describe = past_end
+        # With H3's own sound in the chain the song is at most a reference: it may end before the chain does.
+        needed = chain is None or chain.get("song_locked", True)
+        ended = []
+        try:
+            audio, info = load_audio_window(path, start, want, c["fill"], describe and (
+                lambda total_s: ended.append(describe(total_s)) or ended[0]), who=WHO)
+        except RuntimeError:
+            if needed or not ended:
+                raise
+            print(f"{ended[0]} The chain makes its own sound here, so this clip goes on without it.")
+            return None, None, ""
+        if chain is not None and needed and chain.get("clips"):
+            # Said at the first clip, not hours later at the first clip the song does not reach.
+            clips = int(chain["clips"])
+            end = dict(chain, clip=clips - 1, joins=chain.get("joins_total", clips - 1))
+            opens = (song_shot_start(c["song_start"], c["shot"], want, ov, rate)
+                     + LunaAssetLoader._chain_shift(end, want, ov, rate))
+            if opens >= float(info["total"]):
+                raise RuntimeError(f"[{WHO}] {c['file']} is too short for this chain: clip {clips} of {clips} would start at "
+                                   f"{_clock(opens)}, the song ends at {_clock(info['total'])}. Lower clips on "
+                                   f"Luna-H3-Chain or start the song earlier.")
         info["start_wired"] = placed
         line = (f"Song: {info['name']} {_clock(info['start'])}-{_clock(info['start'] + info['seconds'])} "
                 f"({info['seconds']:.2f} s{', placed by song_start' if placed else ''}).")
         if n is not None:
             info["shot"] = n
             info["shots"] = song_shot_count(info["total"], c["song_start"], want, ov, rate)
-            info["overlap"] = ov
+            shared = 0 if chain is not None and chain.get("fresh") else ov
+            info["overlap"] = shared
             line = (f"Song: {info['name']}, shot {n} of {info['shots']}, "
                     f"{_clock(info['start'])}-{_clock(info['start'] + info['seconds'])} "
                     f"({info['seconds']:.2f} s"
-                    + (f", sharing its first {ov} frames with shot {n - 1}" if n > 1 and ov else "")
+                    + (f", sharing its first {shared} frames with shot {n - 1}" if n > 1 and shared else "")
                     + ").")
+            if chain is not None and int(chain.get("joins", chain["clip"])) < int(chain["clip"]):
+                # Fresh clips share nothing, so the song holds fewer of them than the overlap says.
+                line = line.replace(f", shot {n} of {info['shots']},", f", shot {n},", 1)
         if info["filled"] > 0.0005:
             line += (f" The file ran out after {info['taken']:.2f} s; the last {info['filled']:.2f} s "
                      f"{'loop back to its start' if info['mode'] == 'loop' else 'are silence'}.")
             print(f"[{WHO}] {line}")
         # Its job (SPEC § 2). No <Audio n>: the number depends on the ref_audio socket it is wired to.
-        line += (" The full mix: for the saved video, and H3's reference sound"
-                 + (" for everything but the lip sync, which takes the vocal stem." if c.get("vocals") else "."))
+        # job False (a scene): what the song lock carries is Luna-H3-RefsOut's vocals switch, so that node says it.
+        line += " The full mix." if not job else (
+            " The full mix: for the saved video, and H3's reference sound"
+            + (" for everything but the lip sync, which takes the vocal stem." if c.get("vocals") else "."))
         return audio, info, line
 
     @staticmethod
-    def _vocals(cards, song):
+    def _vocals(cards, song, job=True):
         """Sound card 1's vocal stem -> (AUDIO or None, one brief line or ""): the song's window exactly (same
         start, same length, same fill), for H3's lip-sync lock."""
         if not cards or not cards[0].get("vocals") or not song:
@@ -866,21 +1319,23 @@ class LunaAssetLoader:
             raise RuntimeError(f"[{WHO}] Vocal stem not found in the input folder: {c['vocals']}")
         audio, info = load_audio_window(path, song["start"], song["seconds"], c["fill"], None, who=WHO)
         line = (f"Vocal stem: {info['name']} {_clock(info['start'])}-{_clock(info['start'] + info['seconds'])} "
-                f"({info['seconds']:.2f} s), the song's window: the vocal stem of the song, for the lip-sync lock.")
+                f"({info['seconds']:.2f} s), the song's window: the vocal stem of the song"
+                + (", for the lip-sync lock." if job else "."))
         if info["filled"] > 0.0005:
             line += (f" The stem ran out after {info['taken']:.2f} s; the last {info['filled']:.2f} s "
                      f"{'loop back to its start' if info['mode'] == 'loop' else 'are silence'}.")
         return audio, line
 
     @staticmethod
-    def _sounds(cards, shot_s=None):
+    def _sounds(cards, shot_s=None, song_first=True):
         """Sound cards 2-3 that are references or guides -> {index: (AUDIO, description)}.
-        Cut to their window, never filled: a reference ends where it ends, and at most at the shot's end (shot_s)."""
+        Cut to their window, never filled: a reference ends where it ends, and at most at the shot's end (shot_s).
+        song_first False: no card is the song (a scene run keeps its song apart), so card 1 is like any other."""
         out = {}
         for j, c in enumerate(cards):
             # Sound 1 as a guide or locked uses the song window (`audio`); as a
             # reference it is loaded here like any other reference sound.
-            if c["role"] not in ("ref", "guide") or (j == 0 and c["role"] != "ref"):
+            if c["role"] not in ("ref", "guide") or (song_first and j == 0 and c["role"] != "ref"):
                 continue
             path = _media_file(c["file"])
             if not path:

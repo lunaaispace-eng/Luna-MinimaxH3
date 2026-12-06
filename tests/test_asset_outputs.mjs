@@ -1,5 +1,5 @@
 // Luna-H3-AssetLoader's output migration (web/luna_asset_loader.js, the "output migration" block): every node ends
-// with the ten fixed outputs, image_1..image_9 and then fps (19) and vocals (20), the Python order
+// with the ten fixed outputs, image_1..image_9 and then fps (19), vocals (20), start_picture (21) and end_picture (22), the Python order
 // (asset_loader.RETURN_NAMES), and every saved link keeps the output it was wired to (Luna-MinimaxH3 SPEC § 2).
 //     node --test tests/test_asset_outputs.mjs
 import assert from "node:assert/strict";
@@ -53,6 +53,8 @@ function check(names, wired, expectSlots) {
         assert.deepEqual(node.outputs.map((o) => o.name), NAMES);          // every output, in the Python order
         assert.equal(node.outputs[19].name, "fps");
         assert.equal(node.outputs[20].name, "vocals");
+        assert.equal(node.outputs[21].name, "start_picture");
+        assert.equal(node.outputs[22].name, "end_picture");
         const now = wiredNames(g);
         assert.deepEqual(now.map(([id, name]) => [id, name]), was.map(([id, name]) => [id, name]));   // names kept
         assert.deepEqual(now.map(([, , slot]) => slot), expectSlots);
@@ -63,9 +65,9 @@ function check(names, wired, expectSlots) {
     assert.equal(JSON.stringify(wf), again);
 }
 
-test("the order is the Python order: 10 fixed, image_1..9, fps, vocals", () => {
-    assert.deepEqual(NAMES, [...FIXED_NAMES, ...images(9), "fps", "vocals"]);
-    assert.equal(NAMES.length, 21);
+test("the order is the Python order: 10 fixed, image_1..9, fps, vocals, start_picture, end_picture", () => {
+    assert.deepEqual(NAMES, [...FIXED_NAMES, ...images(9), "fps", "vocals", "start_picture", "end_picture"]);
+    assert.equal(NAMES.length, 23);
 });
 
 test("a save with image_1..3 linked keeps every slot and gains image_4..9, fps, vocals", () => {

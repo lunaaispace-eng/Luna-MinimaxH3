@@ -4,10 +4,17 @@
 // (real names pictures, clips, clip_sound, sounds, song), decide what the node delivers. A switched-off category delivers nothing, so its output sockets
 // are drawn dimmed (muted dot, muted "off" label) and come back when the switch
 // goes on. Only the drawing changes; links and slots are never touched.
+// A sixth switch, `vocals` (the last widget, off by default), chooses what song_lock carries: the full
+// mix, or the vocal stem. It dims nothing; it only gets a readable label.
 //
 // Output slots (fixed by the node): 0-8 ref_image_N, 9-11 ref_video_N,
-// 12-14 ref_video_audio_N, 15-17 ref_audio_N, 18 asset_brief, 19 audio, 20 refs.
+// 12-14 ref_video_audio_N, 15-17 ref_audio_N, 18 asset_brief, 19 audio, 20 refs, 21 song_lock.
 // refs (20) carries every category, filtered by the switches inside it, so no switch dims it.
+// The song switch dims 19 and 21: with no song there is no song lock either.
+//
+// A node saved before song_lock has 21 outputs and 5 switch values. ComfyUI's frontend (1.59.6, read in
+// LGraphNode.configure) copies the saved outputs index by index onto the node's own, so slot 21 made at
+// creation stays and no wire moves; ensureSongLock below only guards that, and appends it when missing.
 
 import { app } from "../../scripts/app.js";
 import { LUNA } from "./luna_theme.mjs";
@@ -20,8 +27,11 @@ const CATEGORIES = {
     clips: [9, 10, 11, 12, 13, 14],
     clip_sound: [12, 13, 14],
     sounds: [15, 16, 17],
-    song: [19],
+    song: [19, 21],
 };
+
+// Slot 21 of the node, appended after refs so no saved link moves.
+const SONG_LOCK = { slot: 21, name: "song_lock", type: "AUDIO" };
 
 // A switch reads like the sockets it governs. Display only: saved values and wires go by the
 // real name, so old workflows keep working.
@@ -31,6 +41,7 @@ const SWITCH_LABELS = {
     clip_sound: "ref_video_audio",
     sounds: "ref_audio",
     song: "audio",
+    vocals: "song_lock = vocals",
 };
 
 const OFF_MARK = " (off)";
@@ -43,6 +54,12 @@ function labelSwitches(node) {
         const input = node.inputs?.find((i) => i.name === name);
         if (input) input.label = label;
     }
+}
+
+// A node configured from a form without song_lock gets the slot appended, never moved or removed.
+function ensureSongLock(node) {
+    // Only the form with 21 outputs (refs last) is completed; any other length is left as it is.
+    if (node.outputs?.length === SONG_LOCK.slot) node.addOutput(SONG_LOCK.name, SONG_LOCK.type);
 }
 
 // A switch that cannot be read counts as on: never dim by mistake.
@@ -118,10 +135,11 @@ app.registerExtension({
         const onConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function () {
             const result = onConfigure?.apply(this, arguments);
+            ensureSongLock(this);
             labelSwitches(this);
             watch(this);
             refresh(this);
-            requestAnimationFrame(() => { labelSwitches(this); refresh(this); });
+            requestAnimationFrame(() => { ensureSongLock(this); labelSwitches(this); refresh(this); });
             return result;
         };
     },
