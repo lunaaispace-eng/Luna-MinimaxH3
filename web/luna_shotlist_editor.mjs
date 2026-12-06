@@ -252,7 +252,20 @@ export function filmJobIds(entries, nodeId, filmId) {
     });
 }
 
-export function reviewFilm({film, selected, list, select, queue, stop, previewUrl, subscribe, onScene}) {
+export function filmReadiness(results) {
+    const rows = results.map(({takes, selected}, i) => {
+        const index = takes.findIndex(t => t.id === selected);
+        const take = takes[index];
+        const label = take ? "Take " + (takes.length - index) : "No selected take";
+        const reason = take?.stale ? (take.reason || "").replace("Take " + take.id + ": ", "") : "";
+        return {scene: i + 1, ready: Boolean(take && !take.stale),
+            text: label + (take ? (take.stale ? " · stale" : " · ready") : "") + (reason ? " · " + reason : "")};
+    });
+    const resumeScene = rows.find(row => !row.ready)?.scene ?? null;
+    return {rows, resumeScene};
+}
+
+export function reviewFilm({film, selected, list, listFilm, select, queue, stop, previewUrl, subscribe, onScene}) {
     const dialog = element("dialog");
     dialog.className = "luna-shotlist-dialog luna-takes-dialog";
     dialog.ariaLabel = "Review takes";
@@ -273,7 +286,10 @@ export function reviewFilm({film, selected, list, select, queue, stop, previewUr
     const message = element("p");
     message.setAttribute("role", "status");
     const actions = element("footer");
-    dialog.append(title, toolbar, listBox, note, video, message, actions);
+    const readiness = element("section");
+    readiness.setAttribute("aria-label", "Film readiness");
+    readiness.hidden = true;
+    dialog.append(title, toolbar, readiness, listBox, note, video, message, actions);
 
     let data = {takes: [], selected: null};
     let busy = false;
@@ -320,18 +336,33 @@ export function reviewFilm({film, selected, list, select, queue, stop, previewUr
             const result = await list(scene());
             loaded = true;
             display(result, takes.value);
+            if (!readiness.hidden) await checkReadiness();
         });
+    }
+    async function checkReadiness() {
+        readiness.hidden = false;
+        readiness.textContent = "Checking saved selections…";
+        let results;
+        try { results = await listFilm(); }
+        catch (error) { readiness.hidden = true; throw error; }
+        const {rows, resumeScene} = filmReadiness(results);
+        const summary = element("strong", resumeScene === null ? "Ready to join all selected takes."
+            : "Resume starts at scene " + resumeScene + ". Join needs a current take for every scene.");
+        const items = element("ul");
+        for (const row of rows) items.append(element("li", "Scene " + row.scene + " · " + row.text));
+        readiness.replaceChildren(summary, items);
+        return resumeScene === null;
     }
     async function act(action) {
         if (busy) return;
         busy = true;
-        for (const b of [...actions.children, reload, scenes]) b.disabled = true;
+        for (const b of [...actions.children, check, reload, scenes]) b.disabled = true;
         showActive();
         try { await action(); }
         catch (e) { message.textContent = e.message || String(e); message.setAttribute("role", "alert"); }
         finally {
             busy = false;
-            for (const b of [...actions.children, reload, scenes]) b.disabled = false;
+            for (const b of [...actions.children, check, reload, scenes]) b.disabled = false;
             showActive();
             if (refreshPending && dialog.open) { refreshPending = false; void refresh(); }
         }
@@ -343,6 +374,7 @@ export function reviewFilm({film, selected, list, select, queue, stop, previewUr
         return queue(mode, row).then(() => status(mode === "This scene" ? "Queued scene " + row + "." : "Queued · " + mode + "."));
     }
     const reload = button(toolbar, "Refresh takes", () => { status(""); void refresh(); });
+    const check = button(toolbar, "Check film", () => act(async () => { status(""); await checkReadiness(); }));
     takes.onchange = showActive;
     video.addEventListener("error", () => {
         if (video.hasAttribute("src")) { message.setAttribute("role", "alert"); message.textContent = "The preview could not be played."; }
@@ -354,6 +386,7 @@ export function reviewFilm({film, selected, list, select, queue, stop, previewUr
     const accept = button(actions, "Select take", () => act(async () => {
         const id = active().id;
         display(await select(scene(), id), id); status("Take selected.");
+        if (!readiness.hidden) await checkReadiness();
     }));
     const next = button(actions, "Accept and continue", () => act(async () => {
         const id = active().id;
@@ -368,7 +401,10 @@ export function reviewFilm({film, selected, list, select, queue, stop, previewUr
     const render = button(actions, "Render this scene", () => act(() => run("This scene")));
     button(actions, "From this scene on", () => act(() => run("From this scene on")));
     button(actions, "Resume", () => act(() => run("Resume")));
-    button(actions, "Join only", () => act(() => run("Join only")));
+    button(actions, "Join only", () => act(async () => {
+        status("");
+        if (await checkReadiness()) await run("Join only");
+    }));
     button(actions, "Stop film run", () => act(async () => { status(await stop()); }));
     button(actions, "Close", () => dialog.close());
     document.body.append(dialog);

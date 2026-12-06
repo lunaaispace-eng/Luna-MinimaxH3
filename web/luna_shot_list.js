@@ -167,8 +167,8 @@ function openReview(node) {
         if (!id) throw Error("This ShotList could not be identified in the active workflow.");
         return {workflow_prompt: output, unique_id: id};
     }
-    async function requestTakes(scene, action, take_id) {
-        const identity = await promptNode();
+    async function requestTakes(scene, action, take_id, identity) {
+        identity ??= await promptNode();
         const r = await post("/lunasave/shot-list/takes", {script, scene, action, take_id, ...identity});
         const data = await r.json();
         if (data.error) throw Error(data.error);
@@ -177,6 +177,15 @@ function openReview(node) {
     reviewFilm({
         film, selected: Number(W(node, "scene").value), onScene: n => setScene(node, n),
         list: n => requestTakes(n, "list"),
+        listFilm: async () => {
+            const identity = await promptNode();
+            const rows = [];
+            for (let scene = 1; scene <= film.scenes.length; scene++) {
+                rows.push(await requestTakes(scene, "list", undefined, identity));
+            }
+            checkFilm();
+            return rows;
+        },
         select: (n, id) => requestTakes(n, "select", id),
         previewUrl: id => api.apiURL("/lunasave/shot-list/take-preview/" + film.film_id + "/" + encodeURIComponent(id)),
         subscribe: cb => {

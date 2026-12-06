@@ -39,6 +39,75 @@ def candidate(film, rows, i, automatic=False):
     return take
 
 
+def test_resume_and_join_reuse_mixed_modes_and_validate_the_carried_parent(film, monkeypatch):
+    import nodes
+    from types import SimpleNamespace
+    from shotlist_conditioning import route_batch
+    from shotlist_revision import take_rows
+    from shot_plan import plan_scenes
+
+    def node(kind, **inputs):
+        return {"class_type": kind, "inputs": inputs}
+
+    film_doc = {"schema": "luna.shotlist/v1", "film_id": film, "scenes": [
+        {"scene_id": "a", "mode": "image", "sound": "native", "frames": 124,
+         "assets": [{"asset_id": "actor", "role": "opening"}]},
+        {"scene_id": "b", "mode": "text", "sound": "native", "frames": 124, "overlap": 39, "assets": []}]}
+    script = json.dumps(film_doc)
+    graph = {"s": node("Luna-H3-ShotListV2", script=script, make="Resume"),
+             "a": node("Luna-H3-AssetLoaderV2", chain=["s", 1], image_paths="actor.png",
+                       media_state=json.dumps({"pictures": [{"id": "actor", "file": "actor.png"}]})),
+             "g": node("Luna-H3-GuideClip", clip=["c", 0]), "c": node("CLIPLoader"),
+             "h": node("MiniMaxH3ReferenceToVideo", clip=["g", 0], vae=["v", 0],
+                       prompt=["s", 3], width=512, height=512, length=["s", 2]),
+             "v": node("VAELoader"), "k": node("Luna-H3-ChainContinue", positive=["h", 0], first_image=["a", 2]),
+             "r": node("Luna-H3-ChainRemember", chain=["s", 1], latent=["k", 0]),
+             "j": node("Luna-H3-ChainJoin", chain=["s", 1], images=["h", 0]),
+             "save": node("Luna-SaveVideo", meta_batch=["s", 0], frame_rate=["s", 7])}
+    monkeypatch.setitem(nodes.NODE_CLASS_MAPPINGS, "Luna-H3-AssetLoaderV2",
+                        SimpleNamespace(RETURN_NAMES=("refs", "timeline", "start_picture", "end_picture")))
+    plan = plan_scenes(script)
+    first = route_batch(graph, "s")
+    second_input = deepcopy(first)
+    second_input["s"]["inputs"]["requeue"] = 1
+    second = route_batch(second_input, "s")
+    assert first["h"]["inputs"]["first_frame"] == ["a", 2]
+    assert "first_frame" not in second["h"]["inputs"]
+    assert graph["h"]["class_type"] == "MiniMaxH3ReferenceToVideo"
+    # Publish small fixture files using the exact graph each row runs on.
+    actual = [take_rows(plan, g, "s", as_wired=True)[i] for i, g in enumerate((first, second))]
+    selected = [candidate(film, actual, i, True)["id"] for i in range(2)]
+    for submitted in (graph, first, second):
+        rows = take_rows(plan, submitted, "s")
+        assert rows == actual
+        assert store.first_incomplete(film, rows, selected) == 2
+        assert store.snapshot(film, rows) == selected
+    # Exercise the actual ShotList entry point with already complete takes.
+    # One call per requeue, without submitting anything to a Comfy server.
+    from unittest.mock import patch
+    with patch.dict(sys.modules, {"server": None}):
+        from shot_list import LunaFilmShotList
+    for mode in ("Resume", "Join only"):
+        shotlist = LunaFilmShotList()
+        shotlist._film_manager = SimpleNamespace(inputs={}, reset=lambda: None, frames_per_batch=1)
+        for i, g in enumerate((first, second)):
+            active = deepcopy(g)
+            active["s"]["inputs"]["make"] = mode
+            result = shotlist.pick(script, make=mode, workflow_prompt=active, unique_id="s")
+            record = result["result"][shotlist.RETURN_NAMES.index("chain")]
+            assert record["take"]["mode"] == "reuse"
+            assert record["take"]["id"] == selected[i]
+    stale = take_rows(plan, first, "s", as_wired=True)
+    assert store.first_incomplete(film, stale, selected) == 1
+    with pytest.raises(ValueError, match="inputs changed"):
+        store.snapshot(film, stale)
+    alternate = candidate(film, actual, 0)
+    store.select(film, actual, 0, alternate["id"])
+    assert store.first_incomplete(film, actual, store.pin(film, actual)) == 1
+    with pytest.raises(ValueError, match="selection changed"):
+        store.snapshot(film, actual)
+
+
 def test_siblings_selected_after_restart_and_failed_render(film):
     rows = [scene("A"), scene("B", 85, "A")]
     a = candidate(film, rows, 0, True)

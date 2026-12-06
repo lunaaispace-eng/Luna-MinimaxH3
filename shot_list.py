@@ -21,10 +21,12 @@ from comfy_execution.graph_utils import ExecutionBlocker
 try:
     from . import shotlist_takes as takes
     from .shotlist_revision import take_rows
+    from .shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from .shot_plan import clock, plan_scenes
 except ImportError:  # imported flat by the unit tests
     import shotlist_takes as takes
     from shotlist_revision import take_rows
+    from shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from shot_plan import clock, plan_scenes
 
 NODE = "Luna-H3-ShotList"
@@ -38,6 +40,20 @@ FROM_SCENE = "From this scene on"
 RESUME = "Resume"
 JOIN = "Join only"
 MODES = [THIS_SCENE, FULL_SCRIPT, FROM_SCENE, RESUME, JOIN]
+
+
+def selected_prefix(make, film_id, rows, pinned, scene=1):
+    if make == JOIN:
+        count = len(rows)
+    elif make == RESUME:
+        count = takes.first_incomplete(film_id, rows, pinned)
+    elif make == FROM_SCENE:
+        count = scene - 1
+    else:
+        raise ValueError(f"No selected prefix for {make!r}")
+    return takes.snapshot(film_id, rows, count=count, ids=pinned)
+
+
 GRIDS = {"H3 (24 fps, 17k+5)": "h3", "LTX (25 fps, 8k+1)": "ltx", "free (24 fps)": "free"}
 EXAMPLE = """# One scene per line:  start | length | prompt
 # start: m:ss.xx or seconds; empty = right after the previous scene (sharing the overlap)
@@ -48,6 +64,7 @@ EXAMPLE = """# One scene per line:  start | length | prompt
 
 
 class LunaShotList:
+    prepare_film_requeue = staticmethod(route_batch)
     DEPRECATED = True
     DESCRIPTION = (
         "Select one scene for this run. Use New / import film for the standalone scene editor. "
@@ -197,6 +214,13 @@ class LunaShotList:
         print(f"[{NODE}] {info}")
         record = s.get("chain")
         if film_id:
+            if plan.get("scene_routing"):
+                uid = str(unique_id)
+                if TEMPLATE not in workflow_prompt[uid].get("_meta", {}):
+                    raise ValueError("Mixed-mode film routing needs a saved ShotList script at queue submission.")
+                expected = bind_scene(workflow_prompt, uid, record)
+                if expected != workflow_prompt:
+                    raise ValueError(f"Scene {n}: the queued H3 conditioner differs from the saved scene setup.")
             # One immutable selection and one render revision per row for this managed run.
             if not whole or n == 1:
                 rows = take_rows(plan, workflow_prompt, unique_id)
@@ -207,13 +231,7 @@ class LunaShotList:
                         frozen = inputs.get("take_selection")
                         pinned = (json.loads(frozen) if frozen else
                                   takes.pin(film_id, rows, at_ns=inputs.get("take_selection_clock")))
-                        if make == JOIN:
-                            count = len(rows)
-                        elif make == FROM_SCENE:
-                            count = int(scene) - 1
-                        else:
-                            count = takes.first_incomplete(film_id, rows, pinned)
-                        meta_batch.shotlist_prefix = takes.snapshot(film_id, rows, count=count, ids=pinned)
+                        meta_batch.shotlist_prefix = selected_prefix(make, film_id, rows, pinned, int(scene))
             else:
                 rows = meta_batch.shotlist_rows
             record = dict(rows[n - 1])
@@ -281,9 +299,13 @@ if PromptServer is not None:
     def _pin_on_submit(payload):
         graph = payload.get("prompt", {})
         token = None
-        for node in graph.values():
+        for uid in list(graph):
+            node = graph[uid]
             if node.get("class_type") not in (NODE, LIST):
                 continue
+            graph = route_batch(graph, uid)
+            payload["prompt"] = graph
+            node = graph[uid]
             inputs = node.get("inputs", {})
             mode = inputs.get("make")
             if not isinstance(mode, list) and mode not in (JOIN, RESUME, FROM_SCENE):
@@ -314,7 +336,20 @@ if PromptServer is not None:
             film = plan.get("film_id")
             if not film:
                 raise ValueError("Save the film in the ShotList editor to enable takes")
-            rows = await asyncio.to_thread(take_rows, plan, graph, body["unique_id"])
+            # Only a read-only historical comparison can use the literal old wiring.
+            rows = await asyncio.to_thread(take_rows, plan, graph, body["unique_id"],
+                                           as_wired=body.get("as_wired") is True and body.get("action") == "list")
+            if body.get("action") == "check":
+                mode = body.get("make")
+                if mode not in (RESUME, JOIN):
+                    raise ValueError("Check supports Resume or Join only.")
+                pinned = await asyncio.to_thread(takes.pin, film, rows)
+                try:
+                    prefix = await asyncio.to_thread(selected_prefix, mode, film, rows, pinned)
+                except ValueError as exc:
+                    return web.json_response({"ready": False, "reason": str(exc), "selected": pinned})
+                first = len(prefix) + 1 if len(prefix) < len(rows) else None
+                return web.json_response({"ready": True, "first_render_scene": first, "selected": pinned})
             idx = int(body["scene"]) - 1
             if body.get("action") == "select":
                 result = await asyncio.to_thread(takes.select, film, rows, idx, body["take_id"])

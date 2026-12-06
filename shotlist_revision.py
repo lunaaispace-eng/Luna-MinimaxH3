@@ -143,8 +143,28 @@ def _standard_picture(graph, link, remember_id, sampled_nodes):
             all(vae == decode["vae"] for vae in vaes))
 
 
-def take_rows(plan, graph, uid):
+def take_rows(plan, graph, uid, *, as_wired=False):
     """Fingerprint just the render route plus each row's own library assignments."""
+    if not plan.get("scene_routing") or as_wired:
+        return _wired_rows(plan, graph, uid, range(len(plan["scenes"])))
+    if __package__:
+        from .shotlist_conditioning import bind_scene
+    else:
+        from shotlist_conditioning import bind_scene
+    groups = {}
+    for i, scene in enumerate(plan["scenes"]):
+        row = scene["chain"]
+        wiring = (row["mode"], tuple((a["asset_id"], a["role"]) for a in row["assets"]))
+        groups.setdefault(wiring, []).append(i)
+    rows = [None] * len(plan["scenes"])
+    for indices in groups.values():
+        routed = bind_scene(graph, uid, plan["scenes"][indices[0]]["chain"])
+        for i, row in zip(indices, _wired_rows(plan, routed, uid, indices)):
+            rows[i] = row
+    return rows
+
+
+def _wired_rows(plan, graph, uid, indices):
     uid = str(uid)
     if __package__:
         from .film_ports import render_graph
@@ -247,7 +267,8 @@ def take_rows(plan, graph, uid):
                    for explicit in combinations(kinds, size)]
     rows = []
     mixed = len({s["chain"]["sound"] for s in plan["scenes"]}) > 1
-    for s in plan["scenes"]:
+    for index in indices:
+        s = plan["scenes"][index]
         row = dict(s["chain"])
         assets = []
         for library in libraries.values():
@@ -284,7 +305,7 @@ def take_rows(plan, graph, uid):
         if mixed:
             row["mixed_audio"] = True
         if row["overlap"]:
-            row["predecessor_sound"] = rows[-1]["sound"]
+            row["predecessor_sound"] = plan["scenes"][index - 1]["chain"]["sound"]
         rows.append(row)
     return rows
 

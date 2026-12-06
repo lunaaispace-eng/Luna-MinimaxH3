@@ -45,6 +45,10 @@ The workflow stores its film ID. Keep the saved workflow together with `output/h
 
 ## How the canvas is wired
 
+In **Review takes**, click **Check film** to see the selected take for every scene and where Resume would start. This reads the saved selections without queueing anything. **Join only** checks them again before submitting. If any selection is stale or missing, the dialog lists those scenes and leaves the queue alone.
+
+On the review workflow, a Director film or a film mixing frame and reference setups checks each selected take against its own scene’s H3 conditioner and image sockets. **Resume** reuses the current prefix and starts at the first missing or stale take. **Join only** requires current selections throughout, including the selected predecessor of a carried scene.
+
 | From | To | Purpose |
 |---|---|---|
 | ShotList row prompt, frame count and seed | MiniMaxH3ReferenceToVideo, Luna-H3-Sampler | The row controls content, duration and noise. |

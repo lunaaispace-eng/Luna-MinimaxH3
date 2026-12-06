@@ -153,6 +153,12 @@ def film_plan(film, grid):
                        "warnings": [warning] if warning else [], "chain": record})
         cursor += visible
     delivery = {}
+    if __package__:
+        from .shotlist_conditioning import uses_scene_routes
+    else:
+        from shotlist_conditioning import uses_scene_routes
+    if uses_scene_routes(film):
+        delivery["scene_routing"] = True
     if "film_id" in film:
         uid = film["film_id"]
         if not isinstance(uid, str) or not re.fullmatch(r"[a-f0-9]{32}", uid):

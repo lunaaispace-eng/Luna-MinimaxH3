@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
-import {filmJobIds, identifyFilmForSave, parseFilm, serializeFilm} from "../web/luna_shotlist_editor.mjs";
+import {filmJobIds, filmReadiness, identifyFilmForSave, parseFilm, serializeFilm} from "../web/luna_shotlist_editor.mjs";
+
+test("Film review uses the selected take, reports every blocker and finds the first incomplete row", () => {
+    const takes = [{id: "other", stale: false}, {id: "kept", stale: false}];
+    const ready = {takes, selected: "kept"};
+    const stale = {takes: [takes[0], {id: "kept", stale: true, reason: "Take kept: inputs changed"}], selected: "kept"};
+    const missing = {takes, selected: null};
+    const result = filmReadiness([ready, stale, missing]);
+    assert.equal(result.resumeScene, 2);
+    assert.deepEqual(result.rows.map(row => row.text), ["Take 1 · ready", "Take 1 · stale · inputs changed", "No selected take"]);
+    assert.equal(filmReadiness([ready, ready]).resumeScene, null);
+    assert.equal(filmReadiness([missing, ready]).resumeScene, 1);
+});
 
 const film = "26f786c697a649feb01f19286c4df752";
 const otherFilm = "e5522c7361514f80899f57b54af9f096";
