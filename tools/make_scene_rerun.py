@@ -36,7 +36,7 @@ from pathlib import Path
 
 LONG = Path("D:/Claude/Luna-Research/long-video/2026-10-25-long-video")
 MEDIA = Path("D:/Claude/Luna-Research/media/long-video/2026-10-25-long-video")
-CHARS = Path("D:/Claude/DA-Music-Videos/assets/characters")
+CHARS = Path("I:/DA-Music-Videos/assets/characters")  # the project's archive since 2026-11-24
 COMFY_INPUT = Path("E:/ComfyUI-Easy-Install/ComfyUI/input")
 LORA = "MiniMaxH3/minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors"
 UPSCALER = "minimax_h3_latent_upscaler_3d_fp16.safetensors"

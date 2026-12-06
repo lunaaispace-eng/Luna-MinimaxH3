@@ -400,7 +400,7 @@ def test_beta_alone_still_cuts_at_362_so_the_cap_is_ours():
 
 # --------------------------------------------------------------------------- Luna-H3-LoopProfile
 
-ROOT_DA = Path("D:/Claude/DA-Music-Videos")
+ROOT_DA = Path("I:/DA-Music-Videos")  # the project's archive since 2026-11-24
 ROOT_RESEARCH = Path("D:/Claude/Luna-Research")
 
 
@@ -433,7 +433,7 @@ def test_profile_defaults_normal_and_fast():
 def test_profile_defaults_match_their_source_files():
     chain = ROOT_RESEARCH / "long-video/2026-10-25-long-video/elira-shadow/chain.json"
     api = ROOT_RESEARCH / "long-video/2026-10-25-long-video/dojo-motion/renders/v2_std_dmad/scene_002_api.json"
-    if not chain.is_file() or not api.is_file():
+    if not chain.is_file() or not api.is_file() or not (ROOT_DA / "SPEC.md").is_file():
         pytest.skip("source recipes not on this machine")
     nodes = json.loads(chain.read_text(encoding="utf-8"))["settings"]["nodes"]
     n = hs.DEFAULT_PROFILES["normal"]
