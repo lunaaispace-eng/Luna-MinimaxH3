@@ -1,6 +1,6 @@
 # Example workflows
 
-Four working examples. Each opens with its words and a guide inside it: pick your model files once and queue.
+Four generation examples, a scene-queue example and a complete ShotList film workflow. For the generation examples, pick your model files once and queue.
 ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
 
 | Workflow | What it makes | Time, RTX 4090 |
@@ -17,6 +17,16 @@ ComfyUI lists them under Templates › Custom Nodes › Luna-MinimaxH3.
 - Nodes used: ComfyUI core, this pack, and `MiniMaxChunkFeedForward` of
   [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) in the video ones (memory saving; without it, connect
   `Load Diffusion Model` straight to `model`).
+
+## Queue one scene or the whole script
+
+Open the [ShotList queue example](Luna-H3-ShotList%20-%20Queue%20one%20scene%20or%20whole%20script.json). It uses the real Luna-MetaBatch and Luna-SaveVideo from Luna-Media-Tools and solid colours so it can run on CPU without model files.
+
+The example opens on row 2 (scene B). Keep batch count at 1. Set **make** to **This scene** and click **Run** for one green 136-frame clip. Set it to **Whole script** and click **Run** for one 401-frame film in red, green and blue. Look in the ComfyUI output folder for the `ShotList_scene` or `ShotList_film` MP4. [Canvas screenshot](shotlist-queue.jpg) · [Wiring and scene contract](../docs/shotlist-scene-row.md#queue-one-scene-or-the-whole-script)
+
+## Review takes and finish a film
+
+The [complete H3 workflow](Luna-H3-ShotList%20-%20Review%20and%20finish%20film.json) pairs the included portrait with three ShotList rows and Long Video 2 sampling settings. Queue a scene, review and select takes, then assemble the selected picture and sound in one MP4. [Setup, wiring and canvas image](../docs/shotlist-review/README.md)
 
 ## Text to Image
 

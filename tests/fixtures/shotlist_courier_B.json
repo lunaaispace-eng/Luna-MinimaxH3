@@ -1,0 +1,52 @@
+{
+  "schema": "luna.scene-row/v1",
+  "scene_id": "B",
+  "frames": 175,
+  "overlap": 39,
+  "direction": "Continue through the doorway.",
+  "prompt": "Enter the station.\nHold on the key.",
+  "mode": "reference",
+  "sound": "external",
+  "assets": [
+    {
+      "asset_id": "station",
+      "role": "reference",
+      "purpose": "location"
+    },
+    {
+      "asset_id": "doorway",
+      "role": "opening"
+    },
+    {
+      "asset_id": "key",
+      "role": "guide",
+      "visible_frame": 48
+    },
+    {
+      "asset_id": "motion",
+      "role": "reference"
+    },
+    {
+      "asset_id": "bell",
+      "role": "reference"
+    },
+    {
+      "asset_id": "mix",
+      "role": "master"
+    },
+    {
+      "asset_id": "stem",
+      "role": "vocals"
+    }
+  ],
+  "story": "A courier returns a key at the station.",
+  "video_type": "story under music",
+  "scene": 2,
+  "scenes": 3,
+  "predecessor_id": "A",
+  "fps": 24,
+  "visible_start": 39,
+  "visible_end": 175,
+  "film_start": 124,
+  "master_start_frame": 85
+}

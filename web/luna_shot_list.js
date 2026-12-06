@@ -13,9 +13,10 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { LUNA } from "./luna_theme.mjs";
 import { keepNodeWidth } from "./luna_widget_width.mjs";
+import { editFilm, filmJobIds, hasTakeRoute, reviewFilm } from "./luna_shotlist_editor.mjs";
 
 const NODE = "Luna-H3-ShotList";
-const KEYS = ["script", "grid", "overlap", "scene"];
+const KEYS = ["script", "grid", "overlap", "scene", "make"];
 const ROW_H = 24, HEAD_H = 24, FOOT_H = 52, MAX_ROWS = 12;
 
 const W = (node, name) => node.widgets?.find((w) => w.name === name);
@@ -58,6 +59,23 @@ function injectCSS() {
 .luna-sl-add:hover{border-color:${C.accent}}
 .luna-sl-st{flex:1;color:${C.muted};line-height:1.35}
 .luna-sl-st.err{color:${C.danger}}
+.luna-shotlist-dialog{box-sizing:border-box;width:min(760px,94vw);max-height:90vh;overflow:auto;background:${C.bg};color:${C.text};border:1px solid ${C.border};border-radius:8px;padding:18px;font:14px system-ui}
+.luna-shotlist-dialog::backdrop{background:#0009}
+.luna-shotlist-dialog h2{margin:0 0 12px;font-size:19px}
+.luna-shotlist-dialog label{display:grid;gap:3px;margin:6px 0;color:${C.muted};min-width:0}
+.luna-shotlist-dialog :is(input,textarea,select,button),.luna-sl-edit{background:${C.panel};color:${C.text};border:1px solid ${C.border};border-radius:4px;padding:5px;font:inherit;min-width:0}
+.luna-shotlist-dialog textarea{min-height:44px;resize:vertical}
+.luna-shotlist-dialog :is(nav,footer,.sl-meta,.sl-asset){display:flex;align-items:end;flex-wrap:wrap;gap:6px}
+.luna-shotlist-dialog .sl-meta label,.luna-shotlist-dialog .sl-asset label{flex:1 1 92px}
+.luna-shotlist-dialog nav{margin:10px 0}
+.luna-shotlist-dialog fieldset{margin-top:10px;border:1px solid ${C.border}}
+.luna-shotlist-dialog details label{display:inline-flex;align-items:center;margin-right:6px}
+.luna-shotlist-dialog [role=alert]{color:${C.danger}}
+.luna-shotlist-dialog button:disabled{opacity:.45}
+.luna-takes-dialog video{display:block;width:100%;max-height:clamp(160px,calc(90vh - 377px),46vh);object-fit:contain;background:#111;border-radius:4px}
+.luna-takes-dialog [hidden]{display:none}
+.luna-takes-dialog [role=status]:empty{display:none}
+.luna-takes-dialog footer{margin-top:10px}
 `;
     document.head.appendChild(s);
 }
@@ -103,6 +121,85 @@ function setScene(node, n) {
     w.callback?.(n);
     node.setDirtyCanvas(true, true);
     draw(node);
+}
+
+function filmForReview(node) {
+    if (scriptWired(node)) return null;
+    try {
+        const film = JSON.parse(W(node, "script").value);
+        return film?.schema === "luna.shotlist/v1" && Array.isArray(film.scenes) && film.scenes.length
+            && /^[a-f0-9]{32}$/.test(film.film_id) ? film : null;
+    } catch { return null; }
+}
+
+async function post(path, body) {
+    const response = await api.fetchApi(path, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)});
+    if (!response.ok) {
+        const reason = await response.text();
+        let detail;
+        try { detail = JSON.parse(reason).error; } catch { /* Plain server error. */ }
+        throw Error(detail || reason || response.statusText);
+    }
+    return response;
+}
+
+function openReview(node) {
+    const film = filmForReview(node);
+    if (!film) return;
+    const script = W(node, "script").value;
+    function checkFilm() {
+        if (W(node, "script").value !== script || scriptWired(node)) {
+            throw Error("The film changed. Reopen Review takes.");
+        }
+    }
+    async function promptNode() {
+        checkFilm();
+        const {output} = await app.graphToPrompt();
+        const matches = Object.entries(output).filter(([,n]) => n.class_type === NODE && n.inputs?.script === script);
+        const id = matches.find(([k]) => k === String(node.id))?.[0] ??
+            (matches.length === 1 ? matches[0][0] : null);
+        if (!id) throw Error("This ShotList could not be identified in the active workflow.");
+        return {workflow_prompt: output, unique_id: id};
+    }
+    async function requestTakes(scene, action, take_id) {
+        const identity = await promptNode();
+        const r = await post("/lunasave/shot-list/takes", {script, scene, action, take_id, ...identity});
+        const data = await r.json();
+        if (data.error) throw Error(data.error);
+        return data;
+    }
+    reviewFilm({
+        film, selected: Number(W(node, "scene").value), onScene: n => setScene(node, n),
+        list: n => requestTakes(n, "list"),
+        select: (n, id) => requestTakes(n, "select", id),
+        previewUrl: id => api.apiURL("/lunasave/shot-list/take-preview/" + film.film_id + "/" + encodeURIComponent(id)),
+        subscribe: cb => {
+            api.addEventListener("execution_success", cb);
+            return () => api.removeEventListener("execution_success", cb);
+        },
+        queue: async (mode, n) => {
+            await promptNode();
+            if (app.processingQueue) throw Error("ComfyUI is submitting another prompt. Try again when it finishes.");
+            const make = W(node, "make");
+            make.value = mode; make.callback?.(mode);
+            setScene(node, n);
+            if (await app.queuePrompt(0, 1) === false) throw Error("Submission failed. Check ComfyUI's queue and node errors.");
+        },
+        stop: async () => {
+            const {unique_id} = await promptNode();
+            const response = await api.fetchApi("/queue");
+            if (!response.ok) throw Error("Could not read the ComfyUI queue.");
+            const state = await response.json();
+            const pending = filmJobIds(state.queue_pending, unique_id, film.film_id);
+            const running = filmJobIds(state.queue_running, unique_id, film.film_id);
+            if (!pending.length && !running.length) return "This film has no queued or running prompt.";
+            if (pending.length) await post("/queue", {delete: pending});
+            // A pending prompt can become active between the read and the deletion.
+            for (const id of [...running, ...pending]) await post("/interrupt", {prompt_id: id});
+            return "Stop requested for this film's prompts.";
+        },
+    });
 }
 
 function draw(node) {
@@ -151,16 +248,26 @@ function draw(node) {
         ui.body.appendChild(tr);
     }
     ui.add.hidden = !(editable || (!wired && !plan));
+    ui.edit.disabled = wired;
+    ui.review.hidden = !plan || !filmForReview(node);
+    ui.edit.textContent = plan?.film_frames != null ? "Edit film" : "New / import film";
     const st = ui.status;
     st.className = "luna-sl-st" + (ui.error ? " err" : "");
     if (ui.error) st.textContent = `The script: ${ui.error}.`;
     else if (plan) {
         const total = plan.scenes.length, s = plan.scenes[cur - 1];
         st.textContent = `${total} scene${total === 1 ? "" : "s"} at ${plan.fps} fps, song ${clock(Math.min(...plan.scenes.map((x) => x.start)))}–${clock(plan.end)}. `
-            + (s ? `This run: scene ${cur}, ${clock(s.start)}–${clock(s.start + s.seconds)}, ${s.frames} frames.`
+            + (W(node, "make")?.value === "Whole script" ? `Queue: all ${total} scenes from row 1.`
+                : W(node, "make")?.value === "Join only" ? "Join the selected takes."
+                : W(node, "make")?.value === "Resume" ? "Resume the sequence from the first incomplete scene."
+                : W(node, "make")?.value === "From this scene on" ? `Queue: scenes ${cur}–${total}.`
+                : s ? `This run: scene ${cur}, ${clock(s.start)}–${clock(s.start + s.seconds)}, ${s.frames} frames.`
                  : `Scene ${cur} is past the end — the run will stop.`)
             + (wired ? " The script comes from a wire: shown as written here, edit it at its source." : "")
-            + (!editable && !wired ? " A JSON script: edit the text above." : "");
+            + (plan.film_frames != null && !wired && ui.review.hidden && hasTakeRoute(node)
+                ? " Save scenes in Edit film to enable take review." : "")
+            + (plan.film_frames != null ? ` Film: ${plan.film_frames} visible frames.` :
+                !editable && !wired ? " A JSON script: edit the text above." : "");
     } else st.textContent = "";
     fit(node);
 }
@@ -192,6 +299,34 @@ function buildTable(node) {
         w.callback?.(w.value);
         node.setDirtyCanvas(true, true);
     };
+    ui.edit = document.createElement("button");
+    ui.edit.className = "luna-sl-edit";
+    ui.edit.textContent = "New / import film";
+    ui.add.after(ui.edit);
+    ui.review = document.createElement("button");
+    ui.review.className = "luna-sl-edit";
+    ui.review.textContent = "Review takes";
+    ui.review.hidden = true;
+    ui.review.onclick = () => openReview(node);
+    ui.edit.after(ui.review);
+    ui.edit.onclick = () => editFilm({
+        node, script: String(W(node, "script").value), selected: Number(W(node, "scene").value),
+        validate: async script => {
+            const response = await api.fetchApi("/lunasave/shot-list", {
+                method: "POST", headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({script, grid: W(node, "grid").value}),
+            });
+            const result = await response.json();
+            if (!response.ok || result.error) throw Error(result.error || "Could not validate scenes");
+        },
+        save: (script, scene) => {
+            const w = W(node, "script");
+            w.value = script;
+            w.callback?.(script);
+            setScene(node, scene);
+            refresh(node);
+        },
+    });
     node._lunaSL = ui;
     const widget = node.addDOMWidget("luna_sl_table", "table", root, {
         serialize: false, hideOnZoom: false, getHeight: () => tableHeight(node),
@@ -207,7 +342,8 @@ function valueOf(node, out) {
     const ui = node._lunaSL;
     if (!["seconds", "song_start", "frames", "scene", "scenes", "overlap"].includes(out)) return undefined;
     if (!ui?.plan || scriptWired(node)) return null;
-    const n = Number(W(node, "scene")?.value) || 1, s = ui.plan.scenes[n - 1];
+    const n = W(node, "make")?.value === "Whole script" ? 1 : Number(W(node, "scene")?.value) || 1;
+    const s = ui.plan.scenes[n - 1];
     if (out === "scenes") return ui.plan.scenes.length;
     if (!s) return null;
     return { seconds: s.seconds, song_start: s.start, frames: s.frames, scene: n, overlap: s.overlap }[out];

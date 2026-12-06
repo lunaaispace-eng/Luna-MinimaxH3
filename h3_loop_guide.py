@@ -377,15 +377,33 @@ class LunaH3GuideApply(io.ComfyNode):
             inputs=[
                 io.Conditioning.Input("positive"),
                 io.Latent.Input("latent", tooltip="An H3 AV latent of the scene's length (node 66's)."),
-                GuideType.Input("guide", tooltip="From Luna-H3-LoopScene."),
+                GuideType.Input("guide", optional=True, tooltip="From Luna-H3-LoopScene."),
                 io.Vae.Input("vae", optional=True, tooltip="The video VAE (needed when the guide is on)."),
                 io.Vae.Input("audio_vae", optional=True, tooltip="The audio VAE (needed for guide audio)."),
+                io.Custom("LUNA_TIMELINE").Input("timeline", optional=True, tooltip="Timed picture or clip guides from the ShotList-connected AssetLoader."),
             ],
             outputs=[io.Conditioning.Output(display_name="positive")],
         )
 
     @classmethod
-    def execute(cls, positive, latent, guide, vae=None, audio_vae=None):
+    def execute(cls, positive, latent, guide=None, vae=None, audio_vae=None, timeline=None):
+        if timeline is not None:
+            if timeline.get("space") != "visible" or timeline.get("version") != 3:
+                raise ValueError(f"{LOG} GuideApply expects the scene-aware AssetLoader timeline.")
+            positive = apply_guide(positive, latent, vae, audio_vae, guide)
+            keys = []
+            for item in timeline["items"]:
+                frames = item.get("image") if item["kind"] == "picture" else item.get("frames")
+                if frames is None:
+                    raise ValueError(f"{LOG} GuideApply: a visual keyframe needs a picture or clip.")
+                if frames.ndim == 3:
+                    frames = frames.unsqueeze(0)
+                index = render_index(item["at"], timeline["visible_start"], timeline["visible_end"],
+                                     frames.shape[0], f"scene {timeline['scene']} guide")
+                keys.append({"index": index, "images": frames, "audio": item.get("audio")})
+                logging.info("%s scene %s guide: visible frame %d, render frame %d", LOG, timeline["scene"],
+                             item["at"], index)
+            guide = {"mode": "add_guide", "keyframes": keys}
         return io.NodeOutput(apply_guide(positive, latent, vae, audio_vae, guide))
 
 
@@ -400,17 +418,24 @@ class LunaH3GuideClip(io.ComfyNode):
                 "For guide_mode add_guide_vlm: a CLIP whose tokenizer also shows the guide frames to the VLM (the "
                 "FL2VA pairing: keyframe latents plus keyframe images). Put it between the text encoder and the "
                 "reference node; the references keep their own items and numbers. In any other mode the CLIP "
-                "comes through unchanged."),
+                "comes through unchanged.\n\nIn a clip chain: Luna-H3-AssetLoader start_picture -> image, and the text encoder "
+                "sees the clip's start picture after the references, as the last <Picture>."),
             inputs=[
                 io.Clip.Input("clip"),
-                GuideType.Input("guide", tooltip="From Luna-H3-LoopScene."),
+                GuideType.Input("guide", optional=True, tooltip="From Luna-H3-LoopScene. Not needed in a clip chain."),
                 io.Int.Input("width", default=1920, min=32, max=16384, step=32,
                              tooltip="The generation canvas the guide frames are fitted to."),
                 io.Int.Input("height", default=1088, min=32, max=16384, step=32),
+                io.Image.Input("image", optional=True,
+                               tooltip="A start picture to show as well: Luna-H3-AssetLoader start_picture. Empty: none."),
             ],
             outputs=[io.Clip.Output(display_name="clip")],
         )
 
     @classmethod
-    def execute(cls, clip, guide, width, height):
-        return io.NodeOutput(vlm_clip(clip, guide, int(width), int(height)))
+    def execute(cls, clip, guide=None, width=1920, height=1088, image=None):
+        clip = vlm_clip(clip, guide, int(width), int(height))
+        if image is not None:
+            picture = {"mode": "add_guide_vlm", "keyframes": [{"images": image[:1]}]}
+            clip = vlm_clip(clip, picture, int(width), int(height))
+        return io.NodeOutput(clip)

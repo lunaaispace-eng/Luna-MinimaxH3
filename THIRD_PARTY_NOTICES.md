@@ -11,6 +11,7 @@
 | LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, `nodes/minimax_h3_latent_upscaler_3d.py` (retrieved 2026-10-28) | MIT, Copyright (c) 2026 LBH-123-AI | `luna_upscaler.py` (Luna-H3-Sampler): `AttnBlock3D`, `ResBlockEmb3D`, `TemporalConv`, `LatentResizer3D`, normalization helpers, H3 latent statistics | The H3 latent upscaler network; full notice below |
 | LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler, `nodes/minimax_h3_latent_upscaler_2d.py` (commit `87d8822`, retrieved 2026-11-30) | MIT, Copyright (c) 2026 LBH-123-AI | `luna_upscaler_2d.py` (Luna-H3-Sampler, Luna-H3-ImageSampler, Luna-H3-ImageStudy): the network of 2D Conv v1 (`FourierScaleEmbedding2D`, `ResBlockEmb`, `TemporalConv`, `LatentResizer`, `VideoLatentResizer`) and its time context for pieces of a clip | The 2D H3 latent upscaler network; full notice below |
 | ComfyUI-KJNodes (kijai), `nodes/minimax_nodes.py` MiniMaxH3PromptWeight, mode "text with empty image" | GPL-3.0 | `h3_image_conditioning.py` (Luna-H3-ImageConditioning): `black_rows`, `with_rows` | The black picture's rows in front of the prompt's on a range of the schedule |
+| ComfyUI-H3-Motion-Context (NikoDemon80), `nodes.py` `_masked`, `sound_release`, at `81f782e` (0.8.0, read 2026-12-01) | GPL-3.0 | `h3_chain.py`: Luna-H3-ChainContinue, the audio mask at the end of the lock | Letting the held sound go over its last steps, the mask rising from 0 towards 1; own code |
 | TrentNodes (Trent), `nodes/h3_video_chain.py`, `nodes/h3_chain_batch.py` (H3ChainStep), `nodes/h3_keystone_graft.py`, at `3d80a9d` (2026-10-31) | MIT, Copyright (c) 2025 Trent | `h3_chain.py`: Luna-H3-Chain, -ChainContinue, -ChainRemember, -ChainJoin | The clip loop on a VHS Meta Batch Manager, the saved tails, the copied and locked head, the clip-1 frame graft, the join; full notice below |
 
 ## Licence of the shared frontend kit
@@ -22,7 +23,7 @@
 
 ## What each licence asks
 
-- GPL-3.0 (Context Loop, ComfyUI core, KJNodes): the combined work is GPL-3.0 and its source stays available.
+- GPL-3.0 (Context Loop, ComfyUI core, KJNodes, Motion Context): the combined work is GPL-3.0 and its source stays available.
 - MIT (Pixaroma): keep the copyright notice and permission notice. The headers of `asset_images.py`,
   `asset_loader.py` and `media_io.py` say what was taken and what is this pack's own.
 - MIT (LBH-123-AI, Trent): keep the copyright notice and permission notice, given in full below.

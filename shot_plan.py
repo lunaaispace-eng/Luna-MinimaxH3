@@ -35,8 +35,10 @@ import json
 import re
 
 try:
+    from .shotlist_scene import film_plan
     from .luna_units import frames_up, frames_warning, snap_overlap, whole_frames
 except ImportError:  # imported flat by the unit tests
+    from shotlist_scene import film_plan
     from luna_units import frames_up, frames_warning, snap_overlap, whole_frames
 
 # fps, step, phase. The step and phase are luna_units.GRIDS; the fps stays per grid (h3 24, ltx 25, free 24).
@@ -140,6 +142,8 @@ def plan_scenes(script: str, grid: str = "h3", overlap_frames: int = 22) -> dict
             data = json.loads(text)
         except json.JSONDecodeError as e:
             raise ValueError(f"the JSON does not parse: {e.msg} at line {e.lineno}") from None
+        if isinstance(data, dict) and str(data.get("schema", "")).startswith("luna.shotlist/"):
+            return film_plan(data, grid)
         settings, rows = _rows_from_json(data)
     else:
         settings, rows = _rows_from_text(text)
