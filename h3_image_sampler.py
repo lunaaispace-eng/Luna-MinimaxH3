@@ -179,7 +179,13 @@ class StageHeadsWrapper:
 def image_grid(model) -> list[float]:
     """The checkpoint's own sigma grid; raises when the model is not H3 Image with its stacked heads."""
     dm = model.get_model_object("diffusion_model")
-    grid = getattr(dm, "pdd_sigmas", None)
+    # A clone can override just the grid while another clone is still loaded.
+    # Comfy resolves both pending leaf patches and their saved originals by exact path.
+    grid_path = "diffusion_model.pdd_sigmas"
+    if grid_path in model.object_patches or grid_path in model.object_patches_backup:
+        grid = model.get_model_object(grid_path)
+    else:
+        grid = getattr(dm, "pdd_sigmas", None)
     layer = getattr(dm, "final_layer", None)
     heads = getattr(layer, "pdd_steps", 1) if layer is not None else 1
     if not grid or heads < 2 or len(grid) != heads + 1 or not descends([float(s) for s in grid]):
