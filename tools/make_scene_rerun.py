@@ -36,7 +36,7 @@ from pathlib import Path
 
 LONG = Path("D:/Claude/Luna-Research/long-video/2026-10-25-long-video")
 MEDIA = Path("D:/Claude/Luna-Research/media/long-video/2026-10-25-long-video")
-CHARS = Path("I:/DA-Music-Videos/assets/characters")  # the project's archive since 2026-11-24
+MEMBERS = Path("D:/Claude/Luna-Production/01_Bands/Dualis_Aeterna/02_Canon/Members")
 COMFY_INPUT = Path("E:/ComfyUI-Easy-Install/ComfyUI/input")
 LORA = "MiniMaxH3/minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors"
 UPSCALER = "minimax_h3_latent_upscaler_3d_fp16.safetensors"
@@ -56,8 +56,8 @@ SCENES = {
         "latents": None,
         "previous": None,
         "refs": {"14": LONG / "elira-shadow/bg_dressing_room.png",
-                 "149": CHARS / "Elira_sheet.png",
-                 "150": CHARS / "The_Shadow_sheet.png"},
+                 "149": MEMBERS / "Elira Virel/Sources/Elira_sheet.png",
+                 "150": MEMBERS / "The Shadow/Sources/The_Shadow_sheet.png"},
         "prefix": "Selflift/ES1_Luna_H3_Sampler_2MP",
     },
 }
