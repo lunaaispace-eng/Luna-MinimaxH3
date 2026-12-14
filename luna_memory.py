@@ -210,7 +210,9 @@ def sliced_dense_attention(block, x, shift, scale, gate, mod_segments, rope_freq
     n = x.shape[0]
     heads, head_dim = attn.heads, attn.head_dim
     inner = heads * head_dim
-    keys = torch.empty((n, heads, head_dim), dtype=x.dtype, device=x.device)
+    # In the layout the attention call takes, (1, heads, n, head_dim), contiguous: a transposed view would make the
+    # backend copy all of K and V again for every query slice (2.5x slower steps at 154k tokens, 2026-12-14).
+    keys = torch.empty((1, heads, n, head_dim), dtype=x.dtype, device=x.device)
     values = torch.empty_like(keys)
 
     def project(start, end):
@@ -234,14 +236,15 @@ def sliced_dense_attention(block, x, shift, scale, gate, mod_segments, rope_freq
 
     for start in range(0, n, chunk):
         end = min(n, start + chunk)
-        _q, keys[start:end], values[start:end] = project(start, end)
-        del _q
+        _q, k, v = project(start, end)
+        keys[0, :, start:end] = k.transpose(0, 1)
+        values[0, :, start:end] = v.transpose(0, 1)
+        del _q, k, v
     for start in range(0, n, chunk):
         end = min(n, start + chunk)
-        q = project(start, end)[0]
-        out = optimized_attention(AttentionTensorContainer(q.transpose(0, 1).unsqueeze(0)),
-                                  AttentionTensorContainer(keys.transpose(0, 1).unsqueeze(0)),
-                                  AttentionTensorContainer(values.transpose(0, 1).unsqueeze(0)), heads,
+        q = project(start, end)[0].transpose(0, 1).unsqueeze(0).contiguous()
+        out = optimized_attention(AttentionTensorContainer(q), AttentionTensorContainer(keys),
+                                  AttentionTensorContainer(values), heads,
                                   preferred_attention=attn.comfy_attention, mask=None, skip_reshape=True,
                                   transformer_options=transformer_options)
         del q
@@ -363,11 +366,31 @@ def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_f
     del out
 
 
+def _dense_needs_slices(state, n, hidden, attn, device, transformer_options) -> bool:
+    """Whether a dense call runs in query slices: decided at the first dense call of a sampling run for its token
+    count and kept for the run (`state`, cleared at the run's cleanup). The first call sees the memory dynamic VRAM
+    can still give; later figures, read after the weights loaded, undercount it (a 2 MP render's step 1 fit
+    full-size, then steps flipped to slices, 2026-12-14). Without `state` each call decides."""
+    memo = ("dense", int(n))
+    if state is not None and memo in state:
+        return state[memo]
+    sliced = not dense_fits(n, hidden, attn.heads, attn.head_dim, _free_bytes(device, transformer_options))
+    if state is not None:
+        state[memo] = sliced
+    return sliced
+
+
+def _reset_run_state(state, model_patcher):
+    """ON_CLEANUP: the sampling run has ended; the next run decides afresh."""
+    state.clear()
+
+
 def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention=None, *,
-                          chunk=CHUNK):
+                          chunk=CHUNK, state=None):
     """ComfyUI's H3 block with the feed-forward in slices, sol-attn calls streamed, other attention input freed early.
 
-    Returns `x`, updated in place as ComfyUI's block does.
+    `state`: the per-run memo `apply_memory_saving` shares between the blocks of one patcher. Returns `x`, updated in
+    place as ComfyUI's block does.
     """
     chunk = max(1, int(chunk))
     shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(t_emb)
@@ -382,8 +405,7 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
         streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
                                   transformer_options, sparse[0], sparse[1], rows, head_group=group)
     elif (attention is None and x.shape[0] > chunk and can_slice_dense(self, transformer_options)
-          and not dense_fits(x.shape[0], x.shape[1], self.attn.heads, self.attn.head_dim,
-                             _free_bytes(x.device, transformer_options))):
+          and _dense_needs_slices(state, x.shape[0], x.shape[1], self.attn, x.device, transformer_options)):
         if ("dense", x.shape[0]) not in _told:
             _told.add(("dense", x.shape[0]))
             logging.info("%s: dense attention in query slices of %d for %d tokens", _LOG, chunk, x.shape[0])
@@ -429,8 +451,11 @@ def apply_memory_saving(model, chunk: int = CHUNK) -> bool:
             logging.info("%s off: another node patches the H3 blocks (%s); left as it is", _LOG,
                          getattr(function, "__qualname__", None) or type(function).__name__)
             return False
-    forward = functools.partial(patched_block_forward, chunk=max(1, int(chunk)))
+    state = {}
+    forward = functools.partial(patched_block_forward, chunk=max(1, int(chunk)), state=state)
     for index, block in enumerate(blocks):
         model.add_object_patch(f"diffusion_model.blocks.{index}.forward", types.MethodType(forward, block))
     model.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_PREPARE_STATE, "luna_memory", record_free)
+    model.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_CLEANUP, "luna_memory",
+                                functools.partial(_reset_run_state, state))
     return True

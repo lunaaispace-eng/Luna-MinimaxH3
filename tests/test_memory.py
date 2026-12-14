@@ -564,6 +564,73 @@ class FreeBytesTests(unittest.TestCase):
         self.assertIsNone(luna_memory._free_bytes(torch.device("cpu"), {}))
 
 
+class DenseRunMemoTests(unittest.TestCase):
+    """The dense full-size-or-slices choice is made once per sampling run and token count, at the first dense call,
+    and kept until the run's cleanup. A user's 2 MP, 20 s render (2026-12-14): step 1 ran dense attention full-size
+    in 88.9 s, then the free-memory figure, read after the weights had loaded, flipped later steps to query slices
+    at 221 s a step."""
+
+    def setUp(self):
+        self.patcher = tiny_multihead_model(heads=3)
+        self.block, self.args = capture_block_args(self.patcher)
+        self.expected = stock(self.block, self.args)
+
+    def run_call(self, state, free):
+        seen = []
+        real = h3.Attention.forward
+
+        def spy(attn_self, h, rope_freqs=None, transformer_options={}):
+            seen.append(h.shape[0])
+            return real(attn_self, h, rope_freqs=rope_freqs, transformer_options=transformer_options)
+
+        with patch.object(luna_memory, "_free_bytes", return_value=free), patch.object(h3.Attention, "forward", spy):
+            got = luna_memory.patched_block_forward(
+                self.block, self.args["x"].clone(), self.args["t_emb"], self.args["mod_segments"],
+                self.args["rope_freqs"], transformer_options=dict(self.args["transformer_options"]), chunk=3,
+                state=state)
+        torch.testing.assert_close(got, self.expected, atol=1e-6, rtol=1e-5)
+        return bool(seen)  # True: the full-size dense call ran
+
+    def test_first_dense_call_decides_full_size_for_the_run(self):
+        state = {}
+        self.assertTrue(self.run_call(state, 10 ** 15))
+        self.assertTrue(self.run_call(state, 0))  # later in the run, little free memory: still full-size
+
+    def test_first_dense_call_decides_slices_for_the_run(self):
+        state = {}
+        self.assertFalse(self.run_call(state, 0))
+        self.assertFalse(self.run_call(state, 10 ** 15))
+
+    def test_without_run_state_each_call_decides(self):
+        self.assertTrue(self.run_call(None, 10 ** 15))
+        self.assertFalse(self.run_call(None, 0))
+
+    def test_cleanup_clears_the_run_state(self):
+        model = tiny_multihead_model(heads=3)
+        self.assertTrue(luna_memory.apply_memory_saving(model))
+        state = model.object_patches["diffusion_model.blocks.0.forward"].__func__.keywords["state"]
+        state[("dense", 5)] = True
+        callbacks = model.get_all_callbacks(comfy.patcher_extension.CallbacksMP.ON_CLEANUP)
+        self.assertTrue(callbacks)
+        for callback in callbacks:
+            callback(model)
+        self.assertEqual(state, {})
+
+    def test_sliced_dense_hands_contiguous_queries_keys_and_values(self):
+        layouts = []
+        real = luna_memory.optimized_attention
+
+        def spy(q, k, v, heads, **kwargs):
+            layouts.append(tuple(container.peek().is_contiguous() for container in (q, k, v)))
+            return real(q, k, v, heads, **kwargs)
+
+        with patch.object(luna_memory, "_free_bytes", return_value=0), \
+                patch.object(luna_memory, "optimized_attention", spy):
+            torch.testing.assert_close(ours(self.block, self.args, 3), self.expected, atol=1e-6, rtol=1e-5)
+        self.assertTrue(layouts)
+        self.assertTrue(all(all(layout) for layout in layouts), layouts)
+
+
 class DenseDecisionTests(unittest.TestCase):
     def test_dense_slices_only_when_the_full_path_does_not_fit(self):
         need = luna_memory.dense_bytes(1000, 5376, 56, 128)
