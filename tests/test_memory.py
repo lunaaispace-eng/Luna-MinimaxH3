@@ -19,6 +19,11 @@ import comfy.sample  # noqa: E402
 import comfy.samplers  # noqa: E402
 from comfy.ldm.minimax import model as h3  # noqa: E402
 
+try:
+    from comfy_extras import nodes_sparse_attention as nsa  # noqa: E402
+except Exception:  # comfy_kitchen missing
+    nsa = None
+
 import luna_memory  # noqa: E402
 
 
@@ -50,9 +55,10 @@ def capture_block_args(patcher):
     return block, captured
 
 
-def stock(block, args, segments=None):
+def stock(block, args, segments=None, attention=None):
     return h3.DiTBlock.forward(block, args["x"].clone(), args["t_emb"], segments or args["mod_segments"],
-                               args["rope_freqs"], transformer_options=dict(args["transformer_options"]))
+                               args["rope_freqs"], transformer_options=dict(args["transformer_options"]),
+                               attention=attention)
 
 
 def ours(block, args, chunk, segments=None, attention=None):
@@ -159,6 +165,89 @@ class PatchedBlockTests(unittest.TestCase):
         result = sample_once(self.patcher, steps=2)
         for got, want in zip(result.unbind(), expected.unbind()):
             torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-4)
+
+
+class FakeSparsePatch:
+    """ComfyUI's SparseAttnPatch as the H3 producer path calls it; the kernel is a fixed function of q, k and v."""
+
+    def __init__(self, vsa=False):
+        self.vsa = vsa
+        self.calls = []
+
+    def sinks(self, transformer_options, tokens):
+        return (0, 1), (0, 1)
+
+    def log_once(self, key, message):
+        pass
+
+    def sol_attn_chunked(self, key, chunks, n, heads, freqs, qk_norm_weights, **kwargs):
+        parts = list(chunks())
+        qkv = torch.cat(parts)
+        self.calls.append({"key": key, "rows": [p.shape[0] for p in parts], "n": n, "heads": heads, "kwargs": kwargs})
+        inner = qkv.shape[1] // 3
+        q, k, v = qkv.split(inner, dim=-1)
+        return (q * 1.5 + v - 0.25 * k.mean(0, keepdim=True)).reshape(n, heads, inner // heads)
+
+
+@unittest.skipIf(nsa is None, "ComfyUI's sparse attention needs comfy_kitchen")
+class StreamedSparseTests(unittest.TestCase):
+    def setUp(self):
+        self.patcher = tiny_h3_model()
+        self.block, self.args = capture_block_args(self.patcher)
+
+    def native_attention(self, fake):
+        """The attention closure ComfyUI's sol-attn block patch hands the block on an eligible call."""
+        captured = {}
+        block_patch = nsa.make_h3_block_patch(self.block, 0, fake)
+        with patch.object(nsa, "h3_eligible", lambda *a, **k: True):
+            block_patch({"img": self.args["x"], "t_emb": self.args["t_emb"], "mod_segments": self.args["mod_segments"],
+                         "rope_freqs": self.args["rope_freqs"], "transformer_options": {}},
+                        {"original_block": lambda args: captured.update(args) or {"img": args["img"]}})
+        return captured["attention"]
+
+    def test_streamed_equals_native(self):
+        native, streamed = FakeSparsePatch(), FakeSparsePatch()
+        with patch.object(nsa, "PRODUCER_CHUNK", 3):
+            expected = stock(self.block, self.args, attention=self.native_attention(native))
+            attention = self.native_attention(streamed)
+            with patch.object(nsa, "h3_sparse_attention", side_effect=AssertionError("ComfyUI's full-h path ran")):
+                result = ours(self.block, self.args, 3, attention=attention)
+        torch.testing.assert_close(result, expected, atol=1e-6, rtol=1e-5)
+        self.assertEqual(len(streamed.calls), 1)
+        self.assertEqual(streamed.calls[0]["key"], native.calls[0]["key"])
+        self.assertEqual(streamed.calls[0]["rows"], native.calls[0]["rows"])
+        self.assertGreater(len(streamed.calls[0]["rows"]), 2)
+        self.assertEqual(streamed.calls[0]["kwargs"], native.calls[0]["kwargs"])
+
+    def test_native_sparse_recognises_comfy_closure(self):
+        fake = FakeSparsePatch()
+        found = luna_memory.native_sparse(self.native_attention(fake))
+        self.assertIsNotNone(found)
+        self.assertIs(found[0], fake)
+        self.assertEqual(found[1], 0)
+
+    def test_unrecognised_attention_runs_as_given(self):
+        seen = []
+
+        def attention(h, rope_freqs=None, transformer_options={}):
+            seen.append(h.shape[0])
+            return self.block.attn(h, rope_freqs=rope_freqs, transformer_options=transformer_options)
+
+        self.assertIsNone(luna_memory.native_sparse(attention))
+        expected = stock(self.block, self.args)
+        torch.testing.assert_close(ours(self.block, self.args, 3, attention=attention), expected, atol=1e-6, rtol=1e-5)
+        self.assertEqual(seen, [self.args["x"].shape[0]])
+
+    def test_vsa_patch_runs_native(self):
+        self.assertIsNone(luna_memory.native_sparse(self.native_attention(FakeSparsePatch(vsa=True))))
+
+    def test_has_native_sparse(self):
+        plain = tiny_h3_model()
+        self.assertFalse(luna_memory.has_native_sparse(plain))
+        sparse = nsa.apply_block_sparse_attention(
+            plain, tau=1.3, topk_ratio=0.0, vsa=False, start_percent=0.2, end_percent=1.0, min_tokens=12288,
+            dense_blocks=set(), sink_conditioning="exact_kv_and_rows", extra_tokens=256, verbose=False)
+        self.assertTrue(luna_memory.has_native_sparse(sparse))
 
 
 if __name__ == "__main__":
