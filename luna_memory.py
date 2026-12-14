@@ -5,7 +5,9 @@ Every DiT block of a pass model gets a forward that keeps no full-size buffer lo
 - a sparse call that ComfyUI's sol-attn hands the block (`comfy_extras/nodes_sparse_attention.py`) is fed slice by
   slice: each slice's input is built from the block's input rows straight into sol-attn's producer, and the result
   is projected back slice by slice, so neither the full attention input nor its full projection ever exists;
-- any other attention call keeps ComfyUI's own attention, and its input is freed as soon as the attention has it.
+- a dense call (no sol-attn closure) that would not fit in free GPU memory runs with K and V whole and the queries,
+  their attention and its projection slice by slice; one that fits, or that another attention patch or override owns,
+  keeps ComfyUI's own attention, and its input is freed as soon as the attention has it.
 The math and the kernels are ComfyUI's own (`comfy/ldm/minimax/model.py`, `DiTBlock.forward`;
 `h3_sparse_attention`, GPL-3.0, adapted in `streamed_sparse_attention`). Anything this module does not recognise is
 left to ComfyUI, with one log line.
@@ -22,11 +24,16 @@ import types
 import torch
 
 import comfy.model_management
+import comfy.quant_ops
 from comfy.ldm.minimax import model as h3
+from comfy.ldm.modules.attention import AttentionTensorContainer, optimized_attention
 
 _SPARSE_MODULE = "nodes_sparse_attention"
 _SPARSE_ATTENTION = "make_h3_block_patch.<locals>.attention"
 _SPARSE_BLOCK_PATCH = "make_h3_block_patch.<locals>.block_patch"
+_SPARSE_OVERRIDE = "make_attention_override.<locals>.override"
+_BACKEND_OVERRIDE = "ModelPatcher.set_model_optimized_attention.<locals>.optimized_attention_override"
+_KJ_ATTENTION = "minimax_attn_lowmem_forward"  # KJNodes Low VRAM Attention: the same math, head groups only
 
 
 def _is_sparse_module(name) -> bool:
@@ -48,6 +55,7 @@ CHUNK = int(getattr(_loaded_sparse_module(), "PRODUCER_CHUNK", 4096))
 # head is taken as its int8 q, k and v (3 x head_dim bytes) and its bf16 result (2 x head_dim bytes), times a margin
 # for the kernel's own temporaries. Heads go in groups only when all of them at once would not fit in free memory.
 CARRIER_FACTOR = 1.5
+DENSE_FACTOR = 1.25  # ESTIMATED margin over the full-size dense buffers (h, q, k, v, the result)
 MARGIN_BYTES = 512 * 1024 ** 2
 _told = set()
 
@@ -122,6 +130,92 @@ def heads_per_group(n: int, heads: int, head_dim: int, free_bytes) -> int:
         return heads
     room = usable - n * heads * head_dim * 2
     return max(1, min(heads, int(room // max(1, carrier_bytes(n, 1, head_dim)))))
+
+
+def dense_bytes(n: int, hidden: int, heads: int, head_dim: int) -> int:
+    """ESTIMATED working memory of ComfyUI's dense H3 attention: h, q, k, v and the result, full size."""
+    return int(n * (hidden + 4 * heads * head_dim) * 2 * DENSE_FACTOR)
+
+
+def dense_fits(n: int, hidden: int, heads: int, head_dim: int, free_bytes) -> bool:
+    """Whether the full-size dense attention fits in `free_bytes` (None: not CUDA, take it as fitting)."""
+    return free_bytes is None or dense_bytes(n, hidden, heads, head_dim) <= free_bytes - MARGIN_BYTES
+
+
+def _override_takes_slices(override) -> bool:
+    """Whether every attention override on the hook works on query slices: none, ComfyUI's backend selector, or
+    ComfyUI's sol-attn override (which sends a slice to its dense fallback) over one of those."""
+    if override is None:
+        return True
+    name = getattr(override, "__qualname__", "")
+    if name == _BACKEND_OVERRIDE:
+        return True
+    if name == _SPARSE_OVERRIDE and _is_sparse_module(getattr(override, "__module__", "")):
+        try:
+            previous = inspect.getclosurevars(override).nonlocals.get("previous")
+        except (TypeError, ValueError):
+            return False
+        return _override_takes_slices(previous)
+    return False
+
+
+def can_slice_dense(block, transformer_options) -> bool:
+    """A dense call can run in query slices: the block's attention is ComfyUI's (or KJ's identical one) and no
+    other override would see a different query shape."""
+    forward = block.attn.__dict__.get("forward")
+    if forward is not None and getattr(getattr(forward, "__func__", forward), "__name__", "") != _KJ_ATTENTION:
+        return False
+    return _override_takes_slices(transformer_options.get("optimized_attention_override"))
+
+
+def sliced_dense_attention(block, x, shift, scale, gate, mod_segments, rope_freqs, transformer_options,
+                           chunk) -> None:
+    """The block's dense attention half, written into `x` in place: K and V of all rows first, then per `chunk`
+    rows the queries, their attention against all keys, the projection and the gated residual. Each slice's input is
+    built from `x`; a row is updated only after its own query was taken, and K and V come from the unchanged input.
+    The projection runs twice (once for K and V, once for the queries)."""
+    attn = block.attn
+    n = x.shape[0]
+    heads, head_dim = attn.heads, attn.head_dim
+    inner = heads * head_dim
+    keys = torch.empty((n, heads, head_dim), dtype=x.dtype, device=x.device)
+    values = torch.empty_like(keys)
+
+    def project(start, end):
+        rows = end - start
+        h = h3._mod_scale_shift(block.norm1(x[start:end]), shift, scale, slice_segments(mod_segments, start, end))
+        q, k, v = attn.qkv_proj(h).split(inner, dim=-1)
+        del h
+        v = v.view(rows, heads, head_dim)
+        if rope_freqs is not None:
+            q = q.view(1, rows, heads, head_dim)
+            k = k.view(1, rows, heads, head_dim)
+            qw = comfy.model_management.cast_to(attn.q_norm.weight, device=x.device)
+            kw = comfy.model_management.cast_to(attn.k_norm.weight, device=x.device)
+            comfy.quant_ops.ck.rms_rope_split_half_(q, k, rope_freqs[:, start:end], qw, kw, epsilon=attn.q_norm.eps,
+                                                    rot_dim=rope_freqs.shape[-3] * 2)
+            q, k = q[0], k[0]
+        else:
+            q = attn.q_norm(q.view(rows, heads, head_dim))
+            k = attn.k_norm(k.view(rows, heads, head_dim))
+        return q, k, v
+
+    for start in range(0, n, chunk):
+        end = min(n, start + chunk)
+        _q, keys[start:end], values[start:end] = project(start, end)
+        del _q
+    for start in range(0, n, chunk):
+        end = min(n, start + chunk)
+        q = project(start, end)[0]
+        out = optimized_attention(AttentionTensorContainer(q.transpose(0, 1).unsqueeze(0)),
+                                  AttentionTensorContainer(keys.transpose(0, 1).unsqueeze(0)),
+                                  AttentionTensorContainer(values.transpose(0, 1).unsqueeze(0)), heads,
+                                  preferred_attention=attn.comfy_attention, mask=None, skip_reshape=True,
+                                  transformer_options=transformer_options)
+        del q
+        h3._mod_gate(x[start:end], gate, attn.out_proj(out.squeeze(0)), slice_segments(mod_segments, start, end))
+        del out
+    del keys, values
 
 
 def _free_bytes(device):
@@ -201,6 +295,13 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
             logging.info("%s: sol-attn in groups of %d heads (of %d) for %d tokens", _LOG, group, attn.heads, x.shape[0])
         streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
                                   transformer_options, sparse[0], sparse[1], rows, head_group=group)
+    elif (attention is None and x.shape[0] > chunk and can_slice_dense(self, transformer_options)
+          and not dense_fits(x.shape[0], x.shape[1], self.attn.heads, self.attn.head_dim, _free_bytes(x.device))):
+        if ("dense", x.shape[0]) not in _told:
+            _told.add(("dense", x.shape[0]))
+            logging.info("%s: dense attention in query slices of %d for %d tokens", _LOG, chunk, x.shape[0])
+        sliced_dense_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs, transformer_options,
+                               chunk)
     else:
         h = h3._mod_scale_shift(self.norm1(x), shift_msa, scale_msa, mod_segments)
         out = (self.attn if attention is None else attention)(h, rope_freqs=rope_freqs,

@@ -318,5 +318,81 @@ class HeadGroupTests(unittest.TestCase):
         self.assertEqual(luna_memory.heads_per_group(1000, 56, 128, free_bytes=0), 1)
 
 
+class SlicedDenseTests(unittest.TestCase):
+    """Dense calls (no sol-attn closure): K and V whole, the queries and their output slice by slice."""
+
+    def setUp(self):
+        self.patcher = tiny_multihead_model(heads=3)
+        self.block, self.args = capture_block_args(self.patcher)
+        self.expected = stock(self.block, self.args)
+        no_room = patch.object(luna_memory, "_free_bytes", return_value=0)  # the full-size dense path would not fit
+        no_room.start()
+        self.addCleanup(no_room.stop)
+
+    def test_sliced_dense_equals_stock_without_full_attention_call(self):
+        with patch.object(h3.Attention, "forward", side_effect=AssertionError("full-size attention input built")):
+            for chunk in (1, 3, 5):
+                with self.subTest(chunk=chunk):
+                    torch.testing.assert_close(ours(self.block, self.args, chunk), self.expected, atol=1e-6, rtol=1e-5)
+
+    def test_one_slice_runs_stock(self):
+        seen = []
+        real = h3.Attention.forward
+
+        def spy(attn_self, h, rope_freqs=None, transformer_options={}):
+            seen.append(h.shape[0])
+            return real(attn_self, h, rope_freqs=rope_freqs, transformer_options=transformer_options)
+
+        with patch.object(h3.Attention, "forward", spy):
+            torch.testing.assert_close(ours(self.block, self.args, 10 ** 6), self.expected, atol=1e-6, rtol=1e-5)
+        self.assertEqual(seen, [self.args["x"].shape[0]])
+
+    def test_other_attention_patch_runs_as_given(self):
+        seen = []
+
+        def foreign(h, rope_freqs=None, transformer_options={}):
+            seen.append(h.shape[0])
+            return h3.Attention.forward(self.block.attn, h, rope_freqs=rope_freqs, transformer_options=transformer_options)
+
+        self.block.attn.forward = foreign
+        try:
+            torch.testing.assert_close(ours(self.block, self.args, 3), self.expected, atol=1e-6, rtol=1e-5)
+        finally:
+            del self.block.attn.forward
+        self.assertEqual(seen, [self.args["x"].shape[0]])
+
+    def test_kj_low_vram_attention_still_slices(self):
+        def minimax_attn_lowmem_forward(attn_self, h, rope_freqs=None, transformer_options={}):
+            raise AssertionError("the KJ forward is math-identical; the sliced path replaces it")
+
+        self.block.attn.forward = types.MethodType(minimax_attn_lowmem_forward, self.block.attn)
+        try:
+            torch.testing.assert_close(ours(self.block, self.args, 3), self.expected, atol=1e-6, rtol=1e-5)
+        finally:
+            del self.block.attn.forward
+
+    def test_unknown_attention_override_runs_stock(self):
+        seen = []
+
+        def override(func, *args, **kwargs):
+            seen.append(args[0].shape)
+            return func(*args, **kwargs)
+
+        args = dict(self.args, transformer_options={"optimized_attention_override": override})
+        expected = stock(self.block, args)
+        seen.clear()
+        torch.testing.assert_close(ours(self.block, args, 3), expected, atol=1e-6, rtol=1e-5)
+        self.assertEqual(len(seen), 1)
+
+
+class DenseDecisionTests(unittest.TestCase):
+    def test_dense_slices_only_when_the_full_path_does_not_fit(self):
+        need = luna_memory.dense_bytes(1000, 5376, 56, 128)
+        self.assertGreater(need, 1000 * 4 * 7168 * 2)
+        self.assertTrue(luna_memory.dense_fits(1000, 5376, 56, 128, None))
+        self.assertTrue(luna_memory.dense_fits(1000, 5376, 56, 128, need + luna_memory.MARGIN_BYTES))
+        self.assertFalse(luna_memory.dense_fits(1000, 5376, 56, 128, need))
+
+
 if __name__ == "__main__":
     unittest.main()
