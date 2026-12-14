@@ -1,7 +1,8 @@
 """Luna memory mode for MiniMax H3: Luna-H3-Sampler's `memory_saving`.
 
 Every DiT block of a pass model gets a forward that keeps no full-size buffer longer than it must:
-- the feed-forward runs `chunk` rows at a time (norm, modulation, MLP and the gated residual are row by row);
+- the feed-forward runs in at most `FEED_SLICES` slices of at least `chunk` rows (norm, modulation, MLP and the gated
+  residual are row by row);
 - a sparse call that ComfyUI's sol-attn hands the block (`comfy_extras/nodes_sparse_attention.py`) is fed slice by
   slice: each slice's input is built from the block's input rows straight into sol-attn's producer, and the result
   is projected back slice by slice, so neither the full attention input nor its full projection ever exists;
@@ -16,6 +17,7 @@ left to ComfyUI, with one log line.
 from __future__ import annotations
 
 import functools
+import importlib
 import inspect
 import logging
 import sys
@@ -34,6 +36,10 @@ _SPARSE_BLOCK_PATCH = "make_h3_block_patch.<locals>.block_patch"
 _SPARSE_OVERRIDE = "make_attention_override.<locals>.override"
 _BACKEND_OVERRIDE = "ModelPatcher.set_model_optimized_attention.<locals>.optimized_attention_override"
 _KJ_ATTENTION = "minimax_attn_lowmem_forward"  # KJNodes Low VRAM Attention: the same math, head groups only
+_KJ_BLOCK = "minimax_block_lowmem_forward"  # its block forward: ComfyUI's, with the attention input freed early
+_STOCK_ATTENTION_FORWARD = h3.Attention.forward  # ComfyUI's unpatch leaves this bound in the instance's __dict__
+_COMFY_ATTENTION = "comfy.ldm.modules.attention"
+_GROUP_MEMO = "luna_memory_heads"  # our entry in sol-attn's per-run statistics dict
 
 
 def _is_sparse_module(name) -> bool:
@@ -57,6 +63,10 @@ CHUNK = int(getattr(_loaded_sparse_module(), "PRODUCER_CHUNK", 4096))
 CARRIER_FACTOR = 1.5
 DENSE_FACTOR = 1.25  # ESTIMATED margin over the full-size dense buffers (h, q, k, v, the result)
 MARGIN_BYTES = 512 * 1024 ** 2
+# The feed-forward and the attention projection go in at most this many slices: every call of a LoRA-patched weight
+# that dynamic VRAM keeps off the card dequantises it and applies the LoRA again, so fewer calls cost less. At 2 MP x
+# 362 frames (~218k tokens) a slice is ~27k rows, ~2.6 GB of feed-forward working memory (ESTIMATED).
+FEED_SLICES = 8
 _told = set()
 
 # ComfyUI's `DiTBlock.forward` parameters, as of ComfyUI e99239bf3 (2026-12-05).
@@ -77,11 +87,17 @@ def slice_segments(segments: list, start: int, end: int) -> list:
     return out
 
 
+def feed_rows(n: int, chunk: int) -> int:
+    """Rows per feed-forward or projection slice: at least `chunk`, and no more than `FEED_SLICES` slices."""
+    return max(1, int(chunk), -(-int(n) // FEED_SLICES))
+
+
 def _sliced_feed_forward(block, x, shift, scale, gate, mod_segments, chunk):
-    """The block's MLP half, `chunk` rows at a time, written into `x` in place."""
+    """The block's MLP half, `feed_rows` rows at a time, written into `x` in place."""
     n = x.shape[0]
-    for start in range(0, n, chunk):
-        end = min(n, start + chunk)
+    rows_per_slice = feed_rows(n, chunk)
+    for start in range(0, n, rows_per_slice):
+        end = min(n, start + rows_per_slice)
         segments = slice_segments(mod_segments, start, end)
         rows = x[start:end]
         h = h3._mod_scale_shift(block.norm2(rows), shift, scale, segments)
@@ -142,14 +158,27 @@ def dense_fits(n: int, hidden: int, heads: int, head_dim: int, free_bytes) -> bo
     return free_bytes is None or dense_bytes(n, hidden, heads, head_dim) <= free_bytes - MARGIN_BYTES
 
 
+def _is_comfy_attention(function) -> bool:
+    """Whether `function` is one of ComfyUI's own attention functions (`comfy.ldm.modules.attention.attention_*`)."""
+    module = sys.modules.get(_COMFY_ATTENTION)
+    name = getattr(function, "__name__", "")
+    return module is not None and name.startswith("attention") and getattr(module, name, None) is function
+
+
 def _override_takes_slices(override) -> bool:
-    """Whether every attention override on the hook works on query slices: none, ComfyUI's backend selector, or
-    ComfyUI's sol-attn override (which sends a slice to its dense fallback) over one of those."""
+    """Whether every attention override on the hook works on query slices: none, ComfyUI's backend selector holding
+    one of ComfyUI's own attention functions, or ComfyUI's sol-attn override (which sends a slice to its dense
+    fallback) over one of those. A backend selector holding another function (a router that reads positions from the
+    query length) does not."""
     if override is None:
         return True
     name = getattr(override, "__qualname__", "")
     if name == _BACKEND_OVERRIDE:
-        return True
+        try:
+            function = inspect.getclosurevars(override).nonlocals.get("optimized_attention")
+        except (TypeError, ValueError):
+            return False
+        return _is_comfy_attention(function)
     if name == _SPARSE_OVERRIDE and _is_sparse_module(getattr(override, "__module__", "")):
         try:
             previous = inspect.getclosurevars(override).nonlocals.get("previous")
@@ -163,8 +192,10 @@ def can_slice_dense(block, transformer_options) -> bool:
     """A dense call can run in query slices: the block's attention is ComfyUI's (or KJ's identical one) and no
     other override would see a different query shape."""
     forward = block.attn.__dict__.get("forward")
-    if forward is not None and getattr(getattr(forward, "__func__", forward), "__name__", "") != _KJ_ATTENTION:
-        return False
+    if forward is not None:
+        function = getattr(forward, "__func__", forward)
+        if function is not _STOCK_ATTENTION_FORWARD and getattr(function, "__name__", "") != _KJ_ATTENTION:
+            return False
     return _override_takes_slices(transformer_options.get("optimized_attention_override"))
 
 
@@ -218,12 +249,42 @@ def sliced_dense_attention(block, x, shift, scale, gate, mod_segments, rope_freq
     del keys, values
 
 
+def _aimdo_bytes(device) -> int:
+    """Weight memory ComfyUI's dynamic VRAM (aimdo) would give back, counted as ComfyUI's own
+    `ModelPatcher.get_free_memory` counts it; 0 when aimdo is off, missing or fails."""
+    try:
+        import comfy.memory_management as memory_management
+        if not getattr(memory_management, "aimdo_enabled", False):
+            return 0
+        vbar = importlib.import_module("comfy_aimdo.model_vbar")
+        index = device.index if getattr(device, "type", None) == "cuda" else None
+        return max(0, int(vbar.vbars_analyze(index) or 0))
+    except Exception:
+        return 0
+
+
 def _free_bytes(device):
-    """GPU memory free now: the driver's free memory plus what PyTorch holds unused. None off CUDA."""
+    """GPU memory Luna can use now: the driver's free memory, what PyTorch holds unused, and the weight memory dynamic
+    VRAM would give back. None off CUDA."""
     if getattr(device, "type", None) != "cuda":
         return None
     free, _total = torch.cuda.mem_get_info(device)
-    return free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
+    return (free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
+            + _aimdo_bytes(device))
+
+
+def _run_heads_per_group(patch, n, attn, device) -> int:
+    """`heads_per_group`, decided once per sampling run and token count: kept in sol-attn's own per-run statistics
+    dict (`patch.pooled`, replaced by its reset when the run ends), so every step of the run uses the same groups and
+    the same statistics keys."""
+    pooled = getattr(patch, "pooled", None)
+    memo = (_GROUP_MEMO, int(n))
+    if isinstance(pooled, dict) and memo in pooled:
+        return pooled[memo]
+    group = heads_per_group(n, attn.heads, attn.head_dim, _free_bytes(device))
+    if isinstance(pooled, dict):
+        pooled[memo] = group
+    return group
 
 
 def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_freqs, transformer_options, patch,
@@ -271,8 +332,9 @@ def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_f
                                             rope_eps=attn.q_norm.eps)
             out[:, first * head_dim:last * head_dim] = result.reshape(n, (last - first) * head_dim)
             del result
-    for start in range(0, n, chunk):
-        end = min(n, start + chunk)
+    rows_per_slice = feed_rows(n, chunk)  # the projection's rows are independent: sol-attn's slices are not needed
+    for start in range(0, n, rows_per_slice):
+        end = min(n, start + rows_per_slice)
         h3._mod_gate(x[start:end], gate, attn.out_proj(out[start:end]), slice_segments(mod_segments, start, end))
     del out
 
@@ -289,7 +351,7 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
     if sparse is not None:
         rows = int(getattr(sys.modules.get(attention.__module__), "PRODUCER_CHUNK", CHUNK))
         attn = self.attn
-        group = heads_per_group(x.shape[0], attn.heads, attn.head_dim, _free_bytes(x.device))
+        group = _run_heads_per_group(sparse[0], x.shape[0], attn, x.device)
         if group < attn.heads and (x.shape[0], group) not in _told:
             _told.add((x.shape[0], group))
             logging.info("%s: sol-attn in groups of %d heads (of %d) for %d tokens", _LOG, group, attn.heads, x.shape[0])
@@ -313,6 +375,13 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
     return x
 
 
+def _replaceable_block_forward(value) -> bool:
+    """A block-forward object patch ours may replace: ours, or KJ Low VRAM Attention's (ComfyUI's math)."""
+    function = getattr(value, "__func__", value)
+    return (getattr(function, "func", None) is patched_block_forward
+            or getattr(function, "__name__", "") == _KJ_BLOCK)
+
+
 def apply_memory_saving(model, chunk: int = CHUNK) -> bool:
     """Patch every DiT block of `model` (a ModelPatcher the caller owns: no clone here). True when applied."""
     diffusion_model = model.get_model_object("diffusion_model")
@@ -327,6 +396,14 @@ def apply_memory_saving(model, chunk: int = CHUNK) -> bool:
     if params != _BLOCK_PARAMS:
         logging.warning("%s off: ComfyUI's H3 block takes %s; this pack knows %s", _LOG, params, _BLOCK_PARAMS)
         return False
+    patches = getattr(model, "object_patches", {}) or {}
+    for index in range(len(blocks)):
+        existing = patches.get(f"diffusion_model.blocks.{index}.forward")
+        if existing is not None and not _replaceable_block_forward(existing):
+            function = getattr(existing, "__func__", existing)
+            logging.info("%s off: another node patches the H3 blocks (%s); left as it is", _LOG,
+                         getattr(function, "__qualname__", None) or type(function).__name__)
+            return False
     forward = functools.partial(patched_block_forward, chunk=max(1, int(chunk)))
     for index, block in enumerate(blocks):
         model.add_object_patch(f"diffusion_model.blocks.{index}.forward", types.MethodType(forward, block))

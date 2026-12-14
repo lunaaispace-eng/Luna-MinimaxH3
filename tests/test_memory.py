@@ -15,9 +15,11 @@ from h3_harness import av_latent, empty_cond, sampler, sigmas, tiny_h3_model  # 
 
 import torch  # noqa: E402
 
+import comfy.memory_management  # noqa: E402
 import comfy.sample  # noqa: E402
 import comfy.samplers  # noqa: E402
 from comfy.ldm.minimax import model as h3  # noqa: E402
+from comfy.ldm.modules import attention as comfy_attention  # noqa: E402
 
 try:
     from comfy_extras import nodes_sparse_attention as nsa  # noqa: E402
@@ -176,14 +178,16 @@ class PatchedBlockTests(unittest.TestCase):
     def test_composes_with_existing_block_and_mlp_patches(self):
         block = self.patcher.model.diffusion_model.blocks[0]
 
-        def other_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention=None):
+        def minimax_block_lowmem_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={},
+                                         attention=None):  # KJ Low VRAM Attention's block forward: the same math
             return h3.DiTBlock.forward(self, x, t_emb, mod_segments, rope_freqs,
                                        transformer_options=transformer_options, attention=attention)
 
         def halved_mlp(self, x):
             return torch.cat([h3.MLP.forward(self, part) for part in torch.chunk(x, 2, dim=0)])
 
-        self.patcher.add_object_patch("diffusion_model.blocks.0.forward", types.MethodType(other_block_forward, block))
+        self.patcher.add_object_patch("diffusion_model.blocks.0.forward",
+                                      types.MethodType(minimax_block_lowmem_forward, block))
         self.patcher.add_object_patch("diffusion_model.blocks.0.mlp.forward", types.MethodType(halved_mlp, block.mlp))
         expected = sample_once(tiny_h3_model(), steps=2)
         self.assertTrue(luna_memory.apply_memory_saving(self.patcher, chunk=3))
@@ -193,6 +197,53 @@ class PatchedBlockTests(unittest.TestCase):
         for got, want in zip(result.unbind(), expected.unbind()):
             torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-4)
 
+    def test_foreign_block_patch_leaves_model_unpatched(self):
+        block = self.patcher.model.diffusion_model.blocks[0]
+
+        def hyperflow_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention=None):
+            return x  # another pack's block forward with its own math (T8 HyperFlow remaps t_emb and mod_segments)
+
+        foreign = types.MethodType(hyperflow_block_forward, block)
+        self.patcher.add_object_patch("diffusion_model.blocks.0.forward", foreign)
+        with self.assertLogs(level=logging.INFO) as logs:
+            self.assertFalse(luna_memory.apply_memory_saving(self.patcher))
+        self.assertIs(self.patcher.object_patches["diffusion_model.blocks.0.forward"], foreign)
+        self.assertEqual(len([k for k in self.patcher.object_patches if k.endswith(".forward")]), 1)
+        self.assertEqual(len([line for line in logs.output if "memory" in line.lower()]), 1)
+
+    def test_applying_twice_keeps_ours(self):
+        self.assertTrue(luna_memory.apply_memory_saving(self.patcher, chunk=3))
+        self.assertTrue(luna_memory.apply_memory_saving(self.patcher, chunk=3))
+        self.assertTrue(is_ours(self.patcher.object_patches["diffusion_model.blocks.0.forward"]))
+
+    def test_feed_forward_in_at_most_eight_slices(self):
+        n = self.args["x"].shape[0]
+        self.assertGreater(n, 8)
+        rows = []
+        real = h3.MLP.forward
+
+        def spy(mlp_self, x):
+            rows.append(x.shape[0])
+            return real(mlp_self, x)
+
+        with patch.object(h3.MLP, "forward", spy):
+            result = ours(self.block, self.args, 1)
+        torch.testing.assert_close(result, stock(self.block, self.args), atol=1e-6, rtol=1e-5)
+        self.assertLessEqual(len(rows), 8)
+        self.assertGreater(len(rows), 1)
+        self.assertEqual(sum(rows), n)
+
+
+def native_attention_for(block, args, fake):
+    """The attention closure ComfyUI's sol-attn block patch hands `block` on an eligible call."""
+    captured = {}
+    block_patch = nsa.make_h3_block_patch(block, 0, fake)
+    with patch.object(nsa, "h3_eligible", lambda *a, **k: True):
+        block_patch({"img": args["x"], "t_emb": args["t_emb"], "mod_segments": args["mod_segments"],
+                     "rope_freqs": args["rope_freqs"], "transformer_options": {}},
+                    {"original_block": lambda a: captured.update(a) or {"img": a["img"]}})
+    return captured["attention"]
+
 
 class FakeSparsePatch:
     """ComfyUI's SparseAttnPatch as the H3 producer path calls it; the kernel is a fixed function of q, k and v."""
@@ -200,6 +251,7 @@ class FakeSparsePatch:
     def __init__(self, vsa=False):
         self.vsa = vsa
         self.calls = []
+        self.pooled = {}  # as ComfyUI's: replaced by reset() when a sampling run ends
 
     def sinks(self, transformer_options, tokens):
         return (0, 1), (0, 1)
@@ -306,6 +358,41 @@ class HeadGroupTests(unittest.TestCase):
         _, fake = self.streamed(3)
         self.assertEqual(fake.calls[0]["key"], (0, self.args["x"].shape[0], ()))
 
+    def test_group_size_kept_for_the_whole_run(self):
+        fake = FakeSparsePatch()
+        attention = native_attention_for(self.block, self.args, fake)
+        with patch.object(luna_memory, "_free_bytes", side_effect=[0, 10 ** 15, 10 ** 15]):
+            first = ours(self.block, self.args, 3, attention=attention)
+            second = ours(self.block, self.args, 3, attention=attention)
+        torch.testing.assert_close(first, second, atol=0, rtol=0)
+        keys = [call["key"] for call in fake.calls]
+        self.assertEqual(len(keys), 6)
+        self.assertEqual(keys[:3], keys[3:])
+        fake.pooled = {}  # ComfyUI's reset at the end of the run: the next run decides again
+        with patch.object(luna_memory, "_free_bytes", return_value=10 ** 15):
+            ours(self.block, self.args, 3, attention=attention)
+        self.assertEqual(fake.calls[-1]["heads"], 3)
+
+    def test_out_proj_in_at_most_eight_slices(self):
+        x = self.args["x"].clone()
+        n = x.shape[0]
+        self.assertGreater(n, 8)
+        shift, scale, gate = self.block.adaln_proj(self.args["t_emb"])[:3]
+        rows = []
+        real = self.block.attn.out_proj.forward
+
+        def spy(value):
+            rows.append(value.shape[0])
+            return real(value)
+
+        fake = FakeSparsePatch()
+        with patch.object(self.block.attn.out_proj, "forward", spy):
+            luna_memory.streamed_sparse_attention(self.block, x, shift, scale, gate, self.args["mod_segments"],
+                                                  self.args["rope_freqs"], {}, fake, 0, 1)
+        self.assertEqual(fake.calls[0]["rows"], [1] * n)  # sol-attn still gets its own slices
+        self.assertLessEqual(len(rows), 8)
+        self.assertEqual(sum(rows), n)
+
     def test_heads_per_group_from_free_memory(self):
         per_head = luna_memory.carrier_bytes(1000, 1, 128)
         self.assertGreater(per_head, 0)
@@ -371,6 +458,28 @@ class SlicedDenseTests(unittest.TestCase):
         finally:
             del self.block.attn.forward
 
+    def test_restored_stock_forward_still_slices(self):
+        # what ComfyUI's unpatch leaves after a KJ or other attention patch: the stock bound method in __dict__
+        self.block.attn.forward = types.MethodType(h3.Attention.forward, self.block.attn)
+        try:
+            self.assertTrue(luna_memory.can_slice_dense(self.block, {}))
+            torch.testing.assert_close(ours(self.block, self.args, 3), self.expected, atol=1e-6, rtol=1e-5)
+        finally:
+            del self.block.attn.forward
+
+    def test_foreign_backend_function_runs_full_size(self):
+        def router(q, k, v, heads, **kwargs):  # a position-routing backend such as T8's Prompt Relay
+            return comfy_attention.attention_pytorch(q, k, v, heads, **kwargs)
+
+        routed = tiny_h3_model()
+        routed.set_model_optimized_attention(router)
+        override = routed.model_options["transformer_options"]["optimized_attention_override"]
+        self.assertFalse(luna_memory._override_takes_slices(override))
+        comfy_own = tiny_h3_model()
+        comfy_own.set_model_optimized_attention(comfy_attention.attention_pytorch)
+        self.assertTrue(luna_memory._override_takes_slices(
+            comfy_own.model_options["transformer_options"]["optimized_attention_override"]))
+
     def test_unknown_attention_override_runs_stock(self):
         seen = []
 
@@ -383,6 +492,40 @@ class SlicedDenseTests(unittest.TestCase):
         seen.clear()
         torch.testing.assert_close(ours(self.block, args, 3), expected, atol=1e-6, rtol=1e-5)
         self.assertEqual(len(seen), 1)
+
+
+class FreeBytesTests(unittest.TestCase):
+    """GPU memory Luna can use: the driver's free memory, PyTorch's unused reserve, and the weight memory ComfyUI's
+    dynamic VRAM (aimdo) would give back, as ComfyUI's own ModelPatcher.get_free_memory counts it."""
+
+    GIB = 2 ** 30
+
+    def free(self, aimdo_enabled, vbars_analyze):
+        vbar = types.ModuleType("comfy_aimdo.model_vbar")
+        vbar.vbars_analyze = vbars_analyze
+        aimdo = types.ModuleType("comfy_aimdo")
+        aimdo.model_vbar = vbar
+        with patch.object(torch.cuda, "mem_get_info", return_value=(2 * self.GIB, 24 * self.GIB)), \
+                patch.object(torch.cuda, "memory_reserved", return_value=3 * self.GIB), \
+                patch.object(torch.cuda, "memory_allocated", return_value=self.GIB), \
+                patch.dict(sys.modules, {"comfy_aimdo": aimdo, "comfy_aimdo.model_vbar": vbar}), \
+                patch.object(comfy.memory_management, "aimdo_enabled", aimdo_enabled):
+            return luna_memory._free_bytes(torch.device("cuda", 0))
+
+    def test_counts_weight_memory_aimdo_can_give_back(self):
+        self.assertEqual(self.free(True, lambda index: 7 * self.GIB if index == 0 else 0), 11 * self.GIB)
+
+    def test_without_aimdo_unchanged(self):
+        self.assertEqual(self.free(False, lambda index: 7 * self.GIB), 4 * self.GIB)
+
+    def test_aimdo_failure_is_ignored(self):
+        def broken(index):
+            raise RuntimeError("aimdo unavailable")
+
+        self.assertEqual(self.free(True, broken), 4 * self.GIB)
+
+    def test_off_cuda_is_none(self):
+        self.assertIsNone(luna_memory._free_bytes(torch.device("cpu")))
 
 
 class DenseDecisionTests(unittest.TestCase):
