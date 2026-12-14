@@ -146,9 +146,9 @@ def check_guides(scenes: list[dict], defaults: dict, audio_mode: str) -> None:
                              "audio is the locked song.")
         paths = [g["clip"]] if g["source"] == "clip" else [x["path"] for x in g["images"]] if g["source"] == "images" else []
         for p in paths:
+            media_paths.require_media(p, ("video",) if g["source"] == "clip" else ("image",), f"scene {i} guide", LOG)
             if not Path(p).is_file():
                 raise FileNotFoundError(f"{LOG} scene {i} guide: file not found: {p}")
-            media_paths.require_media(p, ("video",) if g["source"] == "clip" else ("image",), f"scene {i} guide", LOG)
 
 
 def render_index(frame_idx: int, trim: int, render_frames: int, count: int, where: str) -> int:

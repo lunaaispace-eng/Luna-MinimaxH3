@@ -533,6 +533,8 @@ class LunaH3LoopScene(io.ComfyNode):
         if loader_folder and Path(loader_folder).resolve() != root.resolve():
             raise ValueError(f"{LOG} Beta's Load Latent nodes hold {loader_folder} but this run's folder is "
                              f"{root}. Rebuild the workflow with run_name {state['run_name']!r}.")
+        if media_paths.is_unc(lock_audio):
+            media_paths.require_media(lock_audio, ("audio",), "lock_audio", LOG)
         lock = Path(lock_audio)
         if not lock_audio or not lock.is_file():
             raise FileNotFoundError(f"{LOG} lock_audio not found: {lock_audio!r}")

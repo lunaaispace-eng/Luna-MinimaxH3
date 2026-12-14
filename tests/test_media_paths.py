@@ -189,3 +189,80 @@ def test_reference_loader_names_the_path_when_comfyui_refuses_it(files):
             node.load(**{key: str(files["txt"])})
         assert str(files["txt"]) in str(err.value)
     RL.LunaH3ReferenceLoader.IS_CHANGED(image_1=str(files["txt"]))
+
+
+# ---- audio slots take the video files their own dropdown lists
+
+def test_audio_slots_take_video_files_and_still_refuse_text(files, tmp_path, old_comfy):
+    RL = _pack("h3_reference_loader")
+    cls = RL.LunaH3ReferenceLoader
+    clip = tmp_path / "song_clip.mp4"
+    clip.write_bytes(b"x")
+    voice = tmp_path / "voice.webm"
+    voice.write_bytes(b"x")
+    for f in (clip, voice):
+        assert cls.VALIDATE_INPUTS(audio_1=str(f)) is True, f
+        before = cls.IS_CHANGED(audio_1=str(f))
+        f.write_bytes(b"yy")
+        assert cls.IS_CHANGED(audio_1=str(f)) != before, f      # tracked: size changed
+    assert isinstance(cls.VALIDATE_INPUTS(audio_1=str(files["txt"])), str)
+    # the video slot still takes video only, the image slot images only
+    assert isinstance(cls.VALIDATE_INPUTS(video_1=str(files["wav"])), str)
+    assert isinstance(cls.VALIDATE_INPUTS(image_1=str(clip)), str)
+
+
+def test_audio_slot_load_gets_past_the_type_check_for_a_video_file(tmp_path, old_comfy, monkeypatch):
+    RL = _pack("h3_reference_loader")
+    clip = tmp_path / "song_clip.mp4"
+    clip.write_bytes(b"x")
+    seen = []
+
+    def fake_audio(path, start, seconds):
+        seen.append(path)
+        return {"waveform": torch.zeros(1, 1, 10), "sample_rate": 48000}, {"seconds": 0.0}
+
+    monkeypatch.setattr(RL, "load_audio", fake_audio)
+    try:
+        RL.LunaH3ReferenceLoader().load(audio_1=str(clip))
+    except RuntimeError as exc:
+        assert "refused" not in str(exc), exc
+    assert seen == [str(clip)]
+
+
+# ---- UNC paths are refused before anything touches the disk
+
+UNC = [r"\\server\share\pic.png", "//server/share/pic.png", r"\\?\UNC\server\share\pic.png", r"\\.\pipe\x.png"]
+
+
+@pytest.mark.parametrize("path", UNC)
+def test_unc_paths_are_refused_with_the_path_named(path, monkeypatch):
+    import folder_paths
+
+    def boom(*a, **k):
+        raise AssertionError("touched the disk")
+
+    monkeypatch.setattr(folder_paths, "get_annotated_filepath", boom)
+    monkeypatch.setattr(folder_paths, "exists_annotated_filepath", boom)
+    with pytest.raises(RuntimeError) as err:
+        media_paths.require_media(path, ("image",), "Picture", "[T]")
+    assert path in str(err.value)
+    AL = _pack("asset_loader")
+    with pytest.raises(RuntimeError) as err:
+        AL._load(path)
+    assert path in str(err.value)
+    assert not AL._picture_exists(path)
+    AL.LunaAssetLoader.IS_CHANGED(path, 1)
+    RL = _pack("h3_reference_loader")
+    for key in ("image_1", "video_1", "audio_1"):
+        assert isinstance(RL.LunaH3ReferenceLoader.VALIDATE_INPUTS(**{key: path}), str)
+        RL.LunaH3ReferenceLoader.IS_CHANGED(**{key: path})
+    for key in ("video_1", "audio_1"):
+        with pytest.raises(RuntimeError) as err:
+            RL.LunaH3ReferenceLoader().load(**{key: path})
+        assert path in str(err.value)
+    with pytest.raises(RuntimeError):
+        hs.load_audio_file(Path(path))
+    with pytest.raises(RuntimeError):
+        hg.read_image(path)
+    with pytest.raises(RuntimeError):
+        hg.read_clip(path, 5)

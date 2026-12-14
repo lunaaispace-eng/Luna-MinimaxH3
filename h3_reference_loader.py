@@ -70,6 +70,10 @@ def _input_files(kinds: list[str]) -> list[str]:
     return [NONE] + sorted(files)
 
 
+# What each slot accepts: the audio slots list video files too (a clip's soundtrack on its own).
+SLOT_KINDS = {"image": ("image",), "video": ("video",), "audio": ("audio", "video")}
+
+
 def _picked(value) -> str:
     return "" if not value or value == NONE else str(value)
 
@@ -180,7 +184,7 @@ class LunaH3ReferenceLoader:
             if not isinstance(value, str) or value in ("", NONE):
                 continue
             try:
-                path = media_paths.resolve(value, (key.split("_")[0],))
+                path = media_paths.resolve(value, SLOT_KINDS[key.split("_")[0]])
                 if not path:
                     continue
                 if key.startswith("image_"):
@@ -200,10 +204,12 @@ class LunaH3ReferenceLoader:
             if not name:
                 continue
             if key.split("_")[0] in ("image", "video", "audio") and key.count("_") == 1:
+                kind = key.split("_")[0]
+                if media_paths.is_unc(name):
+                    return f"{key}: a network (UNC) path is refused — {name}"
                 if not folder_paths.exists_annotated_filepath(name):
                     return f"{key}: file not found — {name}"
-                kind = key.split("_")[0]
-                if not media_paths.has_media_type(media_paths.annotated(name), (kind,)):
+                if not media_paths.has_media_type(media_paths.annotated(name), SLOT_KINDS[kind]):
                     return f"{key}: not a {kind} file — {name}"
         return True
 
@@ -231,6 +237,7 @@ class LunaH3ReferenceLoader:
             name = _picked(kw.get(f"video_{i + 1}"))
             if not name:
                 continue
+            media_paths.require_media(name, ("video",), "clip", "[Luna-H3-ReferenceLoader]") if media_paths.is_unc(name) else None
             path = media_paths.annotated(name)
             if not path or not os.path.isfile(path):
                 raise RuntimeError(f"[Luna-H3-ReferenceLoader] Video not found: {name}")
@@ -257,10 +264,11 @@ class LunaH3ReferenceLoader:
             name = _picked(kw.get(f"audio_{i + 1}"))
             if not name:
                 continue
+            media_paths.require_media(name, ("audio",), "sound", "[Luna-H3-ReferenceLoader]") if media_paths.is_unc(name) else None
             path = media_paths.annotated(name)
             if not path or not os.path.isfile(path):
                 raise RuntimeError(f"[Luna-H3-ReferenceLoader] Audio not found: {name}")
-            media_paths.require_media(path, ("audio",), "sound", "[Luna-H3-ReferenceLoader]", shown=name)
+            media_paths.require_media(path, SLOT_KINDS["audio"], "sound", "[Luna-H3-ReferenceLoader]", shown=name)
             clip, info = load_audio(path,
                                     float(kw.get(f"audio_{i + 1}_start", 0.0) or 0.0),
                                     float(kw.get(f"audio_{i + 1}_seconds", 0.0) or 0.0))

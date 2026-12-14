@@ -11,9 +11,15 @@ import mimetypes
 import os
 
 
+def is_unc(path) -> bool:
+    """A network path: \\\\host\\share, //host/share, \\\\?\\UNC\\..., \\\\.\\device. Windows would connect to the
+    host over SMB just to look at it, so such a name is refused before anything touches the disk."""
+    return isinstance(path, str) and path.strip().replace("\\", "/").startswith("//")
+
+
 def has_media_type(path, kinds) -> bool:
     """Does the file name of `path` belong to one of `kinds` ("image", "video", "audio")?"""
-    if not isinstance(path, str) or not path or "\x00" in path:
+    if not isinstance(path, str) or not path or "\x00" in path or is_unc(path):
         return False
     name = os.path.basename(path.replace("\\", "/"))
     try:
@@ -26,6 +32,9 @@ def has_media_type(path, kinds) -> bool:
 
 def require_media(path, kinds, what, who, shown=None):
     """`path` unchanged when it is a file of `kinds`; otherwise a RuntimeError that names the path typed."""
+    if is_unc(path):
+        raise RuntimeError(f"{who} {what} refused: {shown or path} is a network (UNC) path. Copy the file to a "
+                           f"local drive or into ComfyUI's input folder.")
     if not has_media_type(path, kinds):
         wanted = " or ".join(kinds)
         raise RuntimeError(f"{who} {what} refused: {shown or path} is not a {wanted} file. A path typed into this "
@@ -35,6 +44,8 @@ def require_media(path, kinds, what, who, shown=None):
 
 def annotated(name):
     """folder_paths.get_annotated_filepath(name), or None where ComfyUI itself refuses the name (outside its folders)."""
+    if is_unc(name):
+        return None
     import folder_paths
     try:
         return folder_paths.get_annotated_filepath(name)

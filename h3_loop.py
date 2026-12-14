@@ -194,6 +194,7 @@ def stage_reference(source: Path, run_root: Path) -> str:
     last frame); an unlisted file is somebody else's, and is an error. Ownership of a new file or folder is written to the registry before the
     copy, so a failed write is still cleaned up.
     """
+    media_paths.require_media(str(source), ("image",), "reference", LOG)
     source = Path(source).resolve()
     if not source.is_file():
         raise FileNotFoundError(f"{LOG} reference image not found: {source}")

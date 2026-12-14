@@ -188,6 +188,7 @@ def _load(path: str, st: dict | None = None) -> tuple[torch.Tensor, tuple[int, i
     rewrite the record of what your source actually was. The note says when
     transparent areas were filled (with the card's pad colour, black by default).
     """
+    media_paths.require_media(path, ("image",), "picture", "[Luna-H3-AssetLoader]") if media_paths.is_unc(path) else None
     resolved = media_paths.annotated(path)
     if not resolved or not os.path.isfile(resolved):
         raise RuntimeError(
