@@ -45,6 +45,28 @@ class UpscalerTests(unittest.TestCase):
         self.assertIn("nested/" + NAME, models)
         self.assertNotIn("unrelated.safetensors", models)
 
+    def test_network_uses_comfy_conv3d(self):
+        """Every 3D conv is ComfyUI's Conv3d, which carries the cuDNN memory workaround (torch 2.9-2.10)."""
+        import comfy.ops
+        model = small_model(in_blocks=4, temporal_every=2)
+        convs = [m for m in model.modules() if isinstance(m, torch.nn.Conv3d)]
+        self.assertTrue(convs)
+        for module in convs:
+            self.assertIsInstance(module, comfy.ops.disable_weight_init.Conv3d)
+
+    def test_cpu_output_unchanged_by_conv_class(self):
+        import comfy.ops
+        state = small_model(in_blocks=4, temporal_every=2).state_dict()
+        x = torch.randn(1, 24, 35, 2, 3)
+        with patch.object(up, "Conv3d", torch.nn.Conv3d):
+            plain = up._model_from_state_dict(state)
+        self.assertFalse(any(isinstance(m, comfy.ops.disable_weight_init.Conv3d) for m in plain.modules()))
+        comfy_built = up._model_from_state_dict(state)
+        with torch.inference_mode():
+            expected = plain(x, scale=2, target_size=(35, 4, 6))
+            result = comfy_built(x, scale=2, target_size=(35, 4, 6))
+        self.assertTrue(torch.equal(expected, result))
+
     def test_model_list_with_missing_folders(self):
         with patch.object(up.folder_paths, "get_filename_list", side_effect=KeyError):
             self.assertEqual(up.list_upscaler_models(), ["none"])

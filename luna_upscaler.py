@@ -41,6 +41,7 @@ import torch.nn.functional as F
 from einops import rearrange
 
 import comfy.model_management as mm
+import comfy.ops
 import comfy.utils
 import folder_paths
 
@@ -65,6 +66,15 @@ LATENTS_STD = [
     2.961095094680786, 2.7694199085235596, 3.0496184825897217, 2.1088054180145264,
     3.276226282119751, 3.1627357006073, 2.2816812992095947, 2.6127843856811523
 ]
+
+class Conv3d(comfy.ops.disable_weight_init.Conv3d):
+    """ComfyUI's Conv3d, so fp16/bf16 convs on CUDA take its cuDNN memory workaround (torch 2.9-2.10 with cuDNN
+    9.10.2-9.14, `comfy.ops.NVIDIA_MEMORY_CONV_BUG_WORKAROUND`): plain `nn.Conv3d` skips it, and large H3 windows can
+    then take many GB of cuDNN workspace. torch's own initialisation is kept, so a network built without a
+    checkpoint is random, not empty."""
+
+    reset_parameters = nn.Conv3d.reset_parameters
+
 
 def _make_norm_tensors(device, dtype):
     mean = torch.tensor(LATENTS_MEAN, dtype=dtype, device=device).view(1, -1, 1, 1, 1)
@@ -114,10 +124,10 @@ class AttnBlock3D(nn.Module):
     def __init__(self, in_channels):
         super().__init__()
         self.norm = normalization(in_channels)
-        self.q = nn.Conv3d(in_channels, in_channels, 1)
-        self.k = nn.Conv3d(in_channels, in_channels, 1)
-        self.v = nn.Conv3d(in_channels, in_channels, 1)
-        self.proj_out = nn.Conv3d(in_channels, in_channels, 1)
+        self.q = Conv3d(in_channels, in_channels, 1)
+        self.k = Conv3d(in_channels, in_channels, 1)
+        self.v = Conv3d(in_channels, in_channels, 1)
+        self.proj_out = Conv3d(in_channels, in_channels, 1)
 
     def forward(self, x):
         h = self.norm(x)
@@ -134,7 +144,7 @@ class ResBlockEmb3D(nn.Module):
         self.out_channels = out_channels or channels
         self.in_layers = nn.Sequential(
             normalization(channels), nn.SiLU(),
-            nn.Conv3d(channels, self.out_channels, 3, padding=1),
+            Conv3d(channels, self.out_channels, 3, padding=1),
         )
         self.emb_layers = nn.Sequential(
             nn.SiLU(), nn.Linear(emb_channels, 2 * self.out_channels),
@@ -142,10 +152,10 @@ class ResBlockEmb3D(nn.Module):
         self.out_norm = normalization(self.out_channels)
         self.out_layers = nn.Sequential(
             nn.SiLU(), nn.Dropout(p=dropout),
-            zero_module(nn.Conv3d(self.out_channels, self.out_channels, 3, padding=1)),
+            zero_module(Conv3d(self.out_channels, self.out_channels, 3, padding=1)),
         )
         self.skip = (
-            nn.Conv3d(channels, self.out_channels, 1)
+            Conv3d(channels, self.out_channels, 1)
             if self.out_channels != channels else nn.Identity()
         )
 
@@ -164,11 +174,11 @@ class TemporalConv(nn.Module):
         super().__init__()
         padding = kernel_size // 2
         self.norm = normalization(channels)
-        self.dwconv = nn.Conv3d(channels, channels,
+        self.dwconv = Conv3d(channels, channels,
                                 kernel_size=(kernel_size, 1, 1),
                                 padding=(padding, 0, 0),
                                 groups=channels)
-        self.pwconv = nn.Conv3d(channels, channels, kernel_size=1)
+        self.pwconv = Conv3d(channels, channels, kernel_size=1)
         nn.init.zeros_(self.pwconv.weight)
         nn.init.zeros_(self.pwconv.bias)
 
@@ -188,7 +198,7 @@ class LatentResizer3D(nn.Module):
                  channels=512, dropout=0.1, attn=False,
                  temporal_every=2, temporal_kernel=5):
         super().__init__()
-        self.conv_in = nn.Conv3d(in_channels, channels, 3, padding=1)
+        self.conv_in = Conv3d(in_channels, channels, 3, padding=1)
         embed_dim = 64
         self.embed = nn.Sequential(
             nn.Linear(1, embed_dim), nn.SiLU(), nn.Linear(embed_dim, embed_dim))
@@ -210,7 +220,7 @@ class LatentResizer3D(nn.Module):
                 self.out_blocks.append(TemporalConv(channels, temporal_kernel))
 
         self.norm_out = normalization(channels)
-        self.conv_out = nn.Conv3d(channels, in_channels, 3, padding=1)
+        self.conv_out = Conv3d(channels, in_channels, 3, padding=1)
 
     def forward(self, x, scale=None, target_size=None, enable_chunking=True):
         if target_size is not None:
