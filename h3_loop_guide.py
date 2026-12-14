@@ -40,6 +40,11 @@ import torch
 from comfy_api.latest import io
 
 try:
+    from . import media_paths
+except ImportError:  # flat import in the unit tests
+    import media_paths
+
+try:
     from .luna_units import frames_down
 except ImportError:  # imported flat by the unit tests
     from luna_units import frames_down
@@ -143,6 +148,7 @@ def check_guides(scenes: list[dict], defaults: dict, audio_mode: str) -> None:
         for p in paths:
             if not Path(p).is_file():
                 raise FileNotFoundError(f"{LOG} scene {i} guide: file not found: {p}")
+            media_paths.require_media(p, ("video",) if g["source"] == "clip" else ("image",), f"scene {i} guide", LOG)
 
 
 def render_index(frame_idx: int, trim: int, render_frames: int, count: int, where: str) -> int:
@@ -183,6 +189,7 @@ def read_tail(root: Path, scene_index: int, n: int) -> torch.Tensor:
 def read_clip(path: str, length: int) -> torch.Tensor:
     """The first `length` frames of a video file, or the longest valid clip (5, 22, 39...) that the file has."""
     import av
+    media_paths.require_media(str(path), ("video",), "guide clip", LOG)
     frames = []
     with av.open(str(path)) as c:
         for f in c.decode(video=0):
@@ -197,6 +204,7 @@ def read_clip(path: str, length: int) -> torch.Tensor:
 def read_image(path: str) -> torch.Tensor:
     from PIL import Image
     import numpy as np
+    media_paths.require_media(str(path), ("image",), "guide picture", LOG)
     with Image.open(path) as im:
         return torch.from_numpy(np.asarray(im.convert("RGB"), dtype="float32") / 255.0)[None]
 

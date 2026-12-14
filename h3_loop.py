@@ -42,6 +42,11 @@ from typing import Any
 import torch
 from comfy_api.latest import io
 
+try:
+    from . import media_paths
+except ImportError:  # flat import in the unit tests
+    import media_paths
+
 try:  # ComfyUI core. Absent only in a bare unit-test environment.
     from comfy_execution.graph_utils import GraphBuilder, is_link
 except ImportError:  # pragma: no cover
@@ -192,6 +197,7 @@ def stage_reference(source: Path, run_root: Path) -> str:
     source = Path(source).resolve()
     if not source.is_file():
         raise FileNotFoundError(f"{LOG} reference image not found: {source}")
+    media_paths.require_media(str(source), ("image",), "reference", LOG)
     input_root = _input_root().resolve()
     relative = staged_name(run_root, source)
     target = (input_root / relative).resolve()

@@ -42,6 +42,7 @@ import os
 
 import folder_paths
 
+from . import media_paths
 from .asset_images import conform
 from .asset_loader import _describe_ar, _load
 from .media_io import FPS, decode_video, load_audio
@@ -179,8 +180,8 @@ class LunaH3ReferenceLoader:
             if not isinstance(value, str) or value in ("", NONE):
                 continue
             try:
-                path = folder_paths.get_annotated_filepath(value)
-                if not path or not os.path.isfile(path):
+                path = media_paths.resolve(value, (key.split("_")[0],))
+                if not path:
                     continue
                 if key.startswith("image_"):
                     with open(path, "rb") as fh:
@@ -201,6 +202,9 @@ class LunaH3ReferenceLoader:
             if key.split("_")[0] in ("image", "video", "audio") and key.count("_") == 1:
                 if not folder_paths.exists_annotated_filepath(name):
                     return f"{key}: file not found — {name}"
+                kind = key.split("_")[0]
+                if not media_paths.has_media_type(media_paths.annotated(name), (kind,)):
+                    return f"{key}: not a {kind} file — {name}"
         return True
 
     def load(self, **kw):
@@ -227,9 +231,10 @@ class LunaH3ReferenceLoader:
             name = _picked(kw.get(f"video_{i + 1}"))
             if not name:
                 continue
-            path = folder_paths.get_annotated_filepath(name)
+            path = media_paths.annotated(name)
             if not path or not os.path.isfile(path):
                 raise RuntimeError(f"[Luna-H3-ReferenceLoader] Video not found: {name}")
+            media_paths.require_media(path, ("video",), "clip", "[Luna-H3-ReferenceLoader]", shown=name)
             clip, info = decode_video(path,
                                       float(kw.get(f"video_{i + 1}_start", 0.0) or 0.0),
                                       float(kw.get(f"video_{i + 1}_seconds", 0.0) or 0.0))
@@ -252,9 +257,10 @@ class LunaH3ReferenceLoader:
             name = _picked(kw.get(f"audio_{i + 1}"))
             if not name:
                 continue
-            path = folder_paths.get_annotated_filepath(name)
+            path = media_paths.annotated(name)
             if not path or not os.path.isfile(path):
                 raise RuntimeError(f"[Luna-H3-ReferenceLoader] Audio not found: {name}")
+            media_paths.require_media(path, ("audio",), "sound", "[Luna-H3-ReferenceLoader]", shown=name)
             clip, info = load_audio(path,
                                     float(kw.get(f"audio_{i + 1}_start", 0.0) or 0.0),
                                     float(kw.get(f"audio_{i + 1}_seconds", 0.0) or 0.0))

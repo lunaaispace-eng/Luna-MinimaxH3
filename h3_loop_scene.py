@@ -44,6 +44,11 @@ import torch
 from comfy_api.latest import io
 
 try:
+    from . import media_paths
+except ImportError:  # flat import in the unit tests
+    import media_paths
+
+try:
     from .h3_loop import LOG, LoopState, run_dir, stage_reference
     from .h3_loop_guide import GuideType
     from .luna_units import GRIDS, frames_up, frames_warning, snap_overlap
@@ -258,6 +263,7 @@ _AUDIO_CACHE: dict[tuple, tuple[torch.Tensor, int]] = {}
 def load_audio_file(path: Path) -> tuple[torch.Tensor, int]:
     """(waveform [C, T] float32, sample rate) at the file's own rate. Decoded once per file version."""
     path = Path(path)
+    media_paths.require_media(str(path), ("audio", "video"), "audio file", LOG)
     st = path.stat()
     key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
     if key in _AUDIO_CACHE:

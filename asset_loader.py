@@ -100,7 +100,7 @@ from PIL import Image, ImageOps
 import folder_paths
 import node_helpers
 
-from . import asset_library, luna_units
+from . import asset_library, luna_units, media_paths
 from .asset_images import apply_state, conform, to_rgb
 from .asset_timeline import (ROW, check_placements, h3_tags, naming_cards, normalize_sound_role, shot_frames,
                              target_fps, target_grid, thinning_error)
@@ -164,8 +164,7 @@ def _split_paths(raw: str) -> list[str]:
 
 def _picture_exists(path: str) -> bool:
     """Is this picture line a real file in ComfyUI's folders? (_load refuses the same way, once it is asked.)"""
-    resolved = folder_paths.get_annotated_filepath(path)
-    return bool(resolved) and os.path.isfile(resolved)
+    return media_paths.resolve(path, ("image",)) is not None
 
 
 def _ceiling(paths: list, media: dict) -> None:
@@ -189,12 +188,13 @@ def _load(path: str, st: dict | None = None) -> tuple[torch.Tensor, tuple[int, i
     rewrite the record of what your source actually was. The note says when
     transparent areas were filled (with the card's pad colour, black by default).
     """
-    resolved = folder_paths.get_annotated_filepath(path)
+    resolved = media_paths.annotated(path)
     if not resolved or not os.path.isfile(resolved):
         raise RuntimeError(
             f"[Luna-H3-AssetLoader] Image not found: {path}. Put it in ComfyUI's "
             f"input folder and use the file name, one per line."
         )
+    media_paths.require_media(resolved, ("image",), "picture", "[Luna-H3-AssetLoader]", shown=path)
     img = node_helpers.pillow(Image.open, resolved)
     img, note = to_rgb(ImageOps.exif_transpose(img), (st or {}).get("pad_color") or "#000000")
     original = img.size
@@ -557,9 +557,9 @@ class LunaAssetLoader:
         m.update(f"{image_count}|{asset_state}|{media_state}".encode("utf-8"))
         paths = _split_paths(image_paths)
         for p in paths:
-            resolved = folder_paths.get_annotated_filepath(p)
+            resolved = media_paths.resolve(p, ("image",))
             m.update(p.encode("utf-8"))
-            if resolved and os.path.isfile(resolved):
+            if resolved:
                 if len(paths) > MAX_IMAGES:
                     st = os.stat(resolved)
                     m.update(f"|{st.st_size}|{st.st_mtime_ns}".encode("utf-8"))
@@ -573,8 +573,8 @@ class LunaAssetLoader:
         except RuntimeError:
             files = []
         for name in files:
-            resolved = folder_paths.get_annotated_filepath(name)
-            if resolved and os.path.isfile(resolved):
+            resolved = media_paths.resolve(name, ("audio", "video"))
+            if resolved:
                 st = os.stat(resolved)
                 m.update(f"{name}|{st.st_size}|{st.st_mtime_ns}".encode("utf-8"))
         return m.hexdigest()
