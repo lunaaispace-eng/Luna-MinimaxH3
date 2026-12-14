@@ -203,7 +203,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - Memory grows with the final size and the length. `memory_saving` (on in a fresh node) lowers the GPU memory each step
   needs, so higher resolutions and longer clips fit: each H3 block runs its feed-forward in slices, feeds sol-attn slice by
   slice and frees its attention input early. When free GPU memory runs short, sol-attn takes the heads in groups and a dense
-  step runs its queries in slices (the console says so once per size). Same math, same picture. The KJNodes memory nodes (Low VRAM Attention, Chunk
+  step runs its queries in slices (the console says so once per size). Same math as ComfyUI's own block. The KJNodes memory nodes (Low VRAM Attention, Chunk
   FeedForward) are not needed with it and do no harm. Keep sol-attn (BlockSparseAttention) on the model: without it the
   readout says pass 2 runs dense, which is slow and heavy at high resolution.
 - The readout shows the peak GPU memory of pass 1, the lift and pass 2.
@@ -239,7 +239,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   is pass 1's own, locked in pass 2.
 - The working memory pass 1 planned on the GPU is given back before the lift.
 - With `memory_saving` on, every H3 block of both passes runs its feed-forward in slices and hands sol-attn its input slice by
-  slice; the result is the same as without it.
+  slice, with ComfyUI's own math.
 - Mask-0 regions of `latent_image` are restored exactly after each pass.
 - Measured on DOJO2 (12 steps, transition 9): pass 1 sets motion, face and skin; pass 2 refines detail.
 
