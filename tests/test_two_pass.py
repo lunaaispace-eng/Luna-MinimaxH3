@@ -454,6 +454,20 @@ class TwoPassTests(unittest.TestCase):
             self.run_two_pass(memory_log=log)
         self.assertEqual(log, {"pass_1": 11.0, "lift": 3.0, "pass_2": 12.0})
 
+    def test_peak_counts_the_working_memory_comfy_planned(self):
+        """ComfyUI's dynamic VRAM plans a pass's working memory outside PyTorch's counters: pass 1 of a 1 MP, 20 s render
+        read 0.87 GB from PyTorch while its plan held 8.34 GB (2026-12-14). The readout adds the plan."""
+        import threading
+        import types
+        import comfy.model_prefetch as prefetch
+        graphs = {threading.get_ident(): types.SimpleNamespace(physical_bytes=8.34e9)}
+        with patch.object(prefetch, "MALLOC_GRAPHS", graphs, create=True), \
+                patch.object(torch.cuda, "max_memory_allocated", return_value=0.87e9):
+            self.assertAlmostEqual(luna_two_pass._peak_gb(torch.device("cuda", 0)), 9.21, places=6)
+        with patch.object(prefetch, "MALLOC_GRAPHS", {}, create=True), \
+                patch.object(torch.cuda, "max_memory_allocated", return_value=0.87e9):
+            self.assertAlmostEqual(luna_two_pass._peak_gb(torch.device("cuda", 0)), 0.87, places=6)
+
     def test_low_head_refused_when_wrong(self):
         source, head, _ = self.low_head_setup(grid=4)
         with self.assertRaisesRegex(ValueError, "low_res_head"):

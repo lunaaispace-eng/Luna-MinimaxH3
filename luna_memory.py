@@ -264,26 +264,37 @@ def _aimdo_bytes(device) -> int:
         return 0
 
 
-AIMDO_KEY = "luna_memory_aimdo_bytes"
+FREE_KEY = "luna_memory_free_bytes"
 
 
-def record_aimdo(model_patcher, timestep, model_options):
-    """ON_PREPARE_STATE: ask dynamic VRAM once per step, before the model runs, what weight memory it would give back.
+def _driver_free_bytes(device) -> int:
+    """The driver's free memory plus what PyTorch holds unused."""
+    free, _total = torch.cuda.mem_get_info(device)
+    return free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
 
-    Asked inside a block, while that block's weights are in use, aimdo warns once per busy page (thousands of console
-    lines a render, 2026-12-14); ComfyUI itself asks only outside the model, as here."""
+
+def record_free(model_patcher, timestep, model_options):
+    """ON_PREPARE_STATE: measure, once per step and before the model runs, the GPU memory Luna can use: the driver's
+    free memory, PyTorch's unused reserve and the weight memory dynamic VRAM would give back, all at the same moment.
+
+    Inside a block aimdo warns once per busy page (2026-12-14), and a live driver figure (weights loaded since) next to
+    an aimdo figure from before they loaded undercounts: dense attention was split at 1 MP on 24 GB (2026-12-14)."""
+    device = getattr(model_patcher, "load_device", None)
+    if getattr(device, "type", None) != "cuda":
+        return
     options = model_options.setdefault("transformer_options", {})
-    options[AIMDO_KEY] = _aimdo_bytes(getattr(model_patcher, "load_device", None))
+    options[FREE_KEY] = _driver_free_bytes(device) + _aimdo_bytes(device)
 
 
 def _free_bytes(device, transformer_options=None):
-    """GPU memory Luna can use now: the driver's free memory, what PyTorch holds unused, and the weight memory dynamic
-    VRAM would give back, as recorded for this step by `record_aimdo` (0 when not recorded). None off CUDA."""
+    """GPU memory Luna can use: this step's figure from `record_free`; without one, the driver's figure alone (aimdo is
+    never asked inside a block). None off CUDA."""
     if getattr(device, "type", None) != "cuda":
         return None
-    free, _total = torch.cuda.mem_get_info(device)
-    aimdo = int((transformer_options or {}).get(AIMDO_KEY, 0) or 0)
-    return free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device) + aimdo
+    recorded = (transformer_options or {}).get(FREE_KEY)
+    if recorded is not None:
+        return int(recorded)
+    return _driver_free_bytes(device)
 
 
 def _run_heads_per_group(patch, n, attn, device, transformer_options=None) -> int:
@@ -421,5 +432,5 @@ def apply_memory_saving(model, chunk: int = CHUNK) -> bool:
     forward = functools.partial(patched_block_forward, chunk=max(1, int(chunk)))
     for index, block in enumerate(blocks):
         model.add_object_patch(f"diffusion_model.blocks.{index}.forward", types.MethodType(forward, block))
-    model.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_PREPARE_STATE, "luna_memory", record_aimdo)
+    model.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_PREPARE_STATE, "luna_memory", record_free)
     return True

@@ -496,9 +496,10 @@ class SlicedDenseTests(unittest.TestCase):
 
 
 class FreeBytesTests(unittest.TestCase):
-    """GPU memory Luna can use: the driver's free memory, PyTorch's unused reserve, and the weight memory ComfyUI's
-    dynamic VRAM (aimdo) would give back. aimdo is asked once per step, before the model runs (ON_PREPARE_STATE),
-    never inside a block: asked while a block's weights are in use, it warns once per busy page (2026-12-14 render)."""
+    """GPU memory Luna can use, measured once per step before the model runs (ON_PREPARE_STATE), all at one moment:
+    the driver's free memory, PyTorch's unused reserve and the weight memory dynamic VRAM (aimdo) would give back.
+    Never inside a block: aimdo warns once per busy page there (2026-12-14), and a live driver figure next to an aimdo
+    figure from before the weights loaded undercounts, which split dense attention at 1 MP on 24 GB (2026-12-14)."""
 
     GIB = 2 ** 30
 
@@ -510,44 +511,54 @@ class FreeBytesTests(unittest.TestCase):
         return (patch.dict(sys.modules, {"comfy_aimdo": aimdo, "comfy_aimdo.model_vbar": vbar}),
                 patch.object(comfy.memory_management, "aimdo_enabled", aimdo_enabled))
 
-    def free(self, transformer_options):
-        def never(index):
-            raise AssertionError("aimdo asked inside a block")
-
-        modules, enabled = self.aimdo(True, never)
-        with patch.object(torch.cuda, "mem_get_info", return_value=(2 * self.GIB, 24 * self.GIB)), \
-                patch.object(torch.cuda, "memory_reserved", return_value=3 * self.GIB), \
-                patch.object(torch.cuda, "memory_allocated", return_value=self.GIB), modules, enabled:
-            return luna_memory._free_bytes(torch.device("cuda", 0), transformer_options)
+    def torch_figures(self):
+        return (patch.object(torch.cuda, "mem_get_info", return_value=(2 * self.GIB, 24 * self.GIB)),
+                patch.object(torch.cuda, "memory_reserved", return_value=3 * self.GIB),
+                patch.object(torch.cuda, "memory_allocated", return_value=self.GIB))
 
     def record(self, aimdo_enabled, vbars_analyze):
         modules, enabled = self.aimdo(aimdo_enabled, vbars_analyze)
+        info, reserved, allocated = self.torch_figures()
         options = {"transformer_options": {}}
-        with modules, enabled:
-            luna_memory.record_aimdo(types.SimpleNamespace(load_device=torch.device("cuda", 0)), None, options)
-        return options["transformer_options"][luna_memory.AIMDO_KEY]
+        with modules, enabled, info, reserved, allocated:
+            luna_memory.record_free(types.SimpleNamespace(load_device=torch.device("cuda", 0)), None, options)
+        return options["transformer_options"][luna_memory.FREE_KEY]
 
-    def test_free_bytes_uses_the_step_figure_and_never_asks_aimdo(self):
-        self.assertEqual(self.free({luna_memory.AIMDO_KEY: 7 * self.GIB}), 11 * self.GIB)
-        self.assertEqual(self.free({}), 4 * self.GIB)
+    def test_prepare_state_records_everything_at_one_moment(self):
+        self.assertEqual(self.record(True, lambda index: 7 * self.GIB if index == 0 else 0), 11 * self.GIB)
 
-    def test_prepare_state_records_what_aimdo_can_give_back(self):
-        self.assertEqual(self.record(True, lambda index: 7 * self.GIB if index == 0 else 0), 7 * self.GIB)
-
-    def test_without_aimdo_records_zero(self):
-        self.assertEqual(self.record(False, lambda index: 7 * self.GIB), 0)
+    def test_without_aimdo_records_the_driver_figure(self):
+        self.assertEqual(self.record(False, lambda index: 7 * self.GIB), 4 * self.GIB)
 
     def test_aimdo_failure_is_ignored(self):
         def broken(index):
             raise RuntimeError("aimdo unavailable")
 
-        self.assertEqual(self.record(True, broken), 0)
+        self.assertEqual(self.record(True, broken), 4 * self.GIB)
+
+    def test_free_bytes_uses_the_step_figure_and_asks_nothing(self):
+        def never(*args, **kwargs):
+            raise AssertionError("asked inside a block")
+
+        modules, enabled = self.aimdo(True, never)
+        with modules, enabled, patch.object(torch.cuda, "mem_get_info", side_effect=never):
+            self.assertEqual(luna_memory._free_bytes(torch.device("cuda", 0), {luna_memory.FREE_KEY: 11 * self.GIB}),
+                             11 * self.GIB)
+
+    def test_free_bytes_without_a_step_figure_is_the_driver_figure(self):
+        def never(index):
+            raise AssertionError("aimdo asked inside a block")
+
+        modules, enabled = self.aimdo(True, never)
+        info, reserved, allocated = self.torch_figures()
+        with modules, enabled, info, reserved, allocated:
+            self.assertEqual(luna_memory._free_bytes(torch.device("cuda", 0), {}), 4 * self.GIB)
 
     def test_apply_registers_the_prepare_state_callback(self):
         model = tiny_h3_model()
         self.assertTrue(luna_memory.apply_memory_saving(model))
         callbacks = model.get_all_callbacks(comfy.patcher_extension.CallbacksMP.ON_PREPARE_STATE)
-        self.assertIn(luna_memory.record_aimdo, callbacks)
+        self.assertIn(luna_memory.record_free, callbacks)
 
     def test_off_cuda_is_none(self):
         self.assertIsNone(luna_memory._free_bytes(torch.device("cpu"), {}))

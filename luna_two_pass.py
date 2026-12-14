@@ -216,11 +216,22 @@ def _peak_reset(device):
         torch.cuda.reset_peak_memory_stats(device)
 
 
+def _planned_bytes():
+    """The working memory ComfyUI's dynamic VRAM planned for this thread's model calls (its malloc graph), or 0."""
+    try:
+        import comfy.model_prefetch as prefetch
+    except ImportError:
+        return 0
+    graph = getattr(prefetch, "MALLOC_GRAPHS", {}).get(threading.get_ident())
+    return int(getattr(graph, "physical_bytes", 0) or 0)
+
+
 def _peak_gb(device):
-    """Peak PyTorch-allocated GPU memory since the last reset, in GB; None off CUDA."""
+    """Peak GPU working memory since the last reset, in GB: PyTorch's own peak plus what dynamic VRAM planned outside
+    PyTorch's counters (pass 1 of a 1 MP, 20 s render: PyTorch 0.87 GB, the plan 8.34 GB, 2026-12-14). None off CUDA."""
     if getattr(device, "type", None) != "cuda":
         return None
-    return torch.cuda.max_memory_allocated(device) / 1e9
+    return (torch.cuda.max_memory_allocated(device) + _planned_bytes()) / 1e9
 
 
 def _record_peak(memory_log, stage, device):
