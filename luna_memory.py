@@ -44,6 +44,13 @@ def _loaded_sparse_module():
 # sol-attn's own slice size: the feed-forward uses it too, and a streamed call must hand the kernel the same slices.
 CHUNK = int(getattr(_loaded_sparse_module(), "PRODUCER_CHUNK", 4096))
 
+# ESTIMATED, not measured (GPU measurement stopped by the user, 2026-12-14): sol-attn's working memory per token and
+# head is taken as its int8 q, k and v (3 x head_dim bytes) and its bf16 result (2 x head_dim bytes), times a margin
+# for the kernel's own temporaries. Heads go in groups only when all of them at once would not fit in free memory.
+CARRIER_FACTOR = 1.5
+MARGIN_BYTES = 512 * 1024 ** 2
+_told = set()
+
 # ComfyUI's `DiTBlock.forward` parameters, as of ComfyUI e99239bf3 (2026-12-05).
 _BLOCK_PARAMS = ("self", "x", "t_emb", "mod_segments", "rope_freqs", "transformer_options", "attention")
 _LOG = "[Luna-H3-Sampler] memory saving"
@@ -100,13 +107,42 @@ def has_native_sparse(model) -> bool:
             and _is_sparse_module(getattr(patch, "__module__", "")))
 
 
+def carrier_bytes(n: int, heads: int, head_dim: int) -> int:
+    """ESTIMATED sol-attn working memory for one call over `heads` heads and `n` tokens."""
+    return int(n * heads * head_dim * 5 * CARRIER_FACTOR)
+
+
+def heads_per_group(n: int, heads: int, head_dim: int, free_bytes) -> int:
+    """How many heads one sol-attn call takes: all of them when they fit in `free_bytes`, else the most that fit
+    next to the full result buffer (at least 1). `free_bytes` None (not CUDA) means all."""
+    if free_bytes is None:
+        return heads
+    usable = free_bytes - MARGIN_BYTES
+    if carrier_bytes(n, heads, head_dim) <= usable:
+        return heads
+    room = usable - n * heads * head_dim * 2
+    return max(1, min(heads, int(room // max(1, carrier_bytes(n, 1, head_dim)))))
+
+
+def _free_bytes(device):
+    """GPU memory free now: the driver's free memory plus what PyTorch holds unused. None off CUDA."""
+    if getattr(device, "type", None) != "cuda":
+        return None
+    free, _total = torch.cuda.mem_get_info(device)
+    return free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
+
+
 def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_freqs, transformer_options, patch,
-                              block_index, chunk) -> None:
+                              block_index, chunk, head_group: int = 0) -> None:
     """The block's attention half through sol-attn's producer, `chunk` rows at a time, written into `x` in place.
 
     Adapted from ComfyUI's `h3_sparse_attention` (non-VSA path): the same key, sinks, rope and statistics, the same
     slices; each slice's input is made from `x` here instead of being cut from a full-size `h`. All slices are
     consumed before `x` changes.
+
+    `head_group` 1..heads-1 runs sol-attn once per group of heads, so its int8 carriers exist for one group at a time:
+    each slice is projected by ComfyUI's own `qkv_proj` and only the group's q, k and v columns go to the kernel
+    (exact; the projection runs once per group). Each group keeps its own statistics key. 0 or `heads`: one call.
     """
     attn = block.attn
     n = x.shape[0]
@@ -116,15 +152,31 @@ def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_f
     sink, sink_q = patch.sinks(transformer_options, n)
     key = (block_index, n, tuple(transformer_options.get("uuids", ())))
 
-    def chunks():
+    inner = heads * head_dim
+    group = heads if head_group <= 0 else min(heads, int(head_group))
+
+    def chunks(columns=None):
         for start in range(0, n, chunk):
             end = min(n, start + chunk)
             h = h3._mod_scale_shift(block.norm1(x[start:end]), shift, scale, slice_segments(mod_segments, start, end))
-            yield attn.qkv_proj(h)
+            qkv = attn.qkv_proj(h)
+            yield qkv if columns is None else qkv.index_select(1, columns)
 
-    out = patch.sol_attn_chunked(key, chunks, n, heads, rope_freqs, (qw, kw), sink_blocks=list(sink),
-                                 sink_q=list(sink_q), rope_eps=attn.q_norm.eps)
-    out = out.view(n, heads * head_dim)
+    if group >= heads:
+        out = patch.sol_attn_chunked(key, chunks, n, heads, rope_freqs, (qw, kw), sink_blocks=list(sink),
+                                     sink_q=list(sink_q), rope_eps=attn.q_norm.eps)
+        out = out.view(n, inner)
+    else:
+        out = torch.empty((n, inner), dtype=x.dtype, device=x.device)
+        for first in range(0, heads, group):
+            last = min(heads, first + group)
+            columns = torch.cat([torch.arange(part * inner + first * head_dim, part * inner + last * head_dim)
+                                 for part in range(3)]).to(x.device)
+            result = patch.sol_attn_chunked(key + (first, last), functools.partial(chunks, columns), n, last - first,
+                                            rope_freqs, (qw, kw), sink_blocks=list(sink), sink_q=list(sink_q),
+                                            rope_eps=attn.q_norm.eps)
+            out[:, first * head_dim:last * head_dim] = result.reshape(n, (last - first) * head_dim)
+            del result
     for start in range(0, n, chunk):
         end = min(n, start + chunk)
         h3._mod_gate(x[start:end], gate, attn.out_proj(out[start:end]), slice_segments(mod_segments, start, end))
@@ -142,8 +194,13 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
     sparse = native_sparse(attention)
     if sparse is not None:
         rows = int(getattr(sys.modules.get(attention.__module__), "PRODUCER_CHUNK", CHUNK))
+        attn = self.attn
+        group = heads_per_group(x.shape[0], attn.heads, attn.head_dim, _free_bytes(x.device))
+        if group < attn.heads and (x.shape[0], group) not in _told:
+            _told.add((x.shape[0], group))
+            logging.info("%s: sol-attn in groups of %d heads (of %d) for %d tokens", _LOG, group, attn.heads, x.shape[0])
         streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
-                                  transformer_options, sparse[0], sparse[1], rows)
+                                  transformer_options, sparse[0], sparse[1], rows, head_group=group)
     else:
         h = h3._mod_scale_shift(self.norm1(x), shift_msa, scale_msa, mod_segments)
         out = (self.attn if attention is None else attention)(h, rope_freqs=rope_freqs,

@@ -71,6 +71,33 @@ def is_ours(value):
     return isinstance(value, types.MethodType) and getattr(value.__func__, "func", None) is luna_memory.patched_block_forward
 
 
+def tiny_multihead_model(heads=3, seed=0):
+    """The harness's tiny H3 model with several attention heads (head_dim 6, as the rope axes need)."""
+    import comfy.model_base
+    import comfy.model_patcher
+    import comfy.supported_models
+
+    config = comfy.supported_models.MiniMaxH3({
+        "image_model": "minimax_h3", "hidden_size": 6, "num_layers": 1, "token_refiner_num_layers": 1,
+        "num_attention_heads": heads, "attention_head_dim": 6, "ffn_hidden_size": 6, "text_dim": 8,
+        "timestep_input_dim": 2, "time_embed_hidden_size": 6, "time_embed_dim": 6, "rope_inv_freq_len": 1,
+        "sigma_shift_video": 12.0, "sigma_shift_audio": 3.0, "dtype": torch.float32})
+    config.sampling_settings.update(shift=12.0, audio_shift=3.0)
+    cpu = torch.device("cpu")
+    model = comfy.model_base.MiniMaxH3(config, device=cpu)
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    with torch.no_grad():
+        for name, parameter in model.diffusion_model.named_parameters():
+            if parameter.ndim == 1:
+                parameter.fill_(1.0 if name.endswith("weight") else 0.0)
+            else:
+                parameter.normal_(mean=0.0, std=0.02, generator=generator)
+        model.diffusion_model.rope.inv_freq.fill_(1.0)
+    model.model_sampling.set_parameters(shift=12.0, audio_shift=3.0)
+    model.eval()
+    return comfy.model_patcher.ModelPatcher(model, load_device=cpu, offload_device=cpu)
+
+
 class FakePatcher:
     """Only what apply_memory_saving touches, for a model that is not MiniMax H3."""
 
@@ -248,6 +275,47 @@ class StreamedSparseTests(unittest.TestCase):
             plain, tau=1.3, topk_ratio=0.0, vsa=False, start_percent=0.2, end_percent=1.0, min_tokens=12288,
             dense_blocks=set(), sink_conditioning="exact_kv_and_rows", extra_tokens=256, verbose=False)
         self.assertTrue(luna_memory.has_native_sparse(sparse))
+
+
+@unittest.skipIf(nsa is None, "ComfyUI's sparse attention needs comfy_kitchen")
+class HeadGroupTests(unittest.TestCase):
+    def setUp(self):
+        self.patcher = tiny_multihead_model(heads=3)
+        self.block, self.args = capture_block_args(self.patcher)
+        self.assertEqual(self.block.attn.heads, 3)
+
+    def streamed(self, head_group):
+        fake = FakeSparsePatch()
+        x = self.args["x"].clone()
+        shift, scale, gate = self.block.adaln_proj(self.args["t_emb"])[:3]
+        luna_memory.streamed_sparse_attention(self.block, x, shift, scale, gate, self.args["mod_segments"],
+                                              self.args["rope_freqs"], {}, fake, 0, 3, head_group=head_group)
+        return x, fake
+
+    def test_head_groups_equal_all_heads(self):
+        expected, whole = self.streamed(0)
+        self.assertEqual([call["heads"] for call in whole.calls], [3])
+        for group, heads in ((1, [1, 1, 1]), (2, [2, 1]), (3, [3])):
+            with self.subTest(group=group):
+                result, fake = self.streamed(group)
+                torch.testing.assert_close(result, expected, atol=1e-6, rtol=1e-5)
+                self.assertEqual([call["heads"] for call in fake.calls], heads)
+                self.assertEqual(len({call["key"] for call in fake.calls}), len(heads))
+
+    def test_all_heads_keep_comfy_key(self):
+        _, fake = self.streamed(3)
+        self.assertEqual(fake.calls[0]["key"], (0, self.args["x"].shape[0], ()))
+
+    def test_heads_per_group_from_free_memory(self):
+        per_head = luna_memory.carrier_bytes(1000, 1, 128)
+        self.assertGreater(per_head, 0)
+        self.assertEqual(luna_memory.heads_per_group(1000, 56, 128, free_bytes=None), 56)
+        self.assertEqual(luna_memory.heads_per_group(1000, 56, 128, free_bytes=10 ** 15), 56)
+        result_buffer = 1000 * 56 * 128 * 2  # the full attention result, kept whole while the groups run
+        some = luna_memory.heads_per_group(1000, 56, 128,
+                                           free_bytes=luna_memory.MARGIN_BYTES + result_buffer + 10 * per_head)
+        self.assertEqual(some, 10)
+        self.assertEqual(luna_memory.heads_per_group(1000, 56, 128, free_bytes=0), 1)
 
 
 if __name__ == "__main__":
