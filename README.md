@@ -186,7 +186,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 | Final size | MP | `lowres_scale` | Pass 1 | Tested |
 |---|---|---|---|---|
 | 1344x768 | 1.0 | 0.5 | 672x384 | yes: clean, with the Smooth settings (Pika, `lcm`, `linear_quadratic`, 8 / 5) and the upscaler |
-| 1920x1088 | 2.0 | 0.7 | about 1 MP | yes: clean, both recipes. 0.5 is too small here: it draws letters |
+| 1920x1088 | 2.0 | 0.7 | about 1 MP | yes: clean, both recipes. 0.5 (pass 1 960x544): a fast draft, see below |
 | 1280x720, 960x544 | 0.9, 0.5 | 0.5 | a quarter of the area | no; 0.5 as at 1 MP |
 | 1536x864 | 1.3 | 0.85 | about 1 MP | no |
 | 2560x1440 | 3.5 | 0.5 | about 1 MP | no |
@@ -198,6 +198,21 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   rounding.
 - Up to 1 MP: `lowres_scale` 0.5. Above 1 MP: pass 1 at about 1 MP, `lowres_scale` = √(1 MP ÷ final MP) in steps of 0.05.
   The ⚙ **Custom** tab computes that second rule from the final size.
+- 0.5 or 0.7 at 2 MP, measured on an RTX 4090 with the same seed (12 s, 1920x1088, DMAD 8+4, 12 / 8): 0.5 took
+  7 min 8 s against 9 min 56 s (28 % faster) but held about 2.5 times less fine detail (leaf edges, hair strands, skin
+  pores); nothing broken. Pass 1 decides the framing, so the two settings do not give the same shots. Use 0.5 for drafts
+  and trying prompts, 0.7 for the final take. In November 0.5 at 2 MP drew letters; the December takes did not.
+- What 20 s (481 frames, past H3's trained 15 s) took on an RTX 4090 24 GB with `memory_saving` on, DMAD 8+4, 12 / 8:
+
+  | Final size | `lowres_scale` | Time | Peak working memory, pass 2 |
+  |---|---|---|---|
+  | 1344x768 | 0.5 | 4 min 35 s | 10.6 GB |
+  | 1344x768 | 0.7 | 6 min 36 s | 10.6 GB |
+  | 1920x1088 | 0.5 | 14 min 27 s | 22.6 GB |
+  | 1920x1088 | 0.7 | 19 min 31 s | 22.6 GB |
+
+  The DMAD LoRAs' own 4+2 recipe (6 / 4) took 9 min 57 s at 2 MP and 0.7, with a brighter top end in the sound.
+  Reference pictures at `max` instead of `match` cost about 4 % more time at 2 MP.
 - For a 2K or 4K video: render at 1344x768 with 0.5, then upscale the video (tested: Luna-RelayVSR x2 to 2688x1536,
   178 s for the whole graph). Far faces are smaller at 1 MP, so they keep less detail than a 2 MP render.
 - Memory grows with the final size and the length. `memory_saving` (on in a fresh node) lowers the GPU memory each step
