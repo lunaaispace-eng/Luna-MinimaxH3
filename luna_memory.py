@@ -26,6 +26,7 @@ import types
 import torch
 
 import comfy.model_management
+import comfy.patcher_extension
 import comfy.quant_ops
 from comfy.ldm.minimax import model as h3
 from comfy.ldm.modules.attention import AttentionTensorContainer, optimized_attention
@@ -263,17 +264,29 @@ def _aimdo_bytes(device) -> int:
         return 0
 
 
-def _free_bytes(device):
+AIMDO_KEY = "luna_memory_aimdo_bytes"
+
+
+def record_aimdo(model_patcher, timestep, model_options):
+    """ON_PREPARE_STATE: ask dynamic VRAM once per step, before the model runs, what weight memory it would give back.
+
+    Asked inside a block, while that block's weights are in use, aimdo warns once per busy page (thousands of console
+    lines a render, 2026-12-14); ComfyUI itself asks only outside the model, as here."""
+    options = model_options.setdefault("transformer_options", {})
+    options[AIMDO_KEY] = _aimdo_bytes(getattr(model_patcher, "load_device", None))
+
+
+def _free_bytes(device, transformer_options=None):
     """GPU memory Luna can use now: the driver's free memory, what PyTorch holds unused, and the weight memory dynamic
-    VRAM would give back. None off CUDA."""
+    VRAM would give back, as recorded for this step by `record_aimdo` (0 when not recorded). None off CUDA."""
     if getattr(device, "type", None) != "cuda":
         return None
     free, _total = torch.cuda.mem_get_info(device)
-    return (free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device)
-            + _aimdo_bytes(device))
+    aimdo = int((transformer_options or {}).get(AIMDO_KEY, 0) or 0)
+    return free + torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device) + aimdo
 
 
-def _run_heads_per_group(patch, n, attn, device) -> int:
+def _run_heads_per_group(patch, n, attn, device, transformer_options=None) -> int:
     """`heads_per_group`, decided once per sampling run and token count: kept in sol-attn's own per-run statistics
     dict (`patch.pooled`, replaced by its reset when the run ends), so every step of the run uses the same groups and
     the same statistics keys."""
@@ -281,7 +294,7 @@ def _run_heads_per_group(patch, n, attn, device) -> int:
     memo = (_GROUP_MEMO, int(n))
     if isinstance(pooled, dict) and memo in pooled:
         return pooled[memo]
-    group = heads_per_group(n, attn.heads, attn.head_dim, _free_bytes(device))
+    group = heads_per_group(n, attn.heads, attn.head_dim, _free_bytes(device, transformer_options))
     if isinstance(pooled, dict):
         pooled[memo] = group
     return group
@@ -351,14 +364,15 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
     if sparse is not None:
         rows = int(getattr(sys.modules.get(attention.__module__), "PRODUCER_CHUNK", CHUNK))
         attn = self.attn
-        group = _run_heads_per_group(sparse[0], x.shape[0], attn, x.device)
+        group = _run_heads_per_group(sparse[0], x.shape[0], attn, x.device, transformer_options)
         if group < attn.heads and (x.shape[0], group) not in _told:
             _told.add((x.shape[0], group))
             logging.info("%s: sol-attn in groups of %d heads (of %d) for %d tokens", _LOG, group, attn.heads, x.shape[0])
         streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
                                   transformer_options, sparse[0], sparse[1], rows, head_group=group)
     elif (attention is None and x.shape[0] > chunk and can_slice_dense(self, transformer_options)
-          and not dense_fits(x.shape[0], x.shape[1], self.attn.heads, self.attn.head_dim, _free_bytes(x.device))):
+          and not dense_fits(x.shape[0], x.shape[1], self.attn.heads, self.attn.head_dim,
+                             _free_bytes(x.device, transformer_options))):
         if ("dense", x.shape[0]) not in _told:
             _told.add(("dense", x.shape[0]))
             logging.info("%s: dense attention in query slices of %d for %d tokens", _LOG, chunk, x.shape[0])
@@ -407,4 +421,5 @@ def apply_memory_saving(model, chunk: int = CHUNK) -> bool:
     forward = functools.partial(patched_block_forward, chunk=max(1, int(chunk)))
     for index, block in enumerate(blocks):
         model.add_object_patch(f"diffusion_model.blocks.{index}.forward", types.MethodType(forward, block))
+    model.add_callback_with_key(comfy.patcher_extension.CallbacksMP.ON_PREPARE_STATE, "luna_memory", record_aimdo)
     return True
