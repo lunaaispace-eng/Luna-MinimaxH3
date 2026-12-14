@@ -202,7 +202,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   178 s for the whole graph). Far faces are smaller at 1 MP, so they keep less detail than a 2 MP render.
 - Memory grows with the final size and the length. `memory_saving` (on in a fresh node) lowers the GPU memory each step
   needs, so higher resolutions and longer clips fit: each H3 block runs its feed-forward in slices, feeds sol-attn slice by
-  slice and frees its attention input early. Same math, same picture. The KJNodes memory nodes (Low VRAM Attention, Chunk
+  slice and frees its attention input early. When free GPU memory runs short, sol-attn takes the heads in groups and a dense
+  step runs its queries in slices (the console says so once per size). Same math, same picture. The KJNodes memory nodes (Low VRAM Attention, Chunk
   FeedForward) are not needed with it and do no harm. Keep sol-attn (BlockSparseAttention) on the model: without it the
   readout says pass 2 runs dense, which is slow and heavy at high resolution.
 - The readout shows the peak GPU memory of pass 1, the lift and pass 2.
