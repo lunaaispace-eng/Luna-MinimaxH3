@@ -1,7 +1,7 @@
 [project]
 name = "luna-minimaxh3"
 description = "Luna MiniMax H3 nodes for ComfyUI: canvas, AV latent, reference loaders, shot list, scene loop and guide, the two-pass Luna-H3-Sampler and the H3 Image nodes."
-version = "1.0.0"
+version = "1.0.1"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 # The same list as requirements.txt.
