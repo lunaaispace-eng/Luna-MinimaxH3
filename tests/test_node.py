@@ -27,7 +27,7 @@ INPUT_ORDER = [
     "total_steps", "transition", "highres_denoise", "noise_seed",
     "lowres_scale", "upscaler_model", "rho", "w_min", "w_max",
     "low_res_head", "sigmas_low", "sigmas_high", "high_res_model", "positive_low", "negative_low", "handover_sigma",
-    "upscaler_sharpness", "keep_shape", "audio_from_pass_1",
+    "upscaler_sharpness", "keep_shape", "audio_from_pass_1", "memory_saving",
 ]
 
 
@@ -104,6 +104,10 @@ class NodeTests(unittest.TestCase):
         self.assertIs(by_id["keep_shape"].default, True)
         self.assertTrue(by_id["audio_from_pass_1"].optional)
         self.assertIs(by_id["audio_from_pass_1"].default, False)
+        self.assertTrue(by_id["memory_saving"].optional)
+        self.assertIs(by_id["memory_saving"].default, True)
+        self.assertIn("pass 1", by_id["memory_saving"].tooltip)
+        self.assertIn("pass 2", by_id["memory_saving"].tooltip)
 
     def test_low_res_head_is_lazy_only_when_connected(self):
         self.assertEqual(LunaH3Sampler.check_lazy_status(low_res_head=None), ["low_res_head"])
@@ -180,6 +184,37 @@ class NodeTests(unittest.TestCase):
             LunaH3Sampler.execute(**args)
             LunaH3Sampler.execute(**self.kwargs(keep_shape=True))
         self.assertEqual(seen, [False, True])
+
+    def test_memory_saving_is_off_in_a_call_without_it_and_patches_both_passes_when_on(self):
+        seen = []
+
+        def patched(model):
+            return any(key.startswith("diffusion_model.blocks.") and key.endswith(".forward") and ".mlp." not in key
+                       for key in model.object_patches)
+
+        def sample(*args, **kwargs):
+            seen.append((patched(args[0]), patched(kwargs["high_res_model"])))
+            return args[4], args[4]
+
+        with patch("luna_sampler.two_pass_sample", sample):
+            args = self.kwargs()
+            args.pop("memory_saving", None)  # an API prompt saved before the switch, Luna-Director-Suite's Builder
+            off = LunaH3Sampler.execute(**args).ui.as_dict()["text"][0]
+            on = LunaH3Sampler.execute(**self.kwargs(memory_saving=True)).ui.as_dict()["text"][0]
+        self.assertEqual(seen, [(False, False), (True, True)])
+        self.assertIn("memory saving: off", off)
+        self.assertNotIn("sol-attn: none", off)
+        self.assertIn("memory saving: on", on)
+        self.assertIn("sol-attn: none on the model", on)
+
+    def test_peak_memory_reaches_the_readout(self):
+        def sample(*args, **kwargs):
+            kwargs["memory_log"].update(pass_1=11.24, lift=3.21, pass_2=12.5)
+            return args[4], args[4]
+
+        with patch("luna_sampler.two_pass_sample", sample):
+            text = LunaH3Sampler.execute(**self.kwargs(memory_saving=True)).ui.as_dict()["text"][0]
+        self.assertIn("peak GPU memory: pass 1 11.2 GB, lift 3.2 GB, pass 2 12.5 GB", text)
 
     def test_audio_from_pass_1_is_off_unless_asked_and_named_in_the_readout(self):
         seen = []

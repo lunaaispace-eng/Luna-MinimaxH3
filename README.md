@@ -200,7 +200,14 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   The ⚙ **Custom** tab computes that second rule from the final size.
 - For a 2K or 4K video: render at 1344x768 with 0.5, then upscale the video (tested: Luna-RelayVSR x2 to 2688x1536,
   178 s for the whole graph). Far faces are smaller at 1 MP, so they keep less detail than a 2 MP render.
-- Memory grows with the final size: 2 MP, 5 s is tested on an RTX 4090 (24 GB) with 64 GB RAM.
+- Memory grows with the final size and the length. `memory_saving` (on in a fresh node) lowers the GPU memory each step
+  needs, so higher resolutions and longer clips fit: each H3 block runs its feed-forward in slices, feeds sol-attn slice by
+  slice and frees its attention input early. Same math, same picture. The KJNodes memory nodes (Low VRAM Attention, Chunk
+  FeedForward) are not needed with it and do no harm. Keep sol-attn (BlockSparseAttention) on the model: without it the
+  readout says pass 2 runs dense, which is slow and heavy at high resolution.
+- The readout shows the peak GPU memory of pass 1, the lift and pass 2.
+- The 3D upscaler uses ComfyUI's cuDNN memory workaround (torch 2.9-2.10 with cuDNN 9.10-9.14). Measured on an RTX 4090,
+  lifting a 15 s 2 MP clip: 180 s and 13.3 GB before, 6.3 s and 3.2 GB after.
 - Width and height are multiples of 32. H3 lengths are 17·k + 5 frames: 124 frames = 5 s at 24 fps.
 - Close other GPU programs first.
 
@@ -230,6 +237,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
   has finished (`sigmas_low` ends at 0.01 or below) the audio is re-noised too, unless `audio_from_pass_1` is on: then the sound
   is pass 1's own, locked in pass 2.
 - The working memory pass 1 planned on the GPU is given back before the lift.
+- With `memory_saving` on, every H3 block of both passes runs its feed-forward in slices and hands sol-attn its input slice by
+  slice; the result is the same as without it.
 - Mask-0 regions of `latent_image` are restored exactly after each pass.
 - Measured on DOJO2 (12 steps, transition 9): pass 1 sets motion, face and skin; pass 2 refines detail.
 
@@ -246,7 +255,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - Optional: `low_res_head` (previous scene's `low_res_latent`), `sigmas_low`, `sigmas_high`, `high_res_model`,
   `positive_low`, `negative_low`, `handover_sigma` (a widget, default 0), `upscaler_sharpness` (a widget, 1 to 6, default 1:
   the 2D upscaler's sharpness; 1 is the most faithful), `keep_shape` (a switch, on in a fresh node),
-  `audio_from_pass_1` (a switch, off).
+  `audio_from_pass_1` (a switch, off), `memory_saving` (a switch, on in a fresh node; off in a call or graph from before it).
 - Outputs: `latent` (full size) and `low_res_latent` (pass 1 on the low grid, for the next scene's `low_res_head`).
 
 ### Settings in detail

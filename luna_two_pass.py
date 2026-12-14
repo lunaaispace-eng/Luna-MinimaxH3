@@ -211,6 +211,28 @@ def _release_pass_1_memory():
     logging.info("[Luna-H3-Sampler] between the passes: %.2f GB of pass 1's working memory given back", held / 1e9)
 
 
+def _peak_reset(device):
+    if getattr(device, "type", None) == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
+
+def _peak_gb(device):
+    """Peak PyTorch-allocated GPU memory since the last reset, in GB; None off CUDA."""
+    if getattr(device, "type", None) != "cuda":
+        return None
+    return torch.cuda.max_memory_allocated(device) / 1e9
+
+
+def _record_peak(memory_log, stage, device):
+    if memory_log is None:
+        return
+    peak = _peak_gb(device)
+    if peak is not None:
+        memory_log[stage] = peak
+        logging.info("[Luna-H3-Sampler] peak GPU memory, %s: %.2f GB", stage.replace("_", " "), peak)
+    _peak_reset(device)
+
+
 def _restore_exact(outputs, anchors, masks):
     """Exact keep: where a mask is 0 the anchor comes back bit for bit (soft masks are the sampler's business)."""
     return [torch.where(m.to(o.device) == 0, a.to(o), o) for o, a, m in zip(outputs, anchors, masks)]
@@ -254,7 +276,8 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                     total_steps, transition, noise_seed, cfg_low, cfg_high, lowres_scale, rho, w_min, w_max,
                     latent_lifter=None, high_res_model=None, low_res_head=None, highres_denoise=None,
                     sigmas_low=None, sigmas_high=None, lift=None, positive_low=None, negative_low=None,
-                    scheduler_high=None, handover_sigma=None, keep_shape=False, audio_from_pass_1=False):
+                    scheduler_high=None, handover_sigma=None, keep_shape=False, audio_from_pass_1=False,
+                    memory_log=None):
     """Return (latent, low_res_latent), both ComfyUI LATENT dicts in VAE space.
 
     `scheduler` builds pass 1's sigmas; `scheduler_high` builds pass 2's and defaults to `scheduler`.
@@ -263,6 +286,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
     `handover_sigma` (None or a sigma in (0, 1)) splits the schedule at that noise level instead of at `transition`.
     `keep_shape` lets pass 1's size move so the lift does not stretch people (`low_grid`); off is the plain rounding.
     `audio_from_pass_1` keeps pass 1's finished sound, locked in pass 2; it needs a pass 1 that ends at FINISHED_SIGMA or below.
+    `memory_log` (a dict) receives the peak PyTorch-allocated GPU memory of `pass_1`, `lift` and `pass_2` in GB, on CUDA.
     """
     if not 1 <= transition < total_steps:
         raise ValueError("Luna-H3-Sampler: transition must be at least 1 and below total_steps")
@@ -314,6 +338,10 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                  (T, h, w), (T, H, W), 100 * stretch((H, W), (h, w)), sigmas_low.numel() - 1, sigmas_high.numel() - 1,
                  float(sigmas_low[-1]), float(sigmas_high[0]))
 
+    peak_device = getattr(low_res_model, "load_device", None)
+    if memory_log is not None:
+        _peak_reset(peak_device)
+
     # Pass 1: the first `transition` steps at the low grid.
     low_video = _resize_video(video, (T, h, w), "trilinear")
     low_masks = None
@@ -333,6 +361,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
         raise RuntimeError("Luna-H3-Sampler: pass 1 gave no clean estimate (the sampler reported no step)")
     x0_streams = [s.to(device=device, dtype=torch.float32, copy=True) for s in _split(last_x0.pop("x0"))[0]]
     state_vae = _pack([s.clone() for s in _split(state_vae)[0]], nested)
+    _record_peak(memory_log, "pass_1", peak_device)
     _release_pass_1_memory()
     sigma_k = float(sigmas_low[-1])
     sigma_s = float(sigmas_high[0])
@@ -345,6 +374,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                   mask=masks[0] if masks is not None else None).to(video)
     if masks is not None:
         lifted = torch.where(masks[0] == 0, video, lifted)
+    _record_peak(memory_log, "lift", peak_device)
 
     # Audio: its own trajectory, moved from pass 1's sigma to pass 2's. The sampler returned
     # process_out(state / (1 - sigma_k)); undo that to get pass 1's model-space state.
@@ -371,6 +401,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
         high_noise = _pack([video_noise] + [e.to(video_noise) for e in audio_eps], nested)
     out = _sample(high_model, high_noise, _pack(high_in, nested), high_masks, nested, positive, negative, cfg_high,
                   sampler_high, sigmas_high, (noise_seed + 1) % (1 << 64))
+    _record_peak(memory_log, "pass_2", peak_device)
     dtype = comfy.model_management.intermediate_dtype()
     out_streams = [s.to(device=device, dtype=dtype) for s in _split(out)[0]]
     logging.info("[Luna-H3-Sampler] check: video mask %s; lifted std %.4f; pass 2 changed the video by %.4f "

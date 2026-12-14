@@ -19,11 +19,13 @@ from comfy_api.latest import io, ui
 
 if __package__:
     from .luna_lift import lift_video
+    from .luna_memory import apply_memory_saving, has_native_sparse
     from .luna_recipes import CELL, check_values, stretch
     from .luna_two_pass import arm_sigmas, two_pass_sample
     from .luna_upscaler import learned_latent_lift, list_upscaler_models
 else:
     from luna_lift import lift_video
+    from luna_memory import apply_memory_saving, has_native_sparse
     from luna_recipes import CELL, check_values, stretch
     from luna_two_pass import arm_sigmas, two_pass_sample
     from luna_upscaler import learned_latent_lift, list_upscaler_models
@@ -42,6 +44,8 @@ audio_from_pass_1 keeps that finished pass 1 sound instead: pass 2 gets it clean
 
 positive_low and negative_low are optional: conditioning built at pass 1's size, used by pass 1 only.
 
+memory_saving (on) lets both passes use less GPU memory with the same math: each H3 block runs its feed-forward in slices, feeds sol-attn slice by slice and frees its attention input early. The KJNodes memory nodes are not needed with it; sol-attn (BlockSparseAttention) is still needed for high resolution and length. The readout shows each stage's peak GPU memory.
+
 latent is the full-grid result. Connect it to a save node, or to the next scene as latent_image. low_res_latent is the low-grid video with that same finished audio. Connect it to the next scene's low_res_head.
 """
 
@@ -52,6 +56,9 @@ HANDOVER_DEFAULT = 0.0
 # A fresh node keeps the shape. A call that leaves the field out, a graph or program from before it, keeps its pass 1 size:
 # Luna-Director-Suite's Builder works that size out itself and matches saved heads against it (2026-11-30).
 KEEP_SHAPE_CALL = False
+# A fresh node saves memory. A call that leaves the field out keeps the blocks as ComfyUI runs them, so
+# Luna-Director-Suite's calls and graphs from before it are unchanged (2026-12-14).
+MEMORY_SAVING_CALL = False
 
 
 def _lora_names():
@@ -393,6 +400,12 @@ class LunaH3Sampler(io.ComfyNode):
                     optional=True,
                     tooltip="On: the sound is pass 1's own, kept whole; pass 2 only draws the video to it. Needs a pass 1 that finishes: sigmas_low ending at 0.01 or below. Off: the sound goes through both passes.",
                 ),
+                io.Boolean.Input(
+                    "memory_saving",
+                    default=True,
+                    optional=True,
+                    tooltip="On: pass 1 and pass 2 use less GPU memory with the same math (feed-forward in slices, sol-attn fed slice by slice), so longer and larger videos fit; KJNodes memory nodes are not needed. Keep sol-attn on the model. Off: the blocks run as ComfyUI runs them.",
+                ),
             ],
             outputs=[
                 io.Latent.Output(
@@ -454,6 +467,7 @@ class LunaH3Sampler(io.ComfyNode):
         upscaler_sharpness=1,
         keep_shape=KEEP_SHAPE_CALL,
         audio_from_pass_1=False,
+        memory_saving=MEMORY_SAVING_CALL,
     ):
         low_arm = {
             "lora": lora_low,
@@ -492,6 +506,8 @@ class LunaH3Sampler(io.ComfyNode):
         low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)
         high_base = model if high_res_model is None else high_res_model
         high_model = _arm_model(high_base, lora_high, strength_high, shift_high, audio_shift_high, loaded)
+        saving = bool(memory_saving) and apply_memory_saving(low_model) and apply_memory_saving(high_model)
+        memory_log = {}
         used_low = sigmas_low if sigmas_low is not None else arm_sigmas(
             low_model, scheduler_low, total_steps, transition, low=True, handover=handover)
         used_high = sigmas_high if sigmas_high is not None else arm_sigmas(
@@ -528,6 +544,7 @@ class LunaH3Sampler(io.ComfyNode):
             handover_sigma=handover,
             keep_shape=bool(keep_shape),
             audio_from_pass_1=bool(audio_from_pass_1),
+            memory_log=memory_log,
         )
         both_wired = sigmas_low is not None and sigmas_high is not None
         text = _readout(low_arm, high_arm, used_low, used_high, total_steps, transition, denoise, warnings,
@@ -539,4 +556,11 @@ class LunaH3Sampler(io.ComfyNode):
         if "upscaler_2d" in upscaler_model.lower():
             text += f", sharpness {sharpness}"
         text += _size_line(latent, low_latent)
+        text += "\nmemory saving: " + ("on" if saving else "off")
+        if saving and not has_native_sparse(high_model):
+            text += "\nsol-attn: none on the model; pass 2 attention runs dense (slow and heavy at high resolution)"
+        if memory_log:
+            text += "\npeak GPU memory: " + ", ".join(
+                f"{label} {memory_log[key]:.1f} GB" for key, label in (("pass_1", "pass 1"), ("lift", "lift"),
+                                                                       ("pass_2", "pass 2")) if key in memory_log)
         return io.NodeOutput(latent, low_latent, ui=ui.PreviewText(text))

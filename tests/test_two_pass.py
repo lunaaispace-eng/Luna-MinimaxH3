@@ -13,6 +13,7 @@ import torch  # noqa: E402
 import comfy.nested_tensor  # noqa: E402
 import comfy.sample  # noqa: E402
 import comfy.samplers  # noqa: E402
+import luna_memory  # noqa: E402
 import luna_two_pass  # noqa: E402
 from luna_two_pass import arm_sigmas, audio_handover, two_pass_sample  # noqa: E402
 
@@ -427,6 +428,31 @@ class TwoPassTests(unittest.TestCase):
         source, head, head_video = self.low_head_setup()
         seen, _ = self.spy_sigmas(latent=source, low_res_head=head)
         self.assertTrue(torch.equal(seen[0][2][:, :, :1], head_video))
+
+    def test_two_pass_same_with_memory_saving(self):
+        """A chained scene (protected head, low-grid head) with a locked song: the same latents with the mode on."""
+        source, head, _ = self.low_head_setup()
+        audio = streams(source)[1]
+        source["noise_mask"] = comfy.nested_tensor.NestedTensor(
+            (source["noise_mask"].unbind()[0], torch.zeros((1, 1, *audio.shape[2:]))))
+        expected = self.run_two_pass(source, low_res_head=head)
+        self.model = tiny_h3_model()
+        self.assertTrue(luna_memory.apply_memory_saving(self.model, chunk=3))
+        result = self.run_two_pass(source, low_res_head=head)
+        for got, want in zip(streams(result[0]) + streams(result[1]), streams(expected[0]) + streams(expected[1])):
+            torch.testing.assert_close(got, want, atol=1e-5, rtol=1e-4)
+
+    def test_memory_log_skipped_on_cpu(self):
+        log = {}
+        self.run_two_pass(memory_log=log)
+        self.assertEqual(log, {})
+
+    def test_memory_log_names_each_stage(self):
+        log = {}
+        with patch.object(luna_two_pass, "_peak_gb", side_effect=[11.0, 3.0, 12.0]), \
+                patch.object(luna_two_pass, "_peak_reset"):
+            self.run_two_pass(memory_log=log)
+        self.assertEqual(log, {"pass_1": 11.0, "lift": 3.0, "pass_2": 12.0})
 
     def test_low_head_refused_when_wrong(self):
         source, head, _ = self.low_head_setup(grid=4)
