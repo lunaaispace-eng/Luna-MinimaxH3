@@ -6,9 +6,11 @@ Every DiT block of a pass model gets a forward that keeps no full-size buffer lo
 - a sparse call that ComfyUI's sol-attn hands the block (`comfy_extras/nodes_sparse_attention.py`) is fed slice by
   slice: each slice's input is built from the block's input rows straight into sol-attn's producer, and the result
   is projected back slice by slice, so neither the full attention input nor its full projection ever exists;
-- a dense call (no sol-attn closure) that would not fit in free GPU memory runs with K and V whole and the queries,
-  their attention and its projection slice by slice; one that fits, or that another attention patch or override owns,
-  keeps ComfyUI's own attention, and its input is freed as soon as the attention has it.
+- everything runs full-size first: only a real out-of-memory error moves a sparse call to groups of heads, or a
+  dense call (no sol-attn closure) to query slices (K and V whole, the queries, their attention and its projection
+  slice by slice), and the run keeps that choice; no estimate decides (estimates misfired twice, 2026-12-14). A dense
+  call that another attention patch or override owns keeps ComfyUI's own attention; every attention input is freed
+  as soon as the attention has it.
 The math and the kernels are ComfyUI's own (`comfy/ldm/minimax/model.py`, `DiTBlock.forward`;
 `h3_sparse_attention`, GPL-3.0, adapted in `streamed_sparse_attention`). Anything this module does not recognise is
 left to ComfyUI, with one log line.
@@ -40,7 +42,6 @@ _KJ_ATTENTION = "minimax_attn_lowmem_forward"  # KJNodes Low VRAM Attention: the
 _KJ_BLOCK = "minimax_block_lowmem_forward"  # its block forward: ComfyUI's, with the attention input freed early
 _STOCK_ATTENTION_FORWARD = h3.Attention.forward  # ComfyUI's unpatch leaves this bound in the instance's __dict__
 _COMFY_ATTENTION = "comfy.ldm.modules.attention"
-_GROUP_MEMO = "luna_memory_heads"  # our entry in sol-attn's per-run statistics dict
 
 
 def _is_sparse_module(name) -> bool:
@@ -62,13 +63,11 @@ CHUNK = int(getattr(_loaded_sparse_module(), "PRODUCER_CHUNK", 4096))
 # head is taken as its int8 q, k and v (3 x head_dim bytes) and its bf16 result (2 x head_dim bytes), times a margin
 # for the kernel's own temporaries. Heads go in groups only when all of them at once would not fit in free memory.
 CARRIER_FACTOR = 1.5
-DENSE_FACTOR = 1.25  # ESTIMATED margin over the full-size dense buffers (h, q, k, v, the result)
 MARGIN_BYTES = 512 * 1024 ** 2
 # The feed-forward and the attention projection go in at most this many slices: every call of a LoRA-patched weight
 # that dynamic VRAM keeps off the card dequantises it and applies the LoRA again, so fewer calls cost less. At 2 MP x
 # 362 frames (~218k tokens) a slice is ~27k rows, ~2.6 GB of feed-forward working memory (ESTIMATED).
 FEED_SLICES = 8
-_told = set()
 
 # ComfyUI's `DiTBlock.forward` parameters, as of ComfyUI e99239bf3 (2026-12-05).
 _BLOCK_PARAMS = ("self", "x", "t_emb", "mod_segments", "rope_freqs", "transformer_options", "attention")
@@ -147,16 +146,6 @@ def heads_per_group(n: int, heads: int, head_dim: int, free_bytes) -> int:
         return heads
     room = usable - n * heads * head_dim * 2
     return max(1, min(heads, int(room // max(1, carrier_bytes(n, 1, head_dim)))))
-
-
-def dense_bytes(n: int, hidden: int, heads: int, head_dim: int) -> int:
-    """ESTIMATED working memory of ComfyUI's dense H3 attention: h, q, k, v and the result, full size."""
-    return int(n * (hidden + 4 * heads * head_dim) * 2 * DENSE_FACTOR)
-
-
-def dense_fits(n: int, hidden: int, heads: int, head_dim: int, free_bytes) -> bool:
-    """Whether the full-size dense attention fits in `free_bytes` (None: not CUDA, take it as fitting)."""
-    return free_bytes is None or dense_bytes(n, hidden, heads, head_dim) <= free_bytes - MARGIN_BYTES
 
 
 def _is_comfy_attention(function) -> bool:
@@ -300,18 +289,15 @@ def _free_bytes(device, transformer_options=None):
     return _driver_free_bytes(device)
 
 
-def _run_heads_per_group(patch, n, attn, device, transformer_options=None) -> int:
-    """`heads_per_group`, decided once per sampling run and token count: kept in sol-attn's own per-run statistics
-    dict (`patch.pooled`, replaced by its reset when the run ends), so every step of the run uses the same groups and
-    the same statistics keys."""
-    pooled = getattr(patch, "pooled", None)
-    memo = (_GROUP_MEMO, int(n))
-    if isinstance(pooled, dict) and memo in pooled:
-        return pooled[memo]
-    group = heads_per_group(n, attn.heads, attn.head_dim, _free_bytes(device, transformer_options))
-    if isinstance(pooled, dict):
-        pooled[memo] = group
-    return group
+def _smaller_group(n: int, attn, group: int, device, transformer_options) -> int:
+    """The next head-group size after sol-attn ran out of memory with `group` heads: from all heads, what free memory
+    suggests (below all heads); from a group, half of it. 0 when there is nothing smaller."""
+    if group <= 1:
+        return 0
+    if group >= attn.heads:
+        estimate = heads_per_group(n, attn.heads, attn.head_dim, _free_bytes(device, transformer_options))
+        return max(1, min(attn.heads - 1, estimate))
+    return max(1, group // 2)
 
 
 def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_freqs, transformer_options, patch,
@@ -366,18 +352,17 @@ def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_f
     del out
 
 
-def _dense_needs_slices(state, n, hidden, attn, device, transformer_options) -> bool:
-    """Whether a dense call runs in query slices: decided at the first dense call of a sampling run for its token
-    count and kept for the run (`state`, cleared at the run's cleanup). The first call sees the memory dynamic VRAM
-    can still give; later figures, read after the weights loaded, undercount it (a 2 MP render's step 1 fit
-    full-size, then steps flipped to slices, 2026-12-14). Without `state` each call decides."""
-    memo = ("dense", int(n))
-    if state is not None and memo in state:
-        return state[memo]
-    sliced = not dense_fits(n, hidden, attn.heads, attn.head_dim, _free_bytes(device, transformer_options))
-    if state is not None:
-        state[memo] = sliced
-    return sliced
+def _dense_sliced(state, n) -> bool:
+    """Whether this run already ran out of memory on a full-size dense call of `n` tokens (then it stays sliced)."""
+    return bool(state is not None and state.get(("dense", int(n))))
+
+
+def _out_of_memory_cleanup():
+    """After an out-of-memory error: give ComfyUI's cached blocks back before the smaller retry."""
+    try:
+        comfy.model_management.soft_empty_cache()
+    except Exception:
+        pass
 
 
 def _reset_run_state(state, model_patcher):
@@ -394,23 +379,48 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
     """
     chunk = max(1, int(chunk))
     shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(t_emb)
+    n = x.shape[0]
     sparse = native_sparse(attention)
     if sparse is not None:
         rows = int(getattr(sys.modules.get(attention.__module__), "PRODUCER_CHUNK", CHUNK))
         attn = self.attn
-        group = _run_heads_per_group(sparse[0], x.shape[0], attn, x.device, transformer_options)
-        if group < attn.heads and (x.shape[0], group) not in _told:
-            _told.add((x.shape[0], group))
-            logging.info("%s: sol-attn in groups of %d heads (of %d) for %d tokens", _LOG, group, attn.heads, x.shape[0])
-        streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
-                                  transformer_options, sparse[0], sparse[1], rows, head_group=group)
-    elif (attention is None and x.shape[0] > chunk and can_slice_dense(self, transformer_options)
-          and _dense_needs_slices(state, x.shape[0], x.shape[1], self.attn, x.device, transformer_options)):
-        if ("dense", x.shape[0]) not in _told:
-            _told.add(("dense", x.shape[0]))
-            logging.info("%s: dense attention in query slices of %d for %d tokens", _LOG, chunk, x.shape[0])
-        sliced_dense_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs, transformer_options,
-                               chunk)
+        memo = ("heads", int(n))
+        group = (state or {}).get(memo, attn.heads)  # all heads, unless this run already ran out of memory
+        while True:
+            try:
+                streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
+                                          transformer_options, sparse[0], sparse[1], rows, head_group=group)
+                break
+            except torch.cuda.OutOfMemoryError:
+                smaller = _smaller_group(n, attn, group, x.device, transformer_options)
+                if not smaller:
+                    raise
+                _out_of_memory_cleanup()
+                logging.info("%s: out of GPU memory with %d heads; sol-attn in groups of %d heads (of %d) for %d "
+                             "tokens", _LOG, group, smaller, attn.heads, n)
+                group = smaller
+                if state is not None:
+                    state[memo] = group
+    elif attention is None and n > chunk and can_slice_dense(self, transformer_options):
+        if not _dense_sliced(state, n):
+            try:
+                h = h3._mod_scale_shift(self.norm1(x), shift_msa, scale_msa, mod_segments)
+                out = self.attn(h, rope_freqs=rope_freqs, transformer_options=transformer_options)
+                del h
+                h3._mod_gate(x, gate_msa, out, mod_segments)
+                del out
+            except torch.cuda.OutOfMemoryError:
+                h = out = None
+                _out_of_memory_cleanup()
+                logging.info("%s: out of GPU memory for full-size dense attention; query slices of %d for %d tokens",
+                             _LOG, chunk, n)
+                if state is not None:
+                    state[("dense", int(n))] = True
+                sliced_dense_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
+                                       transformer_options, chunk)
+        else:
+            sliced_dense_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
+                                   transformer_options, chunk)
     else:
         h = h3._mod_scale_shift(self.norm1(x), shift_msa, scale_msa, mod_segments)
         out = (self.attn if attention is None else attention)(h, rope_freqs=rope_freqs,

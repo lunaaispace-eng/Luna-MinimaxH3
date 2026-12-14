@@ -64,10 +64,14 @@ def stock(block, args, segments=None, attention=None):
                                attention=attention)
 
 
-def ours(block, args, chunk, segments=None, attention=None):
+def ours(block, args, chunk, segments=None, attention=None, state=None):
     return luna_memory.patched_block_forward(
         block, args["x"].clone(), args["t_emb"], segments or args["mod_segments"], args["rope_freqs"],
-        transformer_options=dict(args["transformer_options"]), attention=attention, chunk=chunk)
+        transformer_options=dict(args["transformer_options"]), attention=attention, chunk=chunk, state=state)
+
+
+def out_of_memory():
+    return torch.cuda.OutOfMemoryError("CUDA out of memory (test)")
 
 
 def is_ours(value):
@@ -269,6 +273,21 @@ class FakeSparsePatch:
         return (q * 1.5 + v - 0.25 * k.mean(0, keepdim=True)).reshape(n, heads, inner // heads)
 
 
+class OomFakeSparsePatch(FakeSparsePatch):
+    """Runs out of GPU memory when given `fail_heads` or more heads at once."""
+
+    def __init__(self, fail_heads):
+        super().__init__()
+        self.fail_heads = fail_heads
+        self.failures = 0
+
+    def sol_attn_chunked(self, key, chunks, n, heads, freqs, qk_norm_weights, **kwargs):
+        if heads >= self.fail_heads:
+            self.failures += 1
+            raise out_of_memory()
+        return super().sol_attn_chunked(key, chunks, n, heads, freqs, qk_norm_weights, **kwargs)
+
+
 @unittest.skipIf(nsa is None, "ComfyUI's sparse attention needs comfy_kitchen")
 class StreamedSparseTests(unittest.TestCase):
     def setUp(self):
@@ -359,20 +378,37 @@ class HeadGroupTests(unittest.TestCase):
         _, fake = self.streamed(3)
         self.assertEqual(fake.calls[0]["key"], (0, self.args["x"].shape[0], ()))
 
-    def test_group_size_kept_for_the_whole_run(self):
+    def test_all_heads_even_when_free_memory_looks_short(self):
+        """No estimate decides: a 2 MP render grouped heads from one and ran pass 2 at 3 min a step (2026-12-14)."""
         fake = FakeSparsePatch()
         attention = native_attention_for(self.block, self.args, fake)
-        with patch.object(luna_memory, "_free_bytes", side_effect=[0, 10 ** 15, 10 ** 15]):
-            first = ours(self.block, self.args, 3, attention=attention)
-            second = ours(self.block, self.args, 3, attention=attention)
-        torch.testing.assert_close(first, second, atol=0, rtol=0)
-        keys = [call["key"] for call in fake.calls]
-        self.assertEqual(len(keys), 6)
-        self.assertEqual(keys[:3], keys[3:])
-        fake.pooled = {}  # ComfyUI's reset at the end of the run: the next run decides again
-        with patch.object(luna_memory, "_free_bytes", return_value=10 ** 15):
-            ours(self.block, self.args, 3, attention=attention)
-        self.assertEqual(fake.calls[-1]["heads"], 3)
+        with patch.object(luna_memory, "_free_bytes", return_value=0):
+            ours(self.block, self.args, 3, attention=attention, state={})
+        self.assertEqual([call["heads"] for call in fake.calls], [3])
+
+    def test_out_of_memory_falls_back_to_groups_for_the_run(self):
+        expected, _ = self.streamed(0)
+        expected_block = stock(self.block, self.args, attention=native_attention_for(self.block, self.args,
+                                                                                     FakeSparsePatch()))
+        fake = OomFakeSparsePatch(fail_heads=3)
+        attention = native_attention_for(self.block, self.args, fake)
+        state = {}
+        first = ours(self.block, self.args, 3, attention=attention, state=state)
+        torch.testing.assert_close(first, expected_block, atol=1e-6, rtol=1e-5)
+        self.assertEqual(fake.failures, 1)
+        self.assertTrue(all(call["heads"] < 3 for call in fake.calls))
+        second = ours(self.block, self.args, 3, attention=attention, state=state)
+        torch.testing.assert_close(second, first, atol=0, rtol=0)
+        self.assertEqual(fake.failures, 1)  # the run keeps its groups: all heads are not tried again
+        state.clear()  # the run's cleanup: the next run tries all heads first
+        ours(self.block, self.args, 3, attention=attention, state=state)
+        self.assertEqual(fake.failures, 2)
+
+    def test_out_of_memory_with_one_head_raises(self):
+        fake = OomFakeSparsePatch(fail_heads=1)
+        attention = native_attention_for(self.block, self.args, fake)
+        with self.assertRaises(torch.cuda.OutOfMemoryError):
+            ours(self.block, self.args, 3, attention=attention, state={})
 
     def test_out_proj_in_at_most_eight_slices(self):
         x = self.args["x"].clone()
@@ -413,9 +449,9 @@ class SlicedDenseTests(unittest.TestCase):
         self.patcher = tiny_multihead_model(heads=3)
         self.block, self.args = capture_block_args(self.patcher)
         self.expected = stock(self.block, self.args)
-        no_room = patch.object(luna_memory, "_free_bytes", return_value=0)  # the full-size dense path would not fit
-        no_room.start()
-        self.addCleanup(no_room.stop)
+        sliced = patch.object(luna_memory, "_dense_sliced", return_value=True)  # as after a real out-of-memory
+        sliced.start()
+        self.addCleanup(sliced.stop)
 
     def test_sliced_dense_equals_stock_without_full_attention_call(self):
         with patch.object(h3.Attention, "forward", side_effect=AssertionError("full-size attention input built")):
@@ -565,45 +601,53 @@ class FreeBytesTests(unittest.TestCase):
 
 
 class DenseRunMemoTests(unittest.TestCase):
-    """The dense full-size-or-slices choice is made once per sampling run and token count, at the first dense call,
-    and kept until the run's cleanup. A user's 2 MP, 20 s render (2026-12-14): step 1 ran dense attention full-size
-    in 88.9 s, then the free-memory figure, read after the weights had loaded, flipped later steps to query slices
-    at 221 s a step."""
+    """Dense attention runs full-size; only a real out-of-memory switches it to query slices, for the rest of the run.
+    No estimate decides (a 2 MP render's estimate flipped dense steps to slices at 221 s a step, 2026-12-14)."""
 
     def setUp(self):
         self.patcher = tiny_multihead_model(heads=3)
         self.block, self.args = capture_block_args(self.patcher)
         self.expected = stock(self.block, self.args)
+        self.calls = 0
+        self.fail = 0
 
-    def run_call(self, state, free):
-        seen = []
+    def run_call(self, state):
         real = h3.Attention.forward
 
         def spy(attn_self, h, rope_freqs=None, transformer_options={}):
-            seen.append(h.shape[0])
+            self.calls += 1
+            if self.fail:
+                self.fail -= 1
+                raise out_of_memory()
             return real(attn_self, h, rope_freqs=rope_freqs, transformer_options=transformer_options)
 
-        with patch.object(luna_memory, "_free_bytes", return_value=free), patch.object(h3.Attention, "forward", spy):
+        with patch.object(h3.Attention, "forward", spy):
             got = luna_memory.patched_block_forward(
                 self.block, self.args["x"].clone(), self.args["t_emb"], self.args["mod_segments"],
                 self.args["rope_freqs"], transformer_options=dict(self.args["transformer_options"]), chunk=3,
                 state=state)
         torch.testing.assert_close(got, self.expected, atol=1e-6, rtol=1e-5)
-        return bool(seen)  # True: the full-size dense call ran
 
-    def test_first_dense_call_decides_full_size_for_the_run(self):
+    def test_full_size_even_when_free_memory_looks_short(self):
+        with patch.object(luna_memory, "_free_bytes", return_value=0):
+            self.run_call({})
+        self.assertEqual(self.calls, 1)
+
+    def test_out_of_memory_falls_back_to_slices_for_the_run(self):
         state = {}
-        self.assertTrue(self.run_call(state, 10 ** 15))
-        self.assertTrue(self.run_call(state, 0))  # later in the run, little free memory: still full-size
+        self.fail = 1
+        self.run_call(state)
+        self.assertEqual(self.calls, 1)
+        self.run_call(state)
+        self.assertEqual(self.calls, 1)  # the run keeps its slices: full-size is not tried again
+        state.clear()
+        self.run_call(state)
+        self.assertEqual(self.calls, 2)
 
-    def test_first_dense_call_decides_slices_for_the_run(self):
-        state = {}
-        self.assertFalse(self.run_call(state, 0))
-        self.assertFalse(self.run_call(state, 10 ** 15))
-
-    def test_without_run_state_each_call_decides(self):
-        self.assertTrue(self.run_call(None, 10 ** 15))
-        self.assertFalse(self.run_call(None, 0))
+    def test_out_of_memory_without_run_state_still_falls_back(self):
+        self.fail = 1
+        self.run_call(None)
+        self.assertEqual(self.calls, 1)
 
     def test_cleanup_clears_the_run_state(self):
         model = tiny_multihead_model(heads=3)
@@ -624,20 +668,11 @@ class DenseRunMemoTests(unittest.TestCase):
             layouts.append(tuple(container.peek().is_contiguous() for container in (q, k, v)))
             return real(q, k, v, heads, **kwargs)
 
-        with patch.object(luna_memory, "_free_bytes", return_value=0), \
+        with patch.object(luna_memory, "_dense_sliced", return_value=True), \
                 patch.object(luna_memory, "optimized_attention", spy):
             torch.testing.assert_close(ours(self.block, self.args, 3), self.expected, atol=1e-6, rtol=1e-5)
         self.assertTrue(layouts)
         self.assertTrue(all(all(layout) for layout in layouts), layouts)
-
-
-class DenseDecisionTests(unittest.TestCase):
-    def test_dense_slices_only_when_the_full_path_does_not_fit(self):
-        need = luna_memory.dense_bytes(1000, 5376, 56, 128)
-        self.assertGreater(need, 1000 * 4 * 7168 * 2)
-        self.assertTrue(luna_memory.dense_fits(1000, 5376, 56, 128, None))
-        self.assertTrue(luna_memory.dense_fits(1000, 5376, 56, 128, need + luna_memory.MARGIN_BYTES))
-        self.assertFalse(luna_memory.dense_fits(1000, 5376, 56, 128, need))
 
 
 if __name__ == "__main__":
