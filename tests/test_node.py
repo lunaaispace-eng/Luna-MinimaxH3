@@ -1,4 +1,5 @@
 import gc
+import re
 import sys
 import unittest
 import weakref
@@ -16,6 +17,7 @@ import comfy.model_management  # noqa: E402
 import comfy.model_sampling  # noqa: E402
 import comfy.samplers  # noqa: E402
 import luna_sampler  # noqa: E402
+from comfy_api.latest._io import WidgetInput  # noqa: E402
 from luna_sampler import LunaH3Sampler  # noqa: E402
 
 DMAD = "MiniMaxH3/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors"
@@ -38,6 +40,15 @@ def streams(latent):
 class NodeTests(unittest.TestCase):
     def schema(self):
         return LunaH3Sampler.define_schema()
+
+    def test_the_simple_and_the_advanced_view_hold_every_field_once(self):
+        text = (Path(__file__).resolve().parents[1] / "web" / "luna_sampler_fold.mjs").read_text(encoding="utf8")
+        names = []
+        for group in ("BASIC", "ADVANCED"):
+            block = text[text.index(f"export const {group} = ["):]
+            names += re.findall(r'"([a-z0-9_]+)"', block[:block.index("]")])
+        fields = [item.id for item in self.schema().inputs if isinstance(item, WidgetInput)]
+        self.assertEqual(sorted(names), sorted(fields + ["control_after_generate"]))
 
     def test_schema_names_order_defaults_and_tooltips(self):
         schema = self.schema()

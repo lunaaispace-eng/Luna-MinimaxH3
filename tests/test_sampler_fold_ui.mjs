@@ -1,0 +1,111 @@
+// Luna-H3-Sampler's simple and advanced view (web/luna_sampler_fold.mjs).
+//   node --test tests\test_sampler_fold_ui.mjs
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ADVANCED, BASIC, changedFields, FIT, fitOnce, foldLabel, OPEN, syncFold } from "../web/luna_sampler_fold.mjs";
+
+const ROW = 24;
+const ORDER = [
+    "lora_low", "strength_low", "shift_low", "audio_shift_low", "cfg_low", "scheduler_low",
+    "lora_high", "strength_high", "shift_high", "audio_shift_high", "cfg_high", "scheduler_high",
+    "total_steps", "transition", "highres_denoise", "noise_seed", "control_after_generate",
+    "lowres_scale", "upscaler_model", "rho", "w_min", "w_max", "handover_sigma", "upscaler_sharpness",
+    "keep_shape", "audio_from_pass_1", "memory_saving",
+];
+const BASE = Object.fromEntries(ORDER.map((name) => [name, 1]));
+
+function makeNode({ open = false, links = {}, values = {} } = {}) {
+    return {
+        size: [520, 900],
+        properties: { [OPEN]: open },
+        widgets: [...ORDER.map((name) => ({ name, value: values[name] ?? 1, hidden: false, options: {} })),
+            { name: "advanced", type: "button", options: {} }, { name: "readout", options: {} }],
+        inputs: ORDER.map((name) => ({ name, widget: { name }, link: links[name] ?? null })),
+        computeSize() { return [520, ROW * this.widgets.filter((w) => !w.hidden).length]; },
+        setSize(size) { this.size = size; },
+    };
+}
+const shown = (node) => node.widgets.filter((w) => !w.hidden).map((w) => w.name);
+const w = (node, name) => node.widgets.find((x) => x.name === name);
+
+test("the simple view shows the run-to-run fields, the button and the readout", () => {
+    const node = makeNode();
+    syncFold(node);
+    assert.deepEqual(shown(node), ["lora_low", "strength_low", "lora_high", "strength_high", "total_steps", "transition",
+        "noise_seed", "control_after_generate", "lowres_scale", "advanced", "readout"]);
+});
+
+test("every field is in exactly one list", () => {
+    assert.deepEqual([...BASIC, ...ADVANCED].sort(), [...ORDER].sort());
+});
+
+test("the button brings every field back, in its own place, and folds them again", () => {
+    const node = makeNode();
+    syncFold(node);
+    const folded = node.size[1];
+    node.properties[OPEN] = true;
+    syncFold(node);
+    assert.deepEqual(shown(node), [...ORDER, "advanced", "readout"]);
+    assert.equal(node.size[1], folded + ROW * ADVANCED.length);
+    node.properties[OPEN] = false;
+    syncFold(node);
+    assert.equal(node.size[1], folded);
+});
+
+test("folding changes no value", () => {
+    const node = makeNode({ values: { cfg_low: 3.5, memory_saving: false } });
+    syncFold(node);
+    assert.deepEqual(node.widgets.slice(0, ORDER.length).map((x) => x.value),
+        ORDER.map((name) => ({ cfg_low: 3.5, memory_saving: false })[name] ?? 1));
+});
+
+test("a field with a wire is never folded", () => {
+    const node = makeNode({ links: { handover_sigma: 7 } });
+    syncFold(node);
+    assert.ok(shown(node).includes("handover_sigma"));
+    assert.deepEqual(changedFields(node, BASE), []); // it is in sight, so the button does not count it
+});
+
+test("a folded node (the chevron) keeps everything folded and remembers the change", () => {
+    const node = makeNode({ open: true });
+    for (const x of node.widgets) { x._lunaWasHidden = false; x.hidden = true; }   // luna_collapse.mjs
+    node.properties[OPEN] = false;
+    syncFold(node);
+    assert.equal(w(node, "rho").hidden, true);
+    assert.equal(w(node, "rho")._lunaWasHidden, true);
+    assert.equal(w(node, "lora_low")._lunaWasHidden, false);
+});
+
+test("the button says what it hides", () => {
+    const node = makeNode();
+    assert.equal(foldLabel(node, BASE), "▸ advanced");
+    assert.equal(foldLabel(node, BASE, "DMAD Quality · 2 MP"), "▸ advanced · as DMAD Quality");
+    w(node, "cfg_low").value = 2;
+    w(node, "memory_saving").value = false;
+    assert.equal(foldLabel(node, BASE, "DMAD Quality · 2 MP"), "▸ advanced · 2 changed");
+    assert.deepEqual(changedFields(node, BASE), ["cfg_low", "memory_saving"]);
+    w(node, "strength_low").value = 0.3;        // a field in sight is not counted
+    assert.equal(changedFields(node, BASE).length, 2);
+    node.properties[OPEN] = true;
+    assert.equal(foldLabel(node, BASE, "DMAD Quality · 2 MP"), "▾ advanced");
+});
+
+test("rounding is not a change, and a field without a known default is not counted", () => {
+    const node = makeNode({ values: { handover_sigma: 0.923077 } });
+    assert.deepEqual(changedFields(node, { ...BASE, handover_sigma: 0.9230769999 }), []);
+    assert.deepEqual(changedFields(node, {}), []);
+});
+
+test("a graph from before the button opens folded and is fitted once; later its size is kept", () => {
+    const old = makeNode({ open: undefined });
+    delete old.properties[OPEN];
+    old.size = [600, 1060];
+    fitOnce(old);
+    assert.equal(old.properties[OPEN], false);
+    assert.equal(old.properties[FIT], true);
+    assert.deepEqual(old.size, [600, ROW * (BASIC.length + 2)]);
+    old.size = [600, 700];                      // the user gave it room, and saved it
+    fitOnce(old);
+    assert.deepEqual(old.size, [600, 700]);
+});

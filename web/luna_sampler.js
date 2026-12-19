@@ -18,6 +18,8 @@
 
 import { app } from "../../scripts/app.js";
 import { LUNA } from "./luna_theme.mjs";
+import { defaultsOf, trackLoading } from "./luna_h3_image_canvas.mjs";
+import { changedFields, FIT, fitOnce, foldLabel, OPEN, syncFold } from "./luna_sampler_fold.mjs";
 
 const WATCH = new Set([
     "lora_low", "lora_high",
@@ -1223,22 +1225,72 @@ function wrapGear(nodeType) {
     };
 }
 
+/* ------------------------------------------------------------ simple / advanced (luna_sampler_fold.mjs) */
+
+// What the folded fields are measured against: the applied recipe's values over the node's defaults.
+function foldBase(node, defaults) {
+    const name = node.properties?.lunaRecipe;
+    const recipe = name ? allRecipes().find((item) => item.name === name) : null;
+    if (!recipe) return { base: defaults, recipe: null };
+    const set = Object.entries(recipeToFlat(recipe)).filter(([, value]) => value !== null && value !== undefined);
+    return { base: { ...defaults, ...Object.fromEntries(set) }, recipe: name };
+}
+
+// The button's text follows the values, whoever changed them: a field, the ⚙ menu, a loaded graph.
+function refreshFold(node) {
+    const fold = node._lunaFold;
+    if (!fold) return;
+    const { base, recipe } = foldBase(node, node._lunaDefaults);
+    const label = foldLabel(node, base, recipe);
+    if (fold.label === label) return;
+    fold.label = label;
+    const changed = changedFields(node, base);
+    fold.tooltip = changed.length ? `Changed: ${changed.join(", ")}` : "Shows the settings a recipe or the defaults already set.";
+    node.setDirtyCanvas?.(true, true);
+}
+
+function addFold(node) {
+    // Not serialized and after every saved field, so it never shifts a saved value.
+    const fold = node.addWidget("button", "advanced", null, () => guard("fold", () => {
+        node.properties[OPEN] = !node.properties[OPEN];
+        syncFold(node);
+        refreshFold(node);
+    }, undefined), { serialize: false });
+    fold.serialize = false;
+    node._lunaFold = fold;
+}
+
 app.registerExtension({
     name: "LunaH3Sampler.Readout",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData?.name !== "Luna-H3-Sampler") return;
         wrapGear(nodeType);
+        trackLoading(nodeType.prototype);
+        const defaults = defaultsOf(nodeData);
         const onConfigure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function (info) {
             const configured = onConfigure?.apply(this, arguments);
             guard("migrate", () => migrateSingleScheduler(this, info?.widgets_values), false);
             this.size[0] = Math.max(Number(this.size[0]) || 0, MIN_WIDTH);
+            guard("fit", () => {
+                fitOnce(this);
+                refreshFold(this);
+            }, undefined);
             return configured;
+        };
+        const onConnectionsChange = nodeType.prototype.onConnectionsChange;
+        nodeType.prototype.onConnectionsChange = function () {
+            const result = onConnectionsChange?.apply(this, arguments);
+            // A graph being loaded restores its wires before its fields; its size is already the right one.
+            guard("wires", () => syncFold(this, { resize: !this._lunaLoading }), undefined);
+            return result;
         };
         const onCreated = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const created = onCreated?.apply(this, arguments);
             const node = this;
+            this._lunaDefaults = defaults;
+            guard("fold", () => addFold(this), undefined);
             this.addCustomWidget({
                 type: "luna_sampler_readout",
                 name: "readout",
@@ -1254,10 +1306,17 @@ app.registerExtension({
                 },
                 draw(ctx, _node, _width, widgetY) {
                     guard("draw", () => drawReadout(ctx, node, widgetY), undefined);
+                    guard("fold label", () => refreshFold(node), undefined);
                 },
             });
             // Wide enough that the LoRA widgets keep their labels next to the file name.
             node.size[0] = Math.max(Number(node.size[0]) || 0, MIN_WIDTH);
+            guard("fold size", () => {
+                syncFold(node);
+                refreshFold(node);
+                node.setSize([node.size[0], node.computeSize()[1]]);
+                node.properties[FIT] = true;
+            }, undefined);
             guard("init", () => {
                 shortenCombos(node);
                 watchWidgets(node);
