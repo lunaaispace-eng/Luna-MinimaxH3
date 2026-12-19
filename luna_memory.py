@@ -1,16 +1,17 @@
 """Luna memory mode for MiniMax H3: Luna-H3-Sampler's `memory_saving`.
 
 Every DiT block of a pass model gets a forward that keeps no full-size buffer longer than it must:
-- the feed-forward runs in at most `FEED_SLICES` slices of at least `chunk` rows (norm, modulation, MLP and the gated
-  residual are row by row);
+- the feed-forward runs as ComfyUI runs it, whole or in two halves (`first_rows`), each half's input built on its own;
 - a sparse call that ComfyUI's sol-attn hands the block (`comfy_extras/nodes_sparse_attention.py`) is fed slice by
-  slice: each slice's input is built from the block's input rows straight into sol-attn's producer, and the result
-  is projected back slice by slice, so neither the full attention input nor its full projection ever exists;
-- everything runs full-size first: only a real out-of-memory error moves a sparse call to groups of heads, or a
-  dense call (no sol-attn closure) to query slices (K and V whole, the queries, their attention and its projection
-  slice by slice), and the run keeps that choice; no estimate decides (estimates misfired twice, 2026-12-14). A dense
-  call that another attention patch or override owns keeps ComfyUI's own attention; every attention input is freed
-  as soon as the attention has it.
+  slice: each slice's input is built from the block's input rows straight into sol-attn's producer, so the full
+  attention input never exists;
+- everything runs full-size first: only a real out-of-memory error moves a sparse call to groups of heads, a dense
+  call (no sol-attn closure) to query slices (K and V whole, the queries, their attention and its projection slice by
+  slice), or the feed-forward and the attention's projection to at most `FEED_SLICES` slices, and the run keeps that
+  choice; no estimate decides (estimates misfired twice, 2026-12-14), and small slices are never the first choice: each
+  call of a LoRA-patched weight that found no room on the card applies the LoRA again (pass 1 of a 10 s clip took 208 s
+  in slices against 181 s without, 2026-12-19). A dense call that another attention patch or override owns keeps
+  ComfyUI's own attention.
 The math and the kernels are ComfyUI's own (`comfy/ldm/minimax/model.py`, `DiTBlock.forward`;
 `h3_sparse_attention`, GPL-3.0, adapted in `streamed_sparse_attention`). Anything this module does not recognise is
 left to ComfyUI, with one log line.
@@ -40,6 +41,7 @@ _SPARSE_OVERRIDE = "make_attention_override.<locals>.override"
 _BACKEND_OVERRIDE = "ModelPatcher.set_model_optimized_attention.<locals>.optimized_attention_override"
 _KJ_ATTENTION = "minimax_attn_lowmem_forward"  # KJNodes Low VRAM Attention: the same math, head groups only
 _KJ_BLOCK = "minimax_block_lowmem_forward"  # its block forward: ComfyUI's, with the attention input freed early
+_KJ_MLP = "MiniMaxFFNChunkPatch.__get__.<locals>.wrapped_forward"  # KJNodes Chunk FeedForward: the same MLP in chunks
 _STOCK_ATTENTION_FORWARD = h3.Attention.forward  # ComfyUI's unpatch leaves this bound in the instance's __dict__
 _COMFY_ATTENTION = "comfy.ldm.modules.attention"
 
@@ -64,9 +66,10 @@ CHUNK = int(getattr(_loaded_sparse_module(), "PRODUCER_CHUNK", 4096))
 # for the kernel's own temporaries. Heads go in groups only when all of them at once would not fit in free memory.
 CARRIER_FACTOR = 1.5
 MARGIN_BYTES = 512 * 1024 ** 2
-# The feed-forward and the attention projection go in at most this many slices: every call of a LoRA-patched weight
-# that dynamic VRAM keeps off the card dequantises it and applies the LoRA again, so fewer calls cost less. At 2 MP x
-# 362 frames (~218k tokens) a slice is ~27k rows, ~2.6 GB of feed-forward working memory (ESTIMATED).
+# After a real out-of-memory the feed-forward and the attention projection go in at most this many slices. Not more:
+# every call of a LoRA-patched weight that dynamic VRAM keeps off the card dequantises it and applies the LoRA again
+# (3.4 + 1.6 + 0.8 ms for fc1, fc2 and out_proj on an RTX 4090, MEASURED 2026-12-19). At 2 MP x 362 frames (~218k
+# tokens) a slice is ~27k rows, ~2.6 GB of feed-forward working memory (ESTIMATED).
 FEED_SLICES = 8
 
 # ComfyUI's `DiTBlock.forward` parameters, as of ComfyUI e99239bf3 (2026-12-05).
@@ -88,21 +91,82 @@ def slice_segments(segments: list, start: int, end: int) -> list:
 
 
 def feed_rows(n: int, chunk: int) -> int:
-    """Rows per feed-forward or projection slice: at least `chunk`, and no more than `FEED_SLICES` slices."""
+    """Rows per small slice of the feed-forward or projection: at least `chunk`, no more than `FEED_SLICES` slices."""
     return max(1, int(chunk), -(-int(n) // FEED_SLICES))
 
 
-def _sliced_feed_forward(block, x, shift, scale, gate, mod_segments, chunk):
-    """The block's MLP half, `feed_rows` rows at a time, written into `x` in place."""
+def first_rows(n: int) -> int:
+    """Rows per feed-forward slice before any out-of-memory: ComfyUI's own sizes, whole up to its limit, else halves."""
+    limit = int(getattr(h3, "MLP_CHUNK_TOKENS", 8192))
+    return max(1, int(n) if n <= limit else -(-int(n) // 2))
+
+
+def _in_slices(n, rows, small, compute, apply, on_small):
+    """`apply(start, end, compute(start, end))` over rows 0..n, `rows` at a time. A real out-of-memory in `compute`
+    goes on from the same row with `small` rows (`on_small` is told once); at `small` rows it is raised. `apply` stays
+    outside: rows it has begun to change are never computed again."""
+    start = 0
+    while start < n:
+        end = min(n, start + rows)
+        try:
+            result = compute(start, end)
+        except torch.cuda.OutOfMemoryError:
+            if rows <= small:
+                raise
+            result = None
+        if result is None:
+            _out_of_memory_cleanup()
+            on_small()
+            rows = small
+            continue
+        apply(start, end, result)
+        del result
+        start = end
+
+
+def _mlp(block, h):
+    """The block's MLP. KJ Chunk FeedForward's patch is passed over (the same math in more calls); any other runs."""
+    function = block.mlp.__dict__.get("forward")
+    if getattr(getattr(function, "__func__", function), "__qualname__", "").endswith(_KJ_MLP):
+        return h3.MLP.forward(block.mlp, h)
+    return block.mlp(h)
+
+
+def _feed_forward(block, x, shift, scale, gate, mod_segments, chunk, state):
+    """The block's MLP half, written into `x` in place."""
     n = x.shape[0]
-    rows_per_slice = feed_rows(n, chunk)
-    for start in range(0, n, rows_per_slice):
-        end = min(n, start + rows_per_slice)
+    small, memo = feed_rows(n, chunk), ("feed", int(n))
+
+    def compute(start, end):
         segments = slice_segments(mod_segments, start, end)
-        rows = x[start:end]
-        h = h3._mod_scale_shift(block.norm2(rows), shift, scale, segments)
-        h3._mod_gate(rows, gate, block.mlp(h), segments)
-        del h
+        return _mlp(block, h3._mod_scale_shift(block.norm2(x[start:end]), shift, scale, segments))
+
+    def apply(start, end, result):
+        h3._mod_gate(x[start:end], gate, result, slice_segments(mod_segments, start, end))
+
+    def on_small():
+        state[memo] = True
+        logging.info("%s: out of GPU memory in the feed-forward; slices of %d for %d tokens", _LOG, small, n)
+
+    _in_slices(n, small if state.get(memo) else first_rows(n), small, compute, apply, on_small)
+
+
+def _project(block, x, out, gate, mod_segments, chunk, state):
+    """The attention's projection and gated residual, written into `x` in place: whole, or small after out-of-memory."""
+    n = x.shape[0]
+    small, memo = feed_rows(n, chunk), ("projection", int(n))
+
+    def compute(start, end):
+        return block.attn.out_proj(out[start:end])
+
+    def apply(start, end, result):
+        h3._mod_gate(x[start:end], gate, result, slice_segments(mod_segments, start, end))
+
+    def on_small():
+        state[memo] = True
+        logging.info("%s: out of GPU memory in the attention's projection; slices of %d for %d tokens", _LOG, small, n)
+
+    _in_slices(n, small if state.get(memo) else n, small, compute, apply, on_small)
 
 
 def native_sparse(attention):
@@ -300,13 +364,12 @@ def _smaller_group(n: int, attn, group: int, device, transformer_options) -> int
     return max(1, group // 2)
 
 
-def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_freqs, transformer_options, patch,
-                              block_index, chunk, head_group: int = 0) -> None:
-    """The block's attention half through sol-attn's producer, `chunk` rows at a time, written into `x` in place.
+def streamed_sparse_attention(block, x, shift, scale, mod_segments, rope_freqs, transformer_options, patch,
+                              block_index, chunk, head_group: int = 0):
+    """The block's attention through sol-attn's producer, `chunk` rows at a time: its result before the projection.
 
     Adapted from ComfyUI's `h3_sparse_attention` (non-VSA path): the same key, sinks, rope and statistics, the same
-    slices; each slice's input is made from `x` here instead of being cut from a full-size `h`. All slices are
-    consumed before `x` changes.
+    slices; each slice's input is made from `x` here instead of being cut from a full-size `h`. `x` is not changed.
 
     `head_group` 1..heads-1 runs sol-attn once per group of heads, so its int8 carriers exist for one group at a time:
     each slice is projected by ComfyUI's own `qkv_proj` and only the group's q, k and v columns go to the kernel
@@ -333,28 +396,23 @@ def streamed_sparse_attention(block, x, shift, scale, gate, mod_segments, rope_f
     if group >= heads:
         out = patch.sol_attn_chunked(key, chunks, n, heads, rope_freqs, (qw, kw), sink_blocks=list(sink),
                                      sink_q=list(sink_q), rope_eps=attn.q_norm.eps)
-        out = out.view(n, inner)
-    else:
-        out = torch.empty((n, inner), dtype=x.dtype, device=x.device)
-        for first in range(0, heads, group):
-            last = min(heads, first + group)
-            columns = torch.cat([torch.arange(part * inner + first * head_dim, part * inner + last * head_dim)
-                                 for part in range(3)]).to(x.device)
-            result = patch.sol_attn_chunked(key + (first, last), functools.partial(chunks, columns), n, last - first,
-                                            rope_freqs, (qw, kw), sink_blocks=list(sink), sink_q=list(sink_q),
-                                            rope_eps=attn.q_norm.eps)
-            out[:, first * head_dim:last * head_dim] = result.reshape(n, (last - first) * head_dim)
-            del result
-    rows_per_slice = feed_rows(n, chunk)  # the projection's rows are independent: sol-attn's slices are not needed
-    for start in range(0, n, rows_per_slice):
-        end = min(n, start + rows_per_slice)
-        h3._mod_gate(x[start:end], gate, attn.out_proj(out[start:end]), slice_segments(mod_segments, start, end))
-    del out
+        return out.view(n, inner)
+    out = torch.empty((n, inner), dtype=x.dtype, device=x.device)
+    for first in range(0, heads, group):
+        last = min(heads, first + group)
+        columns = torch.cat([torch.arange(part * inner + first * head_dim, part * inner + last * head_dim)
+                             for part in range(3)]).to(x.device)
+        result = patch.sol_attn_chunked(key + (first, last), functools.partial(chunks, columns), n, last - first,
+                                        rope_freqs, (qw, kw), sink_blocks=list(sink), sink_q=list(sink_q),
+                                        rope_eps=attn.q_norm.eps)
+        out[:, first * head_dim:last * head_dim] = result.reshape(n, (last - first) * head_dim)
+        del result
+    return out
 
 
 def _dense_sliced(state, n) -> bool:
     """Whether this run already ran out of memory on a full-size dense call of `n` tokens (then it stays sliced)."""
-    return bool(state is not None and state.get(("dense", int(n))))
+    return bool(state.get(("dense", int(n))))
 
 
 def _out_of_memory_cleanup():
@@ -372,12 +430,13 @@ def _reset_run_state(state, model_patcher):
 
 def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_options={}, attention=None, *,
                           chunk=CHUNK, state=None):
-    """ComfyUI's H3 block with the feed-forward in slices, sol-attn calls streamed, other attention input freed early.
+    """ComfyUI's H3 block with sol-attn calls streamed and everything full size until the GPU runs out of memory.
 
     `state`: the per-run memo `apply_memory_saving` shares between the blocks of one patcher. Returns `x`, updated in
     place as ComfyUI's block does.
     """
     chunk = max(1, int(chunk))
+    state = {} if state is None else state
     shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaln_proj(t_emb)
     n = x.shape[0]
     sparse = native_sparse(attention)
@@ -385,11 +444,11 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
         rows = int(getattr(sys.modules.get(attention.__module__), "PRODUCER_CHUNK", CHUNK))
         attn = self.attn
         memo = ("heads", int(n))
-        group = (state or {}).get(memo, attn.heads)  # all heads, unless this run already ran out of memory
+        group = state.get(memo, attn.heads)  # all heads, unless this run already ran out of memory
         while True:
             try:
-                streamed_sparse_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
-                                          transformer_options, sparse[0], sparse[1], rows, head_group=group)
+                out = streamed_sparse_attention(self, x, shift_msa, scale_msa, mod_segments, rope_freqs,
+                                                transformer_options, sparse[0], sparse[1], rows, head_group=group)
                 break
             except torch.cuda.OutOfMemoryError:
                 smaller = _smaller_group(n, attn, group, x.device, transformer_options)
@@ -399,8 +458,9 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
                 logging.info("%s: out of GPU memory with %d heads; sol-attn in groups of %d heads (of %d) for %d "
                              "tokens", _LOG, group, smaller, attn.heads, n)
                 group = smaller
-                if state is not None:
-                    state[memo] = group
+                state[memo] = group
+        _project(self, x, out, gate_msa, mod_segments, chunk, state)
+        del out
     elif attention is None and n > chunk and can_slice_dense(self, transformer_options):
         if not _dense_sliced(state, n):
             try:
@@ -414,8 +474,7 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
                 _out_of_memory_cleanup()
                 logging.info("%s: out of GPU memory for full-size dense attention; query slices of %d for %d tokens",
                              _LOG, chunk, n)
-                if state is not None:
-                    state[("dense", int(n))] = True
+                state[("dense", int(n))] = True
                 sliced_dense_attention(self, x, shift_msa, scale_msa, gate_msa, mod_segments, rope_freqs,
                                        transformer_options, chunk)
         else:
@@ -428,7 +487,7 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
         del h
         h3._mod_gate(x, gate_msa, out, mod_segments)
         del out
-    _sliced_feed_forward(self, x, shift_mlp, scale_mlp, gate_mlp, mod_segments, chunk)
+    _feed_forward(self, x, shift_mlp, scale_mlp, gate_mlp, mod_segments, chunk, state)
     return x
 
 

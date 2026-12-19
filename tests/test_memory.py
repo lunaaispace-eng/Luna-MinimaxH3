@@ -221,22 +221,99 @@ class PatchedBlockTests(unittest.TestCase):
         self.assertTrue(luna_memory.apply_memory_saving(self.patcher, chunk=3))
         self.assertTrue(is_ours(self.patcher.object_patches["diffusion_model.blocks.0.forward"]))
 
-    def test_feed_forward_in_at_most_eight_slices(self):
-        n = self.args["x"].shape[0]
-        self.assertGreater(n, 8)
+
+class MiniMaxFFNChunkPatch:
+    """KJ Chunk FeedForward's patch as KJNodes writes it: the MLP in two halves."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __get__(self, obj, objtype=None):
+        def wrapped_forward(self_module, x):
+            self.calls += 1
+            return torch.cat([h3.MLP.forward(self_module, part) for part in torch.chunk(x, 2, dim=0)])
+        return types.MethodType(wrapped_forward, obj)
+
+
+class FeedForwardSizeTests(unittest.TestCase):
+    """The feed-forward runs as large as ComfyUI runs it; only a real out-of-memory makes it small, for the run.
+    Always in 8 slices it cost 2-3 s a step: each call of a weight off the card applies the LoRA again (2026-12-19)."""
+
+    def setUp(self):
+        self.patcher = tiny_h3_model()
+        self.block, self.args = capture_block_args(self.patcher)
+        self.n = self.args["x"].shape[0]
+        self.assertGreater(self.n, 8)
+        self.expected = stock(self.block, self.args)
+        self.half = -(-self.n // 2)
+        self.small = -(-self.n // 8)
+
+    def rows_of(self, state=None, fail_at=(), limit=4):
+        """The rows of every MLP call of one block; the calls numbered in `fail_at` run out of memory."""
         rows = []
         real = h3.MLP.forward
 
         def spy(mlp_self, x):
             rows.append(x.shape[0])
+            if len(rows) in fail_at:
+                raise out_of_memory()
             return real(mlp_self, x)
 
-        with patch.object(h3.MLP, "forward", spy):
-            result = ours(self.block, self.args, 1)
-        torch.testing.assert_close(result, stock(self.block, self.args), atol=1e-6, rtol=1e-5)
-        self.assertLessEqual(len(rows), 8)
-        self.assertGreater(len(rows), 1)
-        self.assertEqual(sum(rows), n)
+        with patch.object(h3, "MLP_CHUNK_TOKENS", limit), patch.object(h3.MLP, "forward", spy):
+            result = ours(self.block, self.args, 1, state=state)
+        torch.testing.assert_close(result, self.expected, atol=1e-6, rtol=1e-5)
+        return rows
+
+    def test_feed_forward_in_two_halves_first(self):
+        self.assertEqual(self.rows_of(state={}), [self.half, self.n - self.half])
+
+    def test_feed_forward_whole_when_short(self):
+        self.assertEqual(self.rows_of(state={}, limit=8192), [self.n])
+
+    def test_feed_forward_out_of_memory_goes_small_for_the_run(self):
+        state = {}
+        with self.assertLogs(level=logging.INFO) as logs:
+            rows = self.rows_of(state=state, fail_at=(2,))  # the first half is already added to the block's rows
+        self.assertEqual(rows[:2], [self.half, self.n - self.half])
+        self.assertEqual(sum(rows[2:]), self.n - self.half)
+        self.assertLessEqual(max(rows[2:]), self.small)
+        self.assertEqual(len([line for line in logs.output if "feed-forward" in line]), 1)
+        again = self.rows_of(state=state)
+        self.assertLessEqual(max(again), self.small)  # the run keeps its small slices
+        self.assertLessEqual(len(again), 8)
+        state.clear()  # the run's cleanup
+        self.assertEqual(self.rows_of(state=state), [self.half, self.n - self.half])
+
+    def test_feed_forward_out_of_memory_without_run_state_still_goes_small(self):
+        rows = self.rows_of(state=None, fail_at=(1,))
+        self.assertEqual(sum(rows[1:]), self.n)
+
+    def test_feed_forward_out_of_memory_at_the_smallest_slice_raises(self):
+        with self.assertRaises(torch.cuda.OutOfMemoryError):
+            self.rows_of(state={}, fail_at=range(1, 100))
+
+    def test_kj_chunk_feed_forward_is_not_sliced_twice(self):
+        kj = MiniMaxFFNChunkPatch()
+        self.block.mlp.forward = kj.__get__(self.block.mlp)
+        try:
+            self.assertEqual(self.rows_of(state={}), [self.half, self.n - self.half])
+        finally:
+            del self.block.mlp.forward
+        self.assertEqual(kj.calls, 0)
+
+    def test_another_mlp_patch_still_runs(self):
+        seen = []
+
+        def other_forward(mlp_self, x):
+            seen.append(x.shape[0])
+            return h3.MLP.forward(mlp_self, x)
+
+        self.block.mlp.forward = types.MethodType(other_forward, self.block.mlp)
+        try:
+            self.rows_of(state={})
+        finally:
+            del self.block.mlp.forward
+        self.assertEqual(seen, [self.half, self.n - self.half])
 
 
 def native_attention_for(block, args, fake):
@@ -361,10 +438,11 @@ class HeadGroupTests(unittest.TestCase):
     def streamed(self, head_group):
         fake = FakeSparsePatch()
         x = self.args["x"].clone()
-        shift, scale, gate = self.block.adaln_proj(self.args["t_emb"])[:3]
-        luna_memory.streamed_sparse_attention(self.block, x, shift, scale, gate, self.args["mod_segments"],
-                                              self.args["rope_freqs"], {}, fake, 0, 3, head_group=head_group)
-        return x, fake
+        shift, scale = self.block.adaln_proj(self.args["t_emb"])[:2]
+        out = luna_memory.streamed_sparse_attention(self.block, x, shift, scale, self.args["mod_segments"],
+                                                    self.args["rope_freqs"], {}, fake, 0, 3, head_group=head_group)
+        torch.testing.assert_close(x, self.args["x"], atol=0, rtol=0)  # the block's rows change only afterwards
+        return out, fake
 
     def test_head_groups_equal_all_heads(self):
         expected, whole = self.streamed(0)
@@ -412,25 +490,41 @@ class HeadGroupTests(unittest.TestCase):
         with self.assertRaises(torch.cuda.OutOfMemoryError):
             ours(self.block, self.args, 3, attention=attention, state={})
 
-    def test_out_proj_in_at_most_eight_slices(self):
-        x = self.args["x"].clone()
-        n = x.shape[0]
-        self.assertGreater(n, 8)
-        shift, scale, gate = self.block.adaln_proj(self.args["t_emb"])[:3]
+    def projection_rows(self, state, fail_at=()):
+        """The rows of every `out_proj` call of one sparse block; the calls numbered in `fail_at` run out of memory."""
         rows = []
         real = self.block.attn.out_proj.forward
 
         def spy(value):
             rows.append(value.shape[0])
+            if len(rows) in fail_at:
+                raise out_of_memory()
             return real(value)
 
+        expected = stock(self.block, self.args,
+                         attention=native_attention_for(self.block, self.args, FakeSparsePatch()))
         fake = FakeSparsePatch()
-        with patch.object(self.block.attn.out_proj, "forward", spy):
-            luna_memory.streamed_sparse_attention(self.block, x, shift, scale, gate, self.args["mod_segments"],
-                                                  self.args["rope_freqs"], {}, fake, 0, 1)
-        self.assertEqual(fake.calls[0]["rows"], [1] * n)  # sol-attn still gets its own slices
-        self.assertLessEqual(len(rows), 8)
-        self.assertEqual(sum(rows), n)
+        attention = native_attention_for(self.block, self.args, fake)
+        with patch.object(self.block.attn.out_proj, "forward", spy), patch.object(nsa, "PRODUCER_CHUNK", 1):
+            result = ours(self.block, self.args, 1, attention=attention, state=state)
+        torch.testing.assert_close(result, expected, atol=1e-6, rtol=1e-5)
+        self.assertEqual(len(fake.calls), 1)  # the attention itself is never run again for the projection
+        self.assertEqual(fake.calls[0]["rows"], [1] * self.args["x"].shape[0])  # sol-attn gets its own slices
+        return rows
+
+    def test_out_proj_whole_first(self):
+        self.assertEqual(self.projection_rows({}), [self.args["x"].shape[0]])
+
+    def test_out_proj_out_of_memory_goes_small_for_the_run(self):
+        n = self.args["x"].shape[0]
+        self.assertGreater(n, 8)
+        state = {}
+        rows = self.projection_rows(state, fail_at=(1,))
+        self.assertEqual(sum(rows[1:]), n)
+        self.assertLessEqual(max(rows[1:]), -(-n // 8))
+        again = self.projection_rows(state)
+        self.assertLessEqual(len(again), 8)
+        self.assertGreater(len(again), 1)
 
     def test_heads_per_group_from_free_memory(self):
         per_head = luna_memory.carrier_bytes(1000, 1, 128)
