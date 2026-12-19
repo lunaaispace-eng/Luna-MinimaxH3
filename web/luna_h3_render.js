@@ -207,7 +207,13 @@ function watchQueue() {
             if (list && !options?.partialExecutionTargets) sent = { ...options, partialExecutionTargets: list };
             return refusal(prompt?.output, isOutput);
         }, "");
-        if (no) throw new Error(`${NAME}: ${no}`);
+        if (no) {
+            // A notice, not ComfyUI's error window: nothing is broken. An answer without a prompt_id is a run not started.
+            const toast = app.extensionManager?.toast;
+            if (!toast?.add) throw new Error(`${NAME}: ${no}`);
+            toast.add({ severity: "warn", summary: `${NAME}: nothing started`, detail: no, life: 12000 });
+            return { node_errors: {} };
+        }
         return original.call(this, number, prompt, sent, ...rest);
     };
 }
