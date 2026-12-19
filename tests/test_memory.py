@@ -253,8 +253,10 @@ def native_attention_for(block, args, fake):
 class FakeSparsePatch:
     """ComfyUI's SparseAttnPatch as the H3 producer path calls it; the kernel is a fixed function of q, k and v."""
 
-    def __init__(self, vsa=False):
+    def __init__(self, vsa=False, spark_attn=False, sink_conditioning="exact_kv_and_rows"):
         self.vsa = vsa
+        self.spark_attn = spark_attn
+        self.sink_conditioning = sink_conditioning
         self.calls = []
         self.pooled = {}  # as ComfyUI's: replaced by reset() when a sampling run ends
 
@@ -344,7 +346,7 @@ class StreamedSparseTests(unittest.TestCase):
         plain = tiny_h3_model()
         self.assertFalse(luna_memory.has_native_sparse(plain))
         sparse = nsa.apply_block_sparse_attention(
-            plain, tau=1.3, topk_ratio=0.0, vsa=False, start_percent=0.2, end_percent=1.0, min_tokens=12288,
+            plain, tau=1.3, topk_ratio=0.0, vsa=False, spark_attn=False, start_percent=0.2, end_percent=1.0, min_tokens=12288,
             dense_blocks=set(), sink_conditioning="exact_kv_and_rows", extra_tokens=256, verbose=False)
         self.assertTrue(luna_memory.has_native_sparse(sparse))
 
