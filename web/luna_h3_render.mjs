@@ -113,6 +113,22 @@ export function targets(output, isOutput) {
     return list.length < outputs.length ? list : null;
 }
 
+/**
+ * The text of ComfyUI's POST /prompt with `targets` in it. Not as the option of api.queuePrompt: other node packs replace
+ * that function and pass only its first two values on (Duffy_Nodes' seed.js, seen 2026-12-20), and the list was lost.
+ */
+export function withTargets(body, isOutput) {
+    if (typeof body !== "string" || !body.includes(RENDER)) return body;
+    let request;
+    try {
+        request = JSON.parse(body);
+    } catch {
+        return body;
+    }
+    const list = request.partial_execution_targets ? null : targets(request.prompt, isOutput);
+    return list ? JSON.stringify({ ...request, partial_execution_targets: list }) : body;
+}
+
 /** Why this run must not start: it would do something else than the lit button says, or nothing. "" when it may. */
 export function refusal(output, isOutput) {
     const { nodes, draft, final, outputs, drawn, big } = read(output, isOutput);

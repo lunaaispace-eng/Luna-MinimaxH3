@@ -2,14 +2,14 @@
 //
 // What a click does, what the line says and which nodes a run is sent for: luna_h3_render.mjs. Here it is drawn, and tied
 // to ComfyUI: its Run command (so the batch count counts for drafts), the list of drafts (GET /luna_h3/drafts), and the
-// moment a run is sent, where Finalize leaves out what it does not need. That moment is ComfyUI's own api.queuePrompt, as
-// Luna-StatusSwitch uses it, so ComfyUI's Run button follows the lit button as well.
+// moment a run is sent, where Finalize leaves out what it does not need. ComfyUI's Run button goes the same way, so it
+// follows the lit button as well.
 
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { LUNA } from "./luna_theme.mjs";
 import { trackLoading } from "./luna_h3_image_canvas.mjs";
-import { draftLine, HEIGHT, hit, layout, NEWEST, notSaved, press, refusal, stampDraft, targets } from "./luna_h3_render.mjs";
+import { draftLine, HEIGHT, hit, layout, NEWEST, notSaved, press, refusal, stampDraft, withTargets } from "./luna_h3_render.mjs";
 
 const NAME = "Luna-H3-Render";
 const MIN_WIDTH = 310;
@@ -194,17 +194,15 @@ function hideFields(node) {
     }
 }
 
+const isOutput = (type) => !!LG().registered_node_types[type]?.nodeData?.output_node;
+
 function watchQueue() {
     if (api._lunaRenderQueue) return;
     api._lunaRenderQueue = true;
-    const original = api.queuePrompt;
-    api.queuePrompt = async function (number, prompt, options, ...rest) {
-        let sent = options, isOutput;
+    const queue = api.queuePrompt;
+    api.queuePrompt = async function (number, prompt, ...rest) {
         const no = guard("run", () => {
-            isOutput = (type) => !!LG().registered_node_types[type]?.nodeData?.output_node;
             stampDraft(prompt, drafts);
-            const list = targets(prompt?.output, isOutput);
-            if (list && !options?.partialExecutionTargets) sent = { ...options, partialExecutionTargets: list };
             return refusal(prompt?.output, isOutput);
         }, "");
         if (no) {
@@ -214,7 +212,13 @@ function watchQueue() {
             toast.add({ severity: "warn", summary: `${NAME}: nothing started`, detail: no, life: 12000 });
             return { node_errors: {} };
         }
-        return original.call(this, number, prompt, sent, ...rest);
+        return queue.call(this, number, prompt, ...rest);
+    };
+    const send = api.fetchApi;
+    api.fetchApi = function (route, options, ...rest) {
+        const run = route === "/prompt" && options?.method === "POST";
+        const body = run ? guard("targets", () => withTargets(options.body, isOutput), options.body) : undefined;
+        return send.call(this, route, run ? { ...options, body } : options, ...rest);
     };
 }
 

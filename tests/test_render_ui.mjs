@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { draftLine, HEIGHT, hit, layout, MODES, notSaved, press, refusal, stampDraft, targets } from "../web/luna_h3_render.mjs";
+import { draftLine, HEIGHT, hit, layout, MODES, notSaved, press, refusal, stampDraft, targets, withTargets } from "../web/luna_h3_render.mjs";
 
 const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime() / 1000;
 const D1 = { id: "20261220-143210-s12345", made: at(20, 14, 32), frames: 243, seed: 12345 };
@@ -144,6 +144,23 @@ test("two pairs in one workflow: a draft of one and the final of the other both 
     both[602] = { class_type: "Luna-SaveVideo", inputs: { images: ["601", 0] } };
     both[603] = { class_type: "Luna-RelayVSR", inputs: { images: ["601", 0] } };
     assert.deepEqual(targets(both, isOutput).sort(), ["231", "237", "602"]);
+});
+
+test("the list goes into the request itself, where no other node pack can lose it", () => {
+    const request = { client_id: "c", prompt: MAIN("draft"), extra_data: { extra_pnginfo: { workflow: { nodes: [] } } } };
+    const sent = JSON.parse(withTargets(JSON.stringify(request), isOutput));
+    assert.deepEqual(sent.partial_execution_targets.sort(), ["103", "231", "251"]);
+    delete sent.partial_execution_targets;
+    assert.deepEqual(sent, JSON.parse(JSON.stringify(request)));        // nothing else changes
+});
+
+test("a request with the user's own list, without this node, or that cannot be read is sent untouched", () => {
+    const own = JSON.stringify({ prompt: MAIN("draft"), partial_execution_targets: ["251"] });
+    const plain = MAIN("full");
+    delete plain[300];
+    for (const body of [own, JSON.stringify({ prompt: plain }), JSON.stringify({ prompt: MAIN("full") }), "Luna-H3-Render {", undefined]) {
+        assert.equal(withTargets(body, isOutput), body);
+    }
 });
 
 test("a run that could only do something else than the lit button is refused, and says why", () => {
