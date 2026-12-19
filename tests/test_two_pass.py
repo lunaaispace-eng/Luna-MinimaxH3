@@ -15,7 +15,8 @@ import comfy.sample  # noqa: E402
 import comfy.samplers  # noqa: E402
 import luna_memory  # noqa: E402
 import luna_two_pass  # noqa: E402
-from luna_two_pass import arm_sigmas, audio_handover, two_pass_sample  # noqa: E402
+from luna_two_pass import (arm_sigmas, audio_handover, draft_pass, draft_sigmas, finalize_pass,  # noqa: E402
+                           finalize_sigmas, two_pass_sample)
 
 
 def nearest_lift(z0_low, vae, out_hw, rho, w_min, w_max, latent_format, latent_lifter=None, mask=None):
@@ -414,6 +415,96 @@ class TwoPassTests(unittest.TestCase):
         with patch.object(prefetch, "MALLOC_GRAPHS", {threading.get_ident(): Plan()}), \
                 patch.object(prefetch, "cleanup_malloc_graph", None):
             luna_two_pass._release_pass_1_memory()  # an older or newer ComfyUI without it
+
+    # Draft and Finalize: the two halves on their own (plans/2026-12-20-draft-finalize-plan.md).
+
+    def run_draft(self, latent=None, sigmas=None, scale=0.5, smp="euler", **kw):
+        latent = latent if latent is not None else av_latent()
+        sigmas = sigmas if sigmas is not None else draft_sigmas(self.model, "simple", 2)
+        return draft_pass(self.model, empty_cond(), empty_cond(), latent, sampler(smp), sigmas, 0, 1.0, scale, **kw)
+
+    def run_finalize(self, draft, latent=None, sigmas=None, smp="euler", **kw):
+        latent = latent if latent is not None else av_latent()
+        sigmas = sigmas if sigmas is not None else finalize_sigmas(self.model, "simple", 2, 0.5)
+        return finalize_pass(self.model, empty_cond(), empty_cond(), self.vae, latent, draft, sampler(smp), sigmas, 0, 1.0,
+                             0.0, 0.5, 1.0, lift=nearest_lift, **kw)
+
+    def test_half_strength_is_todays_pass_2(self):
+        model = tiny_h3_model(shift=12.0, audio_shift=2.0)
+        today = arm_sigmas(model, "simple", 12, 8, low=False, handover=0.923077)
+        self.assertTrue(torch.allclose(finalize_sigmas(model, "simple", 4, 0.5), today, atol=1e-4))
+        self.assertAlmostEqual(float(finalize_sigmas(model, "simple", 4, 0.3)[0]), 0.8423, places=3)
+        self.assertEqual(len(finalize_sigmas(model, "simple", 4, 0.3)), 5)
+
+    def test_a_strength_outside_its_range_is_refused(self):
+        for strength in (0.0, -0.1, 1.1):
+            with self.subTest(strength=strength), self.assertRaisesRegex(ValueError, "finalize_strength"):
+                finalize_sigmas(self.model, "simple", 4, strength)
+
+    def test_draft_sigmas_end_at_zero_and_take_a_loras_own_points(self):
+        self.assertEqual(float(draft_sigmas(self.model, "simple", 8)[-1]), 0.0)
+        self.assertEqual(len(draft_sigmas(self.model, "simple", 8)), 9)
+        self.assertEqual(draft_sigmas(self.model, "simple", 8, points=[1.0, 0.5, 0.0]).tolist(), [1.0, 0.5, 0.0])
+
+    def test_a_draft_and_its_final_are_the_one_run_with_a_finished_pass_1(self):
+        # FINISHED ends at 0.001, so today's two_pass_sample can run it too.
+        high = arm_sigmas(self.model, "simple", 4, 2, low=False)
+        for smp in ("euler", "er_sde", "res_multistep", "lcm"):
+            with self.subTest(sampler=smp):
+                whole, _ = self.run_two_pass(low=smp, high=smp, sigmas_low=self.FINISHED, audio_from_pass_1=True)
+                draft = self.run_draft(sigmas=self.FINISHED, smp=smp)
+                final = self.run_finalize(draft, sigmas=high, smp=smp)
+                for got, want in zip(streams(final), streams(whole)):
+                    self.assertTrue(torch.equal(got, want))
+
+    def test_a_draft_is_small_and_finished(self):
+        source = av_latent()
+        draft = self.run_draft(source)
+        self.assertEqual(tuple(streams(draft)[0].shape), (1, 24, 2, 2, 2))
+        self.assertEqual(streams(draft)[1].shape, streams(source)[1].shape)
+        for stream in streams(draft):
+            self.assertTrue(torch.isfinite(stream).all())
+        self.assertNotIn("noise_mask", draft)
+
+    def test_the_final_has_the_size_of_the_latent_and_the_sound_of_the_draft(self):
+        draft = self.run_draft()
+        final = self.run_finalize(draft)
+        self.assertEqual(tuple(streams(final)[0].shape), (1, 24, 2, 4, 4))
+        self.assertTrue(torch.equal(streams(final)[1], streams(draft)[1]))
+        self.assertNotIn("noise_mask", final)
+
+    def test_a_draft_of_an_unfinished_pass_1_is_refused(self):
+        with patch.object(luna_two_pass, "_sample") as sample:
+            with self.assertRaisesRegex(ValueError, "finish"):
+                self.run_draft(sigmas=torch.tensor([1.0, 0.6, 0.3]))
+            sample.assert_not_called()
+
+    def test_a_draft_that_does_not_fit_the_latent_is_refused(self):
+        draft = self.run_draft()
+        with patch.object(luna_two_pass, "_sample") as sample:
+            with self.assertRaisesRegex(ValueError, "draft"):
+                self.run_finalize(draft, latent=av_latent(t=7))
+            sample.assert_not_called()
+
+    def test_a_locked_song_and_kept_frames_come_through_draft_and_final_bit_for_bit(self):
+        mask = torch.ones((1, 1, 2, 4, 4))
+        mask[:, :, 0] = 0
+        source = av_latent(video_mask=mask, audio_mask=torch.zeros((1, 1, 2, 8)))
+        video, song = (s.clone() for s in streams(source))
+        draft = self.run_draft(source)
+        final = self.run_finalize(draft, latent=source)
+        self.assertTrue(torch.equal(streams(draft)[1], song))
+        self.assertTrue(torch.equal(streams(final)[1], song))
+        self.assertTrue(torch.equal(streams(final)[0][:, :, 0], video[:, :, 0]))
+        self.assertFalse(torch.equal(streams(final)[0][:, :, 1], video[:, :, 1]))
+        self.assertEqual(tuple(draft["noise_mask"].unbind()[0].shape[-2:]), (2, 2))
+
+    def test_the_halves_name_their_memory(self):
+        low, high = {}, {}
+        with patch.object(luna_two_pass, "_peak_gb", side_effect=[11.0, 3.0, 12.0]), \
+                patch.object(luna_two_pass, "_peak_reset"):
+            self.run_finalize(self.run_draft(memory_log=low), memory_log=high)
+        self.assertEqual((low, high), ({"pass_1": 11.0}, {"lift": 3.0, "pass_2": 12.0}))
 
     def low_head_setup(self, protect=True, grid=2):
         mask = torch.ones((1, 1, 2, 4, 4))

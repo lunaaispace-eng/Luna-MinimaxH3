@@ -283,6 +283,112 @@ def _sample(model, noise, latent, masks, nested, positive, negative, cfg, sample
                                  disable_pbar=not comfy.utils.PROGRESS_BAR_ENABLED, seed=seed)
 
 
+def draft_sigmas(model, scheduler, steps, points=None):
+    """A pass 1 that finishes: a LoRA's own `points` (1 down to 0) when it has them, else `steps` steps of `scheduler`."""
+    if points is not None:
+        return torch.tensor([float(value) for value in points])
+    return comfy.samplers.calculate_sigmas(model.get_model_object("model_sampling"), scheduler, int(steps)).cpu()
+
+
+def finalize_sigmas(model, scheduler, steps, strength):
+    """Pass 2 on a finished draft: the last `steps` steps of a schedule of `steps / strength`, as KSampler's denoise.
+
+    0.5 is where the decided DMAD pair starts its pass 2 (sigma 0.923 at shift 12); `highres_denoise` is another scale,
+    a share of the steps after the transition.
+    """
+    if not 0.0 < float(strength) <= 1.0:
+        raise ValueError("Luna-H3-Sampler: finalize_strength must be above 0 and at most 1")
+    ms = model.get_model_object("model_sampling")
+    return comfy.samplers.calculate_sigmas(ms, scheduler, int(steps / float(strength))).cpu()[-(int(steps) + 1):]
+
+
+def _av_streams(model, latent_image):
+    """The latent's streams, [video, audio, ...], on ComfyUI's working device."""
+    samples = comfy.sample.fix_empty_latent_channels(
+        model, latent_image["samples"], latent_image.get("downscale_ratio_spacial", None),
+        latent_image.get("downscale_ratio_temporal", None))
+    streams, nested = _split(samples)
+    if not nested or len(streams) < 2 or streams[0].ndim != 5:
+        raise ValueError("Luna-H3-Sampler: latent_image must be an H3 audio+video latent")
+    device = comfy.model_management.intermediate_device()
+    return [s.to(device) for s in streams]
+
+
+def _pass_1(model, positive, negative, streams, masks, size, sampler, sigmas, noise_seed, cfg, batch_index, low_res_head,
+            memory_log):
+    """Pass 1 at the low grid. Returns (its clean estimate per stream, its final state, its video input, its masks)."""
+    video, audio = streams[0], streams[1:]
+    T, (h, w) = video.shape[2], size
+    peak_device = getattr(model, "load_device", None)
+    if memory_log is not None:
+        _peak_reset(peak_device)
+    low_video = _resize_video(video, (T, h, w), "trilinear")
+    low_masks = None
+    if masks is not None:
+        low_masks = [_resize_video(masks[0], (T, h, w), "nearest")] + masks[1:]
+    if low_res_head is not None:
+        low_video = _write_low_head(low_video, low_masks[0] if low_masks else None, low_res_head)
+    low_latent = _pack([low_video] + audio, True)
+    last_x0 = {}
+    state_vae = _sample(model, comfy.sample.prepare_noise(low_latent, noise_seed, batch_index), low_latent,
+                        low_masks, True, _keyframes_at(positive, h, w), _keyframes_at(negative, h, w), cfg,
+                        sampler, sigmas, noise_seed, on_x0=lambda x0: last_x0.__setitem__("x0", x0))
+    if "x0" not in last_x0:
+        raise RuntimeError("Luna-H3-Sampler: pass 1 gave no clean estimate (the sampler reported no step)")
+    device = comfy.model_management.intermediate_device()
+    x0_streams = [s.to(device=device, dtype=torch.float32, copy=True) for s in _split(last_x0.pop("x0"))[0]]
+    state_streams = [s.clone() for s in _split(state_vae)[0]]
+    _record_peak(memory_log, "pass_1", peak_device)
+    _release_pass_1_memory()
+    return x0_streams, state_streams, low_video, low_masks
+
+
+def _clean_video(x0, latent_format, low_video, low_masks):
+    """Pass 1's clean video in VAE space, its kept regions exact."""
+    z0_low = latent_format.process_out(x0).to(low_video.dtype)
+    if low_masks is not None:
+        z0_low = torch.where(low_masks[0] == 0, low_video, z0_low)
+    return z0_low
+
+
+def _lift_low(z0_low, vae, video, masks, rho, w_min, w_max, latent_format, lift, latent_lifter):
+    """The low video on the full grid, its kept regions exact."""
+    if lift is None:
+        from .luna_lift import lift_video as lift
+    lifted = lift(z0_low, vae, tuple(video.shape[-2:]), rho, w_min, w_max, latent_format, latent_lifter=latent_lifter,
+                  mask=masks[0] if masks is not None else None).to(video)
+    return lifted if masks is None else torch.where(masks[0] == 0, video, lifted)
+
+
+def _pass_2(model, positive, negative, lifted, audio_x0, audio_eps, video, audio, masks, keep_sound, sampler, sigmas,
+            noise_seed, cfg, batch_index, memory_log):
+    """Pass 2 at the full grid. `audio_eps` None: pass 1 was finished, so every stream gets fresh noise."""
+    device = comfy.model_management.intermediate_device()
+    high_masks, kept = masks, [video] + audio
+    if keep_sound:  # all of it: what pass 1 kept (a song, a carried head) is in audio_x0 already, bit for bit
+        video_mask = masks[0] if masks is not None else torch.ones(video.shape, device=device)
+        high_masks, kept = [video_mask] + [torch.zeros(a.shape, device=device) for a in audio_x0], [video] + audio_x0
+    high_in = _pack([lifted] + audio_x0, True)
+    seed = (noise_seed + 1) % (1 << 64)
+    if audio_eps is None:
+        high_noise = comfy.sample.prepare_noise(high_in, seed, batch_index)
+    else:
+        video_noise = comfy.sample.prepare_noise(lifted, seed, batch_index)
+        high_noise = _pack([video_noise] + [e.to(video_noise) for e in audio_eps], True)
+    out = _sample(model, high_noise, high_in, high_masks, True, positive, negative, cfg, sampler, sigmas, seed)
+    _record_peak(memory_log, "pass_2", getattr(model, "load_device", None))
+    dtype = comfy.model_management.intermediate_dtype()
+    out_streams = [s.to(device=device, dtype=dtype) for s in _split(out)[0]]
+    logging.info("[Luna-H3-Sampler] check: video mask %s; lifted std %.4f; pass 2 changed the video by %.4f "
+                 "(mean abs); sigmas_high %s",
+                 "none" if masks is None else "mean %.3f min %.3f" % (float(masks[0].mean()), float(masks[0].min())),
+                 float(lifted.float().std()), float((out_streams[0].float() - lifted.float()).abs().mean()),
+                 [round(float(s), 4) for s in sigmas])
+    if high_masks is not None:  # after the last cast, so a kept value is not rounded again
+        out_streams = _restore_exact(out_streams, kept, high_masks)
+    return out_streams
+
+
 def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sampler_low, sampler_high, scheduler,
                     total_steps, transition, noise_seed, cfg_low, cfg_high, lowres_scale, rho, w_min, w_max,
                     latent_lifter=None, high_res_model=None, low_res_head=None, highres_denoise=None,
@@ -323,17 +429,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
     noise_scale_high = float(getattr(ms_high, "noise_scale", 1.0))
     if noise_scale_high == 0.0:
         raise ValueError("Luna-H3-Sampler: high_res_model has noise_scale 0")
-    if lift is None:
-        from .luna_lift import lift_video as lift
-
-    samples = comfy.sample.fix_empty_latent_channels(
-        low_res_model, latent_image["samples"], latent_image.get("downscale_ratio_spacial", None),
-        latent_image.get("downscale_ratio_temporal", None))
-    streams, nested = _split(samples)
-    if not nested or len(streams) < 2 or streams[0].ndim != 5:
-        raise ValueError("Luna-H3-Sampler: latent_image must be an H3 audio+video latent")
-    device = comfy.model_management.intermediate_device()
-    streams = [s.to(device) for s in streams]
+    streams = _av_streams(low_res_model, latent_image)
     video, audio = streams[0], streams[1:]
     _, _, T, H, W = video.shape
     if keep_shape:
@@ -349,50 +445,23 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                  (T, h, w), (T, H, W), 100 * stretch((H, W), (h, w)), sigmas_low.numel() - 1, sigmas_high.numel() - 1,
                  float(sigmas_low[-1]), float(sigmas_high[0]))
 
-    peak_device = getattr(low_res_model, "load_device", None)
-    if memory_log is not None:
-        _peak_reset(peak_device)
-
-    # Pass 1: the first `transition` steps at the low grid.
-    low_video = _resize_video(video, (T, h, w), "trilinear")
-    low_masks = None
-    if masks is not None:
-        low_masks = [_resize_video(masks[0], (T, h, w), "nearest")] + masks[1:]
-    if low_res_head is not None:
-        low_video = _write_low_head(low_video, low_masks[0] if low_masks else None, low_res_head)
-    low_in = [low_video] + audio
-    low_latent = _pack(low_in, nested)
-    last_x0 = {}
-    positive_1 = positive if positive_low is None else positive_low
-    negative_1 = negative if negative_low is None else negative_low
-    state_vae = _sample(low_res_model, comfy.sample.prepare_noise(low_latent, noise_seed, batch_index), low_latent,
-                        low_masks, nested, _keyframes_at(positive_1, h, w), _keyframes_at(negative_1, h, w), cfg_low,
-                        sampler_low, sigmas_low, noise_seed, on_x0=lambda x0: last_x0.__setitem__("x0", x0))
-    if "x0" not in last_x0:
-        raise RuntimeError("Luna-H3-Sampler: pass 1 gave no clean estimate (the sampler reported no step)")
-    x0_streams = [s.to(device=device, dtype=torch.float32, copy=True) for s in _split(last_x0.pop("x0"))[0]]
-    state_vae = _pack([s.clone() for s in _split(state_vae)[0]], nested)
-    _record_peak(memory_log, "pass_1", peak_device)
-    _release_pass_1_memory()
+    x0_streams, state_streams, low_video, low_masks = _pass_1(
+        low_res_model, positive if positive_low is None else positive_low,
+        negative if negative_low is None else negative_low, streams, masks, (h, w), sampler_low, sigmas_low, noise_seed,
+        cfg_low, batch_index, low_res_head, memory_log)
     sigma_k = float(sigmas_low[-1])
     sigma_s = float(sigmas_high[0])
 
-    # Video: pass 1's clean estimate, kept regions exact, lifted to the high grid.
-    z0_low = latent_format.process_out(x0_streams[0]).to(video.dtype)
-    if low_masks is not None:
-        z0_low = torch.where(low_masks[0] == 0, low_video, z0_low)
-    lifted = lift(z0_low, vae, (H, W), rho, w_min, w_max, latent_format, latent_lifter=latent_lifter,
-                  mask=masks[0] if masks is not None else None).to(video)
-    if masks is not None:
-        lifted = torch.where(masks[0] == 0, video, lifted)
-    _record_peak(memory_log, "lift", peak_device)
+    # Video: pass 1's clean estimate, lifted to the high grid.
+    z0_low = _clean_video(x0_streams[0], latent_format, low_video, low_masks)
+    lifted = _lift_low(z0_low, vae, video, masks, rho, w_min, w_max, latent_format, lift, latent_lifter)
+    _record_peak(memory_log, "lift", getattr(low_res_model, "load_device", None))
 
     # Audio: its own trajectory, moved from pass 1's sigma to pass 2's. The sampler returned
     # process_out(state / (1 - sigma_k)); undo that to get pass 1's model-space state.
-    state_streams = [s.to(device).float() for s in _split(state_vae)[0]]
     audio_x0, audio_eps = [], []
     for state_a, x0_a in zip(state_streams[1:], x0_streams[1:]):
-        x0_vae, eps = audio_handover(state_a * scale_low * (1.0 - sigma_k), x0_a, sigma_k, sigma_s,
+        x0_vae, eps = audio_handover(state_a.to(x0_a) * scale_low * (1.0 - sigma_k), x0_a, sigma_k, sigma_s,
                                      scale_low, scale_high)
         audio_x0.append(x0_vae.to(audio[0].dtype))
         audio_eps.append(eps / noise_scale_high)  # the sampler multiplies its noise by noise_scale
@@ -400,34 +469,84 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
         audio_x0 = [torch.where(m == 0, a, x) for x, a, m in zip(audio_x0, audio, masks[1:])]
 
     # Pass 2: the rest of the schedule at the high grid.
-    high_masks, kept = masks, [video] + audio
-    if audio_from_pass_1:  # all of it: what pass 1 kept (a song, a carried head) is in audio_x0 already, bit for bit
-        video_mask = masks[0] if masks is not None else torch.ones(video.shape, device=device)
-        high_masks, kept = [video_mask] + [torch.zeros(a.shape, device=device) for a in audio_x0], [video] + audio_x0
-    high_in = [lifted] + audio_x0
-    if sigma_k <= FINISHED_SIGMA:
-        high_noise = comfy.sample.prepare_noise(_pack(high_in, nested), (noise_seed + 1) % (1 << 64), batch_index)
-    else:
-        video_noise = comfy.sample.prepare_noise(lifted, (noise_seed + 1) % (1 << 64), batch_index)
-        high_noise = _pack([video_noise] + [e.to(video_noise) for e in audio_eps], nested)
-    out = _sample(high_model, high_noise, _pack(high_in, nested), high_masks, nested, positive, negative, cfg_high,
-                  sampler_high, sigmas_high, (noise_seed + 1) % (1 << 64))
-    _record_peak(memory_log, "pass_2", peak_device)
-    dtype = comfy.model_management.intermediate_dtype()
-    out_streams = [s.to(device=device, dtype=dtype) for s in _split(out)[0]]
-    logging.info("[Luna-H3-Sampler] check: video mask %s; lifted std %.4f; pass 2 changed the video by %.4f "
-                 "(mean abs); sigmas_high %s",
-                 "none" if masks is None else "mean %.3f min %.3f" % (float(masks[0].mean()), float(masks[0].min())),
-                 float(lifted.float().std()), float((out_streams[0].float() - lifted.float()).abs().mean()),
-                 [round(float(s), 4) for s in sigmas_high])
-    if high_masks is not None:  # after the last cast, so a kept value is not rounded again
-        out_streams = _restore_exact(out_streams, kept, high_masks)
+    out_streams = _pass_2(high_model, positive, negative, lifted, audio_x0, None if sigma_k <= FINISHED_SIGMA else audio_eps,
+                          video, audio, masks, audio_from_pass_1, sampler_high, sigmas_high, noise_seed, cfg_high,
+                          batch_index, memory_log)
     latent = latent_image.copy()
-    latent["samples"] = _pack(out_streams, nested)
+    latent["samples"] = _pack(out_streams, True)
 
     # low_res_latent: pass 1's clean video on the low grid (the continuation head) with the final audio.
     low_res_latent = latent_image.copy()
-    low_res_latent["samples"] = _pack([z0_low.to(dtype=dtype)] + out_streams[1:], nested)
+    low_res_latent["samples"] = _pack([z0_low.to(dtype=comfy.model_management.intermediate_dtype())] + out_streams[1:], True)
     if low_masks is not None:
-        low_res_latent["noise_mask"] = _pack(low_masks, nested)
+        low_res_latent["noise_mask"] = _pack(low_masks, True)
     return latent, low_res_latent
+
+
+def draft_pass(low_res_model, positive, negative, latent_image, sampler_low, sigmas, noise_seed, cfg_low, lowres_scale,
+               keep_shape=False, positive_low=None, negative_low=None, memory_log=None):
+    """Pass 1 alone, run to its end: a LATENT with its clean video on the low grid and its own finished sound.
+
+    The same pass 1 as `two_pass_sample` with a finishing `sigmas_low`, so `finalize_pass` carries it on as that does.
+    """
+    if not 0.25 <= lowres_scale <= 1.0:
+        raise ValueError("Luna-H3-Sampler: lowres_scale must be between 0.25 and 1")
+    ms = _model_sampling(low_res_model, "low_res_model")
+    _check_sigmas(sigmas, "the draft's sigmas")
+    if float(sigmas[-1]) > FINISHED_SIGMA:
+        raise ValueError(f"Luna-H3-Sampler: a draft has to finish pass 1: its sigmas must end at {FINISHED_SIGMA} or below, "
+                         f"not at {float(sigmas[-1]):.4f}")
+    streams = _av_streams(low_res_model, latent_image)
+    video, audio = streams[0], streams[1:]
+    _, _, T, H, W = video.shape
+    h, w = low_grid(H, W, lowres_scale, keep=_keyframe_sizes(positive_low)) if keep_shape else plain_grid(H, W, lowres_scale)
+    masks = _full_masks(latent_image.get("noise_mask"), streams)
+    logging.info("[Luna-H3-Sampler] draft low=%s for high=%s, %d steps", (T, h, w), (T, H, W), sigmas.numel() - 1)
+    x0_streams, _state, low_video, low_masks = _pass_1(
+        low_res_model, positive if positive_low is None else positive_low,
+        negative if negative_low is None else negative_low, streams, masks, (h, w), sampler_low, sigmas, noise_seed,
+        cfg_low, latent_image.get("batch_index", None), None, memory_log)
+    scale = float(getattr(ms, "audio_scale", 1.0))
+    sound = [(x / scale).to(audio[0].dtype) for x in x0_streams[1:]]
+    if masks is not None:  # a locked song stays the song
+        sound = [torch.where(m == 0, a, x) for x, a, m in zip(sound, audio, masks[1:])]
+    dtype = comfy.model_management.intermediate_dtype()
+    z0_low = _clean_video(x0_streams[0], low_res_model.get_model_object("latent_format"), low_video, low_masks)
+    draft = {k: v for k, v in latent_image.items() if k != "noise_mask"}
+    draft["samples"] = _pack([s.to(dtype=dtype) for s in [z0_low] + sound], True)
+    if low_masks is not None:
+        draft["noise_mask"] = _pack(low_masks, True)
+    return draft
+
+
+def finalize_pass(high_res_model, positive, negative, vae, latent_image, draft, sampler_high, sigmas, noise_seed, cfg_high,
+                  rho, w_min, w_max, latent_lifter=None, lift=None, memory_log=None):
+    """Pass 2 alone, on what `draft_pass` gave: the video lifted and redrawn from `sigmas[0]`, the draft's sound kept whole.
+
+    `latent_image` is the full-size latent the draft was made for; `noise_seed` is the draft's.
+    """
+    if not 0.0 <= rho <= 1.0 or not 0.0 <= w_min <= w_max <= 1.0:
+        raise ValueError("Luna-H3-Sampler: need 0 <= rho <= 1 and 0 <= w_min <= w_max <= 1")
+    if float(getattr(_model_sampling(high_res_model, "high_res_model"), "noise_scale", 1.0)) == 0.0:
+        raise ValueError("Luna-H3-Sampler: high_res_model has noise_scale 0")
+    _check_sigmas(sigmas, "the final's sigmas")
+    streams = _av_streams(high_res_model, latent_image)
+    video, audio = streams[0], streams[1:]
+    low = [s.to(a) for s, a in zip(_split(draft["samples"])[0], streams)]
+    if len(low) != len(streams) or low[0].shape[:3] != video.shape[:3] or \
+            any(s.shape != a.shape for s, a in zip(low[1:], audio)):
+        raise ValueError("Luna-H3-Sampler: this draft does not fit its latent (another length or sound)")
+    masks = _full_masks(latent_image.get("noise_mask"), streams)
+    peak_device = getattr(high_res_model, "load_device", None)
+    if memory_log is not None:
+        _peak_reset(peak_device)
+    logging.info("[Luna-H3-Sampler] finalize low=%s high=%s, %d steps from sigma %.4f", tuple(low[0].shape[2:]),
+                 tuple(video.shape[2:]), sigmas.numel() - 1, float(sigmas[0]))
+    lifted = _lift_low(low[0], vae, video, masks, rho, w_min, w_max, high_res_model.get_model_object("latent_format"), lift,
+                       latent_lifter)
+    _record_peak(memory_log, "lift", peak_device)
+    out_streams = _pass_2(high_res_model, positive, negative, lifted, low[1:], None, video, audio, masks, True, sampler_high,
+                          sigmas, noise_seed, cfg_high, latent_image.get("batch_index", None), memory_log)
+    latent = latent_image.copy()
+    latent["samples"] = _pack(out_streams, True)
+    return latent
