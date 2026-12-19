@@ -79,6 +79,7 @@ class RegistrationTests(unittest.TestCase):
     def test_every_js_node_name_is_a_registered_id(self):
         wanted = {"luna_asset_loader.js": "Luna-H3-AssetLoader", "luna_shot_list.js": "Luna-H3-ShotList",
                   "luna_h3_canvas.js": "Luna-H3-Canvas", "luna_sampler.js": "Luna-H3-Sampler",
+                  "luna_h3_render.js": "Luna-H3-Render",
                   "luna_h3_image_conditioning.mjs": "Luna-H3-ImageConditioning",
                   "luna_h3_image_canvas.mjs": "Luna-H3-ImageStudy"}
         for name, node_id in wanted.items():
