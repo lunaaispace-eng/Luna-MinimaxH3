@@ -716,8 +716,8 @@ def minimax_attn_lowmem_forward(self, x, rope_freqs=None, transformer_options={}
     luna_memory.comfy.quant_ops.ck.rms_rope_split_half_(q, k, rope_freqs, self.q_norm.weight, self.k_norm.weight,
                                                         epsilon=self.q_norm.eps, rot_dim=rope_freqs.shape[-3] * 2)
     q, k, v = (part.transpose(0, 1).unsqueeze(0) for part in (q[0], k[0], v))
-    out = luna_memory.optimized_attention(q, k, v, self.heads, mask=None, skip_reshape=True,
-                                          transformer_options=transformer_options)
+    out = h3.optimized_attention(q, k, v, self.heads, mask=None, skip_reshape=True,
+                                 transformer_options=transformer_options)
     return self.out_proj(out.squeeze(0))
 
 
@@ -729,10 +729,10 @@ class DenseInputTests(unittest.TestCase):
         self.block, self.args = capture_block_args(self.patcher)
         self.expected = stock(self.block, self.args)
 
-    def alive_at_the_attention(self):
+    def alive_at_the_attention(self, args=None):
         """Whether the input `qkv_proj` was given still exists when the attention itself starts."""
         given, alive = [], []
-        project, attention = self.block.attn.qkv_proj.forward, luna_memory.optimized_attention
+        project, attention = self.block.attn.qkv_proj.forward, h3.optimized_attention
 
         def spy_project(h):
             given.append(weakref.ref(h))
@@ -743,8 +743,8 @@ class DenseInputTests(unittest.TestCase):
             return attention(*args, **kwargs)
 
         with patch.object(self.block.attn.qkv_proj, "forward", spy_project), \
-                patch.object(luna_memory, "optimized_attention", spy_attention):
-            result = ours(self.block, self.args, 3, state={})
+                patch.object(h3, "optimized_attention", spy_attention):
+            result = ours(self.block, args or self.args, 3, state={})
         torch.testing.assert_close(result, self.expected, atol=1e-6, rtol=1e-5)
         self.assertEqual(len(given), 1)  # full size: one projection
         return alive
@@ -758,6 +758,46 @@ class DenseInputTests(unittest.TestCase):
             self.assertEqual(self.alive_at_the_attention(), [False])
         finally:
             del self.block.attn.forward
+
+    def test_dense_input_is_freed_under_an_unknown_attention_override(self):
+        """KJ's Patch Sage Attention and others put an override on the hook: the early release does not depend on it."""
+        def override(func, *args, **kwargs):
+            return func(*args, **kwargs)
+
+        args = dict(self.args, transformer_options={"optimized_attention_override": override})
+        self.assertEqual(self.alive_at_the_attention(args), [False])
+        self.block.attn.forward = types.MethodType(minimax_attn_lowmem_forward, self.block.attn)
+        try:
+            self.assertEqual(self.alive_at_the_attention(args), [False])
+        finally:
+            del self.block.attn.forward
+
+    def test_unknown_override_out_of_memory_is_raised_not_sliced(self):
+        args = dict(self.args, transformer_options={"optimized_attention_override": lambda f, *a, **k: f(*a, **k)})
+        with patch.object(luna_memory, "dense_attention", side_effect=out_of_memory()), \
+                patch.object(luna_memory, "sliced_dense_attention", side_effect=AssertionError("sliced")):
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                ours(self.block, args, 3, state={})
+
+    def test_attention_replaced_in_comfy_module_is_used(self):
+        """A pack that replaces `optimized_attention` in ComfyUI's H3 module (MAINodes' Sol) is not passed over."""
+        seen = []
+        real = h3.optimized_attention
+
+        def replaced(q, k, v, heads, **kwargs):
+            seen.append(heads)
+            return real(q, k, v, heads, **kwargs)
+
+        with patch.object(h3, "optimized_attention", replaced):
+            ours(self.block, self.args, 3, state={})
+            ours(self.block, self.args, 3, state={("dense", self.args["x"].shape[0]): True})
+        self.assertEqual(set(seen), {3})
+        self.assertGreater(len(seen), 2)  # the full-size call, and every query slice
+
+    def test_seamless_tiling_is_never_cut_into_slices(self):
+        """ComfyUI's seamless tiling reads a slice as the first rows of the clip."""
+        self.assertTrue(luna_memory.can_slice_dense(self.block, {}))
+        self.assertFalse(luna_memory.can_slice_dense(self.block, {"torus": [object()]}))
 
     def test_out_of_memory_while_adding_the_result_is_not_retried(self):
         with patch.object(h3, "_mod_gate", side_effect=out_of_memory()), \
@@ -828,14 +868,14 @@ class DenseRunMemoTests(unittest.TestCase):
 
     def test_sliced_dense_hands_contiguous_queries_keys_and_values(self):
         layouts = []
-        real = luna_memory.optimized_attention
+        real = h3.optimized_attention
 
         def spy(q, k, v, heads, **kwargs):
             layouts.append(tuple(container.peek().is_contiguous() for container in (q, k, v)))
             return real(q, k, v, heads, **kwargs)
 
         with patch.object(luna_memory, "_dense_sliced", return_value=True), \
-                patch.object(luna_memory, "optimized_attention", spy):
+                patch.object(h3, "optimized_attention", spy):
             torch.testing.assert_close(ours(self.block, self.args, 3), self.expected, atol=1e-6, rtol=1e-5)
         self.assertTrue(layouts)
         self.assertTrue(all(all(layout) for layout in layouts), layouts)

@@ -217,8 +217,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - For a 2K or 4K video: render at 1344x768 with 0.5, then upscale the video (tested: Luna-RelayVSR x2 to 2688x1536,
   178 s for the whole graph). Far faces are smaller at 1 MP, so they keep less detail than a 2 MP render.
 - Memory grows with the final size and the length. `memory_saving` (on in a fresh node) lowers the GPU memory each step
-  needs, so higher resolutions and longer clips fit: each H3 block feeds sol-attn slice by slice and frees its attention
-  input early. Everything runs full-size first; only if the GPU actually runs out of memory does sol-attn take the heads
+  needs, so higher resolutions and longer clips fit: each H3 block feeds sol-attn slice by slice (BlockSparseAttention on `sol-attn`; `spark-attn`,
+  VSA and `text_and_audio` run as ComfyUI runs them) and frees its attention input early. Everything runs full-size first; only if the GPU actually runs out of memory does sol-attn take the heads
   in groups, or a dense step, the feed-forward or the projection run in slices, for the rest of that render (the console
   says so). Same math as ComfyUI's own block. The KJNodes memory nodes (Low VRAM Attention, Chunk
   FeedForward) are not needed with it and do no harm. Keep sol-attn (BlockSparseAttention) on the model: without it the

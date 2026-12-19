@@ -11,11 +11,11 @@ Every DiT block of a pass model gets a forward that keeps no full-size buffer lo
   choice; no estimate decides (estimates misfired twice, 2026-12-14), and small slices are never the first choice: each
   call of a LoRA-patched weight that found no room on the card applies the LoRA again (pass 1 of a 10 s clip took 208 s
   in slices against 181 s without, 2026-12-19);
-- a dense call drops its input once Q, K and V exist (`dense_attention`). One that another attention patch or override
-  owns keeps ComfyUI's own attention, as does sol-attn's `spark-attn` and `text_and_audio`, which reorder the rows.
+- a dense call drops its input once Q, K and V exist (`dense_attention`). One whose attention another pack patches runs
+  as given, as do sol-attn's VSA, `spark-attn` and `text_and_audio`, which reorder or regroup the rows.
 The math and the kernels are ComfyUI's own (`comfy/ldm/minimax/model.py`, `DiTBlock.forward`;
-`h3_sparse_attention`, GPL-3.0, adapted in `streamed_sparse_attention`; `Attention.forward` in `dense_attention`).
-Anything this module does not recognise is left to ComfyUI, with one log line.
+`h3_sparse_attention`, GPL-3.0, adapted in `streamed_sparse_attention`; `Attention.forward` in `dense_attention` and
+`sliced_dense_attention`). A model or block this module does not recognise is left to ComfyUI, with one log line.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ import comfy.model_management
 import comfy.patcher_extension
 import comfy.quant_ops
 from comfy.ldm.minimax import model as h3
-from comfy.ldm.modules.attention import AttentionTensorContainer, optimized_attention
+from comfy.ldm.modules.attention import AttentionTensorContainer
 
 _SPARSE_MODULE = "nodes_sparse_attention"
 _SPARSE_ATTENTION = "make_h3_block_patch.<locals>.attention"
@@ -246,15 +246,18 @@ def _override_takes_slices(override) -> bool:
     return False
 
 
-def can_slice_dense(block, transformer_options) -> bool:
-    """A dense call can run in query slices: the block's attention is ComfyUI's (or KJ's identical one) and no
-    other override would see a different query shape."""
+def known_dense(block) -> bool:
+    """The block's attention is ComfyUI's own or KJ's identical one, so `dense_attention` can run it."""
     forward = block.attn.__dict__.get("forward")
-    if forward is not None:
-        function = getattr(forward, "__func__", forward)
-        if function is not _STOCK_ATTENTION_FORWARD and getattr(function, "__name__", "") != _KJ_ATTENTION:
-            return False
-    return _override_takes_slices(transformer_options.get("optimized_attention_override"))
+    function = getattr(forward, "__func__", forward)
+    return forward is None or function is _STOCK_ATTENTION_FORWARD or getattr(function, "__name__", "") == _KJ_ATTENTION
+
+
+def can_slice_dense(block, transformer_options) -> bool:
+    """A dense call can run in query slices: a known attention, no override that would see a different query shape, and
+    no seamless tiling, which would read every slice as the first rows of the clip."""
+    return (known_dense(block) and not transformer_options.get("torus")
+            and _override_takes_slices(transformer_options.get("optimized_attention_override")))
 
 
 def dense_attention(block, held: list, rope_freqs, transformer_options):
@@ -279,8 +282,9 @@ def dense_attention(block, held: list, rope_freqs, transformer_options):
         q = attn.q_norm(q.view(n, heads, head_dim))
         k = attn.k_norm(k.view(n, heads, head_dim))
     q, k, v = (AttentionTensorContainer(part.transpose(0, 1).unsqueeze(0)) for part in (q, k, v))
-    out = optimized_attention(q, k, v, heads, preferred_attention=attn.comfy_attention, mask=None, skip_reshape=True,
-                              transformer_options=transformer_options)
+    # looked up in ComfyUI's H3 module at each call, as `Attention.forward` does: a pack may have replaced it there
+    out = h3.optimized_attention(q, k, v, heads, preferred_attention=attn.comfy_attention, mask=None, skip_reshape=True,
+                                 transformer_options=transformer_options)
     return attn.out_proj(out.squeeze(0))
 
 
@@ -327,10 +331,10 @@ def sliced_dense_attention(block, x, shift, scale, gate, mod_segments, rope_freq
     for start in range(0, n, chunk):
         end = min(n, start + chunk)
         q = project(start, end)[0].transpose(0, 1).unsqueeze(0).contiguous()
-        out = optimized_attention(AttentionTensorContainer(q), AttentionTensorContainer(keys),
-                                  AttentionTensorContainer(values), heads,
-                                  preferred_attention=attn.comfy_attention, mask=None, skip_reshape=True,
-                                  transformer_options=transformer_options)
+        out = h3.optimized_attention(AttentionTensorContainer(q), AttentionTensorContainer(keys),
+                                     AttentionTensorContainer(values), heads,
+                                     preferred_attention=attn.comfy_attention, mask=None, skip_reshape=True,
+                                     transformer_options=transformer_options)
         del q
         h3._mod_gate(x[start:end], gate, attn.out_proj(out.squeeze(0)), slice_segments(mod_segments, start, end))
         del out
@@ -492,13 +496,16 @@ def patched_block_forward(self, x, t_emb, mod_segments, rope_freqs, transformer_
                 state[memo] = group
         _project(self, x, out, gate_msa, mod_segments, chunk, state)
         del out
-    elif attention is None and n > chunk and can_slice_dense(self, transformer_options):
+    elif attention is None and n > chunk and known_dense(self):
+        slices = can_slice_dense(self, transformer_options)
         held = out = None
-        if not _dense_sliced(state, n):
+        if not (slices and _dense_sliced(state, n)):
             try:
                 held = [h3._mod_scale_shift(self.norm1(x), shift_msa, scale_msa, mod_segments)]
                 out = dense_attention(self, held, rope_freqs, transformer_options)
             except torch.cuda.OutOfMemoryError:
+                if not slices:
+                    raise
                 state[("dense", int(n))] = True
             held = None
             if out is None:
