@@ -1,11 +1,12 @@
 # Luna-MinimaxH3
 
-The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one pack:
+The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in one pack:
 - the canvas and AV-latent nodes H3 needs and does not ship;
 - one loader for every H3 reference (and a lighter loader for pictures and a song);
 - a shot list that plans scenes over one song;
 - a scene loop that renders a whole music video in one queue with guide keyframes;
 - a two-resolution sampler (low-resolution pass, lift, full-resolution pass) in one node;
+- three buttons for it: the full render, a quick draft, or the final of a draft;
 - a clip chain where every clip continues the one before over 22 to 192 locked frames;
 - a two-canvas sampler for H3 Image: a small study, a lift, the painting at full size.
 
@@ -56,6 +57,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - **Luna-H3-LoopEnd**: Saves the scene's frames, audio and latent; runs the next scene. Its `fps` must be 24 (its trims are at
   24 fps); any other value stops the run.
 - **Luna-H3-Sampler**: Two-resolution H3 audio+video sampling in one node (see below).
+- **Luna-H3-Render**: Three buttons for Luna-H3-Sampler that start the run: Full render, Draft (a small finished video with
+  sound, saved), Finalize (the full-size final of a draft). See [Draft first, then finalize](#draft-first-then-finalize).
 - **Luna-H3-ImageConditioning**: The prompt and canvas for MiniMax H3 Image. `mode` switches Text only, T2I and Edit with
   every wire left in place. Text only is the prompt alone. T2I puts a black picture in front of the prompt by itself (`start`
   0.25 to `end` 1: steps 3 to 6; the two fields show only in T2I). Edit uses the wired pictures and VAE on every step.
@@ -245,6 +248,48 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 | `audio_from_pass_1 needs a pass 1 that finishes its sound` | Wire a `sigmas_low` that ends at 0.01 or below, or turn the switch off. |
 | `upscaler_model` lists only `none` | Optional: put the upscaler file in `models/latent_upscale_models` and restart. |
 
+### Draft first, then finalize
+
+Luna-H3-Render lets you see a take before you pay for its second pass. It is optional: without it the Sampler runs both passes.
+
+| Button | Runs | You get |
+|---|---|---|
+| **Full render** | both passes | the final, as without the node |
+| **Draft** | pass 1, to its end | a small video with its finished sound, saved as a draft |
+| **Finalize** | pass 2, on a draft | that take at full size, with the draft's sound |
+
+- A click starts the run. The lit button is also what ComfyUI's own Run does. Drafts follow ComfyUI's batch count.
+- The line under the buttons is the draft Finalize uses: the newest, or the one you pick from the list.
+
+**Connect it**
+
+| From | To |
+|---|---|
+| Luna-H3-Render `render` | Luna-H3-Sampler `render` |
+| your prompt as text | Luna-H3-Render `prompt_text` (optional) |
+| Luna-H3-Render `prompt_text` | Luna-SaveVideo `prompt_text` (optional) |
+
+- The last two keep the text file beside a final right: it gets the draft's own prompt.
+
+**What Finalize takes from where**
+- From the draft: the prompt, the pictures, the seed, the size, the length, the sound. The canvas may have changed since.
+- From the canvas: the model, pass 2's LoRA, sampler, shifts and number of steps (`total_steps` minus `transition`), the
+  upscaler, the VAE.
+- The text encoder, the pictures and an LLM node are not run again.
+
+**`finalize_strength`**: how much Finalize may change the draft, as denoise on a KSampler.
+- 0.3 stays close to the draft; 0.5 is where pass 2 starts in the DMAD recipes: more new detail, and faces and small
+  movements may move away from the draft.
+
+**Good to know**
+- Pass 1 of a draft runs a LoRA's own steps when its recipe has them (DMAD 8-step: 8), else `transition` steps.
+- Drafts are files in ComfyUI's `output/luna_h3_drafts`, so they are still there after a restart. The newest 20 are kept;
+  saving one more deletes the oldest.
+- A 4K upscale (Luna-RelayVSR) is left out of a draft, even when it is switched on.
+- With an external song, keep the same song and start between a draft and its final: the save node takes the song from your
+  loader.
+- For one clip. In a chain of clips (`low_res_head` connected) use Full render.
+
 ### How it works
 
 - One schedule of `total_steps`.
@@ -273,7 +318,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - Optional: `low_res_head` (previous scene's `low_res_latent`), `sigmas_low`, `sigmas_high`, `high_res_model`,
   `positive_low`, `negative_low`, `handover_sigma` (a widget, default 0), `upscaler_sharpness` (a widget, 1 to 6, default 1:
   the 2D upscaler's sharpness; 1 is the most faithful), `keep_shape` (a switch, on in a fresh node),
-  `audio_from_pass_1` (a switch, off), `memory_saving` (a switch, on in a fresh node; off in a call or graph from before it).
+  `audio_from_pass_1` (a switch, off), `memory_saving` (a switch, on in a fresh node; off in a call or graph from before it),
+  `render` (Luna-H3-Render's choice).
 - Outputs: `latent` (full size) and `low_res_latent` (pass 1 on the low grid, for the next scene's `low_res_head`).
 
 ### Settings in detail
