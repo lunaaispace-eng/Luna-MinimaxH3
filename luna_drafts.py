@@ -129,12 +129,17 @@ def _header(draft_id):
         return file.metadata()
 
 
+def draft_info(draft_id):
+    """What the draft is, without loading it."""
+    return {**json.loads(_header(draft_id)["info"]), "id": draft_id}
+
+
 def load_draft(draft_id):
     """(the tree as it was, what the draft is)."""
     import safetensors.torch
     draft_id = resolve(draft_id)
     header = _header(draft_id)
-    return unpack(json.loads(header["tree"]), safetensors.torch.load_file(_path(draft_id))), json.loads(header["info"])
+    return unpack(json.loads(header["tree"]), safetensors.torch.load_file(_path(draft_id))), {**json.loads(header["info"]), "id": draft_id}
 
 
 def list_drafts():
@@ -142,7 +147,7 @@ def list_drafts():
     found = []
     for name in _names():
         try:
-            found.append({**json.loads(_header(name)["info"]), "id": name})
+            found.append(draft_info(name))
         except Exception as error:
             logging.warning("[Luna-H3-Render] %s is not a draft that can be read: %s", name, error)
     return found

@@ -34,7 +34,7 @@ import { registerLunaCollapse } from "./luna_collapse.mjs";
 
 // The ⓘ on the title bar. Content is each node's own description plus its input
 // tooltips (and, for Luna-H3-AssetLoader, its output tooltips), so there is no
-// separate help file to keep up to date. All 23 ids have it: the 20 nodes, and the old AssetLoader, RefsOut and
+// separate help file to keep up to date. All 24 ids have it: the 21 nodes, and the old AssetLoader, RefsOut and
 // ShotList, kept for saved workflows, whose current versions are the three V2 ids.
 registerLunaHelp(app, [
     "Luna-H3-Canvas", "Luna-H3-ConcatAVLatent", "Luna-H3-ReferenceLoader", "Luna-H3-AssetLoader",
@@ -42,7 +42,7 @@ registerLunaHelp(app, [
     "Luna-H3-LoopProfile", "Luna-H3-GuideApply", "Luna-H3-GuideClip", "Luna-H3-LoopEnd",
     "Luna-H3-Sampler", "Luna-H3-Chain", "Luna-H3-ChainContinue", "Luna-H3-ChainRemember",
     "Luna-H3-ChainJoin", "Luna-H3-ImageSampler", "Luna-H3-ImageConditioning", "Luna-H3-ImageStudy",
-    "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2",
+    "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2", "Luna-H3-Render",
 ], "LunaMinimaxH3.Help");
 
 // The chevron beside it folds the settings away, leaving the sockets and whatever the
@@ -56,5 +56,5 @@ registerLunaCollapse(app, [
     "Luna-H3-LoopProfile", "Luna-H3-GuideApply", "Luna-H3-GuideClip", "Luna-H3-LoopEnd",
     "Luna-H3-Sampler", "Luna-H3-Chain", "Luna-H3-ChainContinue", "Luna-H3-ChainRemember",
     "Luna-H3-ChainJoin", "Luna-H3-ImageSampler", "Luna-H3-ImageConditioning", "Luna-H3-ImageStudy",
-    "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2",
+    "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2", "Luna-H3-Render",
 ], "LunaMinimaxH3.Collapse");

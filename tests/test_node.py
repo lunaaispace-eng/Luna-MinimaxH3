@@ -1,6 +1,8 @@
 import gc
+import os
 import re
 import sys
+import tempfile
 import unittest
 import weakref
 from pathlib import Path
@@ -16,8 +18,11 @@ import torch  # noqa: E402
 import comfy.model_management  # noqa: E402
 import comfy.model_sampling  # noqa: E402
 import comfy.samplers  # noqa: E402
+import luna_drafts  # noqa: E402
+import luna_render  # noqa: E402
 import luna_sampler  # noqa: E402
 from comfy_api.latest._io import WidgetInput  # noqa: E402
+from luna_render import LunaH3Render  # noqa: E402
 from luna_sampler import LunaH3Sampler  # noqa: E402
 
 DMAD = "MiniMaxH3/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors"
@@ -29,8 +34,11 @@ INPUT_ORDER = [
     "total_steps", "transition", "highres_denoise", "noise_seed",
     "lowres_scale", "upscaler_model", "rho", "w_min", "w_max",
     "low_res_head", "sigmas_low", "sigmas_high", "high_res_model", "positive_low", "negative_low", "handover_sigma",
-    "upscaler_sharpness", "keep_shape", "audio_from_pass_1", "memory_saving",
+    "upscaler_sharpness", "keep_shape", "audio_from_pass_1", "memory_saving", "render",
 ]
+# What pass 2 alone takes from a draft: asked for only when pass 1 runs.
+LAZY = {"positive", "negative", "latent_image", "positive_low", "negative_low", "low_res_head"}
+DMAD_8 = "MiniMaxH3/minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors"
 
 
 def streams(latent):
@@ -119,6 +127,9 @@ class NodeTests(unittest.TestCase):
         self.assertIs(by_id["memory_saving"].default, True)
         self.assertIn("pass 1", by_id["memory_saving"].tooltip)
         self.assertIn("pass 2", by_id["memory_saving"].tooltip)
+        self.assertTrue(by_id["render"].optional)
+        self.assertEqual(by_id["render"].get_io_type(), "LUNA_H3_RENDER")
+        self.assertEqual({item.id for item in schema.inputs if getattr(item, "lazy", None)}, LAZY)
 
     def test_low_res_head_is_lazy_only_when_connected(self):
         self.assertEqual(LunaH3Sampler.check_lazy_status(low_res_head=None), ["low_res_head"])
@@ -530,6 +541,190 @@ class NodeTests(unittest.TestCase):
         gc.collect()
         self.assertFalse(entry.is_dead())
         self.assertIs(entry.model, base)
+
+
+class RenderTests(unittest.TestCase):
+    """Luna-H3-Render and the sampler's Draft and Finalize (plans/2026-12-20-draft-finalize-plan.md)."""
+
+    kwargs = NodeTests.kwargs
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("LUNA_TEST_TEMP"))
+        self.addCleanup(self.temp.cleanup)
+        patcher = patch.object(luna_drafts, "_output_dir", lambda: self.temp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def render(self, mode, draft="newest", strength=0.5, prompt_text="She waits."):
+        out = LunaH3Render.execute(mode=mode, draft=draft, finalize_strength=strength, prompt_text=prompt_text)
+        return out[0]
+
+    def run_node(self, mode=None, **overrides):
+        draft = overrides.pop("draft", "newest")
+        if mode is not None:
+            overrides["render"] = self.render(mode, draft)
+        return LunaH3Sampler.execute(**self.kwargs(**overrides))
+
+    def text(self, result):
+        return result.ui.as_dict()["text"][0]
+
+    def test_the_render_node_names_its_sockets(self):
+        schema = LunaH3Render.define_schema()
+        self.assertEqual((schema.node_id, schema.display_name, schema.category),
+                         ("Luna-H3-Render", "Luna-H3-Render", "Luna-MinimaxH3"))
+        self.assertEqual([item.id for item in schema.inputs], ["mode", "draft", "finalize_strength", "prompt_text"])
+        self.assertEqual([(item.id, item.get_io_type()) for item in schema.outputs],
+                         [("render", "LUNA_H3_RENDER"), ("prompt_text", "STRING")])
+        by_id = {item.id: item for item in schema.inputs}
+        self.assertEqual((by_id["mode"].options, by_id["mode"].default), (["full", "draft", "finalize"], "full"))
+        self.assertEqual(by_id["draft"].default, "newest")
+        strength = by_id["finalize_strength"]
+        self.assertEqual((strength.default, strength.min, strength.max, strength.step), (0.3, 0.05, 1.0, 0.05))
+        self.assertTrue(by_id["prompt_text"].optional and by_id["prompt_text"].lazy and by_id["prompt_text"].force_input)
+        for item in schema.inputs + schema.outputs:
+            self.assertTrue(item.tooltip and item.tooltip.strip(), item.id)
+
+    def test_full_render_wired_is_the_same_as_not_wired(self):
+        plain, full = self.run_node(), self.run_node("full")
+        for a, b in zip(streams(plain[0]) + streams(plain[1]), streams(full[0]) + streams(full[1])):
+            self.assertTrue(torch.equal(a, b))
+        self.assertEqual(self.text(plain), self.text(full))
+        self.assertEqual(luna_drafts.list_drafts(), [])
+
+    def test_draft_then_finalize_on_the_real_cpu_model(self):
+        draft = self.run_node("draft", noise_seed=7)
+        self.assertEqual(tuple(streams(draft[0])[0].shape), (1, 24, 2, 2, 2))
+        for a, b in zip(streams(draft[0]), streams(draft[1])):
+            self.assertTrue(torch.equal(a, b))
+        item = luna_drafts.list_drafts()[0]
+        self.assertEqual({k: item[k] for k in ("frames", "width", "height", "final_width", "final_height", "seed", "prompt_text")},
+                         {"frames": 5, "width": 32, "height": 32, "final_width": 64, "final_height": 64, "seed": 7,
+                          "prompt_text": "She waits."})
+        self.assertIn(f"DRAFT {item['id']} saved", self.text(draft))
+        self.assertIn("pass 1 size 32x32, final 64x64", self.text(draft))
+
+        nothing = dict(positive=None, negative=None, latent_image=None)     # ComfyUI hands None for what was not asked
+        final = self.run_node("finalize", noise_seed=99, **nothing)
+        self.assertEqual(tuple(streams(final[0])[0].shape), (1, 24, 2, 4, 4))
+        self.assertTrue(torch.equal(streams(final[0])[1], streams(draft[0])[1]))
+        for a, b in zip(streams(final[1]), streams(draft[0])):
+            self.assertTrue(torch.equal(a, b))
+        self.assertIn(f"FINAL of draft {item['id']}: its prompt, pictures, seed 7, size and sound", self.text(final))
+        self.assertIn("finalize_strength 0.50", self.text(final))
+
+    def test_a_draft_and_its_final_are_one_run_at_the_same_steps(self):
+        """Over the disk, through the node: what two_pass_sample gives with a finished pass 1 and the same pass 2."""
+        self.run_node("draft", noise_seed=7)
+        final = self.run_node("finalize", positive=None, negative=None, latent_image=None)
+        high = luna_sampler.finalize_sigmas(luna_sampler._apply_shift(tiny_h3_model(), 12.0, 3.0), "simple", 2, 0.5)
+        low = luna_sampler.draft_sigmas(luna_sampler._apply_shift(tiny_h3_model(), 12.0, 3.0), "simple", 2)
+        low[-1] = 1e-9      # the one run refuses a pass 1 that ends at 0
+        whole = LunaH3Sampler.execute(**self.kwargs(noise_seed=7, sigmas_low=low, sigmas_high=high, audio_from_pass_1=True))
+        for a, b in zip(streams(final[0]), streams(whole[0])):
+            self.assertTrue(torch.allclose(a, b, atol=1e-5))
+
+    def test_finalize_asks_for_no_prompt_pictures_or_latent(self):
+        asked = dict.fromkeys(LAZY)
+        self.assertEqual(LunaH3Sampler.check_lazy_status(render={"mode": "finalize"}, **asked), [])
+        for render in ({"mode": "draft"}, {"mode": "full"}):
+            self.assertEqual(set(LunaH3Sampler.check_lazy_status(render=render, **asked)), LAZY)
+        self.assertEqual(set(LunaH3Sampler.check_lazy_status(**asked)), LAZY)
+        self.assertEqual(LunaH3Sampler.check_lazy_status(**{**asked, **dict.fromkeys(LAZY, 1)}), [])
+
+    def test_finalize_uses_the_drafts_prompt_and_seed_not_the_canvas(self):
+        mine, other = empty_cond(), empty_cond()
+        mine[0][0] = mine[0][0] + 1.0
+        self.run_node("draft", positive=mine, noise_seed=7)
+        with patch("luna_sampler.finalize_pass", side_effect=luna_sampler.finalize_pass) as ran:
+            self.run_node("finalize", positive=other, noise_seed=99, latent_image=av_latent(h=8, w=8))
+        args = ran.call_args.args
+        self.assertTrue(torch.equal(args[1][0][0], mine[0][0]))
+        self.assertEqual(tuple(args[4]["samples"].unbind()[0].shape[-2:]), (4, 4))
+        self.assertEqual(args[8], 7)
+
+    def test_pass_2_comes_from_the_canvas(self):
+        self.run_node("draft")
+        model, high = tiny_h3_model(), tiny_h3_model(seed=5)
+        with patch("luna_sampler.finalize_pass", side_effect=luna_sampler.finalize_pass) as ran:
+            self.run_node("finalize", model=model, high_res_model=high, shift_high=5.0, audio_shift_high=2.0, total_steps=5)
+        used, sigmas = ran.call_args.args[0], ran.call_args.args[7]
+        self.assertIs(used.model, high.model)
+        self.assertEqual(used.get_model_object("model_sampling").shift, 5.0)
+        self.assertEqual(len(sigmas), 4)        # total_steps 5 - transition 2 = 3 steps
+
+    def test_a_draft_that_cannot_be_saved_still_comes_out_with_a_warning(self):
+        with patch.object(luna_drafts, "save_draft", side_effect=OSError("no space left on device")):
+            draft = self.run_node("draft")
+        self.assertEqual(tuple(streams(draft[0])[0].shape), (1, 24, 2, 2, 2))
+        self.assertIn("DRAFT not saved (no space left on device). The video is whole, but Finalize cannot use it.",
+                      self.text(draft))
+
+    def test_a_prompt_a_draft_cannot_hold_stops_before_sampling(self):
+        cond = empty_cond()
+        cond[0][1]["hooks"] = object()
+        with patch("luna_sampler.draft_pass") as ran, self.assertRaisesRegex(ValueError, "a draft cannot hold"):
+            self.run_node("draft", positive=cond)
+        ran.assert_not_called()
+
+    def test_a_chain_is_refused_in_draft(self):
+        with patch("luna_sampler.draft_pass") as ran, self.assertRaisesRegex(ValueError, "one clip.*press Full render"):
+            self.run_node("draft", low_res_head=av_latent())
+        ran.assert_not_called()
+
+    def test_wired_steps_it_does_not_use_are_named(self):
+        steps = torch.tensor([1.0, 0.6, 0.3])
+        draft = self.text(self.run_node("draft", sigmas_low=steps))
+        self.assertIn("not used here: sigmas_low", draft)
+        final = self.text(self.run_node("finalize", sigmas_high=steps, highres_denoise=0.5))
+        self.assertIn("not used here: sigmas_high, highres_denoise", final)
+        self.assertNotIn("not used here", self.text(self.run_node("draft", handover_sigma=0.923)))
+
+    def test_each_run_prepares_only_the_model_it_uses(self):
+        with patch("luna_sampler._arm_model", side_effect=luna_sampler._arm_model) as armed:
+            self.run_node("draft", shift_low=9.0, shift_high=5.0)
+            self.run_node("finalize", shift_low=9.0, shift_high=5.0)
+        self.assertEqual([call.args[3] for call in armed.call_args_list], [9.0, 5.0])
+
+    def test_a_draft_uses_the_loras_own_points(self):
+        with patch("luna_sampler._load_lora", side_effect=lambda model, *_: model), \
+                patch("luna_sampler.draft_pass", side_effect=luna_sampler.draft_pass) as ran:
+            own = self.text(self.run_node("draft", lora_low=DMAD_8, strength_low=1.0, audio_shift_low=2.0))
+            plain = self.text(self.run_node("draft"))
+        sigmas = [round(float(v), 4) for v in ran.call_args_list[0].args[5]]
+        self.assertEqual(sigmas, [1.0, 0.9882, 0.973, 0.9524, 0.9231, 0.878, 0.8, 0.6316, 0.0])
+        self.assertIn("8 steps, the LoRA's own", own)
+        self.assertIn("2 steps", plain)
+        self.assertEqual(len(ran.call_args_list[1].args[5]), 3)
+
+    def test_render_node_resolves_newest_and_changes_with_it(self):
+        ask = dict(mode="finalize", draft="newest", finalize_strength=0.3)
+        self.run_node("draft", noise_seed=1)
+        first = LunaH3Render.fingerprint_inputs(**ask)
+        self.assertEqual(first, LunaH3Render.fingerprint_inputs(**ask))
+        self.assertEqual(self.render("finalize")["draft"], first)
+        self.run_node("draft", noise_seed=2)
+        second = LunaH3Render.fingerprint_inputs(**ask)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.render("finalize", first)["draft"], first)
+        self.assertEqual(LunaH3Render.fingerprint_inputs(**{**ask, "mode": "full"}),
+                         LunaH3Render.fingerprint_inputs(**{**ask, "mode": "draft"}))
+        self.assertEqual(self.render("full")["draft"], "")
+
+    def test_finalize_without_a_draft_says_so(self):
+        LunaH3Render.fingerprint_inputs(mode="finalize", draft="newest", finalize_strength=0.3)
+        with self.assertRaisesRegex(ValueError, "there is no draft yet. Press Draft first."):
+            self.render("finalize")
+
+    def test_finalize_gives_the_drafts_prompt_text_and_does_not_ask_for_it(self):
+        self.run_node("draft")
+        out = LunaH3Render.execute(mode="finalize", draft="newest", finalize_strength=0.3, prompt_text=None)
+        self.assertEqual(out[1], "She waits.")
+        self.assertEqual(LunaH3Render.check_lazy_status(mode="finalize", prompt_text=None), [])
+        for mode in ("full", "draft"):
+            self.assertEqual(LunaH3Render.check_lazy_status(mode=mode, prompt_text=None), ["prompt_text"])
+            self.assertEqual(LunaH3Render.check_lazy_status(mode=mode), [])
+            self.assertEqual(LunaH3Render.execute(mode=mode, draft="newest", finalize_strength=0.3)[1], "")
+            self.assertEqual(LunaH3Render.execute(mode=mode, draft="newest", finalize_strength=0.3, prompt_text="x")[1], "x")
 
 
 if __name__ == "__main__":

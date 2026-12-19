@@ -1,4 +1,4 @@
-"""The pack registers exactly its 23 ids (20 nodes; AssetLoader, RefsOut and ShotList also keep their old
+"""The pack registers exactly its 24 ids (21 nodes; AssetLoader, RefsOut and ShotList also keep their old
 version, hidden, for saved workflows), node id = display name, one category, and every
 frontend file and kit entry names a registered id.
 
@@ -22,7 +22,7 @@ IDS = ["Luna-H3-Canvas", "Luna-H3-ConcatAVLatent", "Luna-H3-ReferenceLoader", "L
        "Luna-H3-LoopProfile", "Luna-H3-GuideApply", "Luna-H3-GuideClip", "Luna-H3-LoopEnd",
        "Luna-H3-Sampler", "Luna-H3-Chain", "Luna-H3-ChainContinue", "Luna-H3-ChainRemember",
        "Luna-H3-ChainJoin", "Luna-H3-ImageSampler", "Luna-H3-ImageConditioning", "Luna-H3-ImageStudy",
-       "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2"]
+       "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOutV2", "Luna-H3-ShotListV2", "Luna-H3-Render"]
 # The old version of a V2 node: its id stays for saved workflows, its name says so, and the V2 node has its name.
 LEGACY = {"Luna-H3-AssetLoader": "Luna-H3-AssetLoaderV2", "Luna-H3-RefsOut": "Luna-H3-RefsOutV2",
           "Luna-H3-ShotList": "Luna-H3-ShotListV2"}

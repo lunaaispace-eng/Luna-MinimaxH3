@@ -18,16 +18,18 @@ import folder_paths
 from comfy_api.latest import io, ui
 
 if __package__:
+    from . import luna_drafts
     from .luna_lift import lift_video
     from .luna_memory import apply_memory_saving, has_native_sparse
-    from .luna_recipes import CELL, check_values, stretch
-    from .luna_two_pass import arm_sigmas, two_pass_sample
+    from .luna_recipes import CELL, check_values, load_recipes, recipe_for, sigma_points, stretch
+    from .luna_two_pass import arm_sigmas, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas, two_pass_sample
     from .luna_upscaler import learned_latent_lift, list_upscaler_models
 else:
+    import luna_drafts
     from luna_lift import lift_video
     from luna_memory import apply_memory_saving, has_native_sparse
-    from luna_recipes import CELL, check_values, stretch
-    from luna_two_pass import arm_sigmas, two_pass_sample
+    from luna_recipes import CELL, check_values, load_recipes, recipe_for, sigma_points, stretch
+    from luna_two_pass import arm_sigmas, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas, two_pass_sample
     from luna_upscaler import learned_latent_lift, list_upscaler_models
 
 
@@ -47,6 +49,8 @@ positive_low and negative_low are optional: conditioning built at pass 1's size,
 memory_saving (on) lets both passes use less GPU memory with the same math: each H3 block feeds sol-attn slice by slice (its spark-attn, VSA and text_and_audio run as ComfyUI runs them) and frees its attention input early, and everything else runs full size, so it costs no speed; only if the GPU actually runs out of memory, sol-attn takes the heads in groups and the dense steps, the feed-forward and the projection run in slices, for the rest of the run. The KJNodes memory nodes are not needed with it; sol-attn (BlockSparseAttention) is still needed for high resolution and length. The readout shows each stage's peak GPU memory.
 
 latent is the full-grid result. Connect it to a save node, or to the next scene as latent_image. low_res_latent is the low-grid video with that same finished audio. Connect it to the next scene's low_res_head.
+
+render is optional: the choice of Luna-H3-Render. Draft runs pass 1 alone to its end (a LoRA's own steps when its recipe has them, else transition steps), gives that small video with its finished sound on both outputs and saves it. Finalize runs pass 2 alone on a saved draft, total_steps minus transition steps from finalize_strength, with the draft's prompt, pictures, seed, size and sound; latent is then the final and low_res_latent the draft. Without it, or with Full render, both passes run as described above.
 """
 
 
@@ -59,6 +63,9 @@ KEEP_SHAPE_CALL = False
 # A fresh node saves memory. A call that leaves the field out keeps the blocks as ComfyUI runs them, so
 # Luna-Director-Suite's calls and graphs from before it are unchanged (2026-12-14).
 MEMORY_SAVING_CALL = False
+# What only pass 1 needs, or what Finalize takes from the draft: asked for when the run uses it.
+FROM_THE_DRAFT = ("positive", "negative", "latent_image", "positive_low", "negative_low", "low_res_head")
+RenderType = io.Custom("LUNA_H3_RENDER")
 
 
 def _lora_names():
@@ -123,6 +130,12 @@ def _arm_model(model, lora_name, strength, shift, audio_shift, loaded):
     return armed
 
 
+def _arm_line(label, arm, sigmas):
+    return (f"{label}: {arm['lora']} × {float(arm['strength']):.2f}, {arm['scheduler']}, "
+            f"shift {float(arm['shift']):.1f} / {float(arm['audio_shift']):.1f}, "
+            f"sigmas {_sigma_text(sigmas)}")
+
+
 def _readout(low, high, sigmas_low, sigmas_high, total_steps, transition, highres_denoise, warnings, handover=None):
     lines = [f"pass 1: steps 1-{transition} (low) / pass 2: steps {transition + 1}-{total_steps} (high)"]
     if handover is not None:
@@ -130,12 +143,7 @@ def _readout(low, high, sigmas_low, sigmas_high, total_steps, transition, highre
                      + (" (highres_denoise ignored)" if highres_denoise is not None and float(highres_denoise) < 1.0 else ""))
     elif highres_denoise is not None and float(highres_denoise) < 1.0:
         lines.append(f"highres_denoise {float(highres_denoise):.2f}")
-    for label, arm, sigmas in (("pass 1", low, sigmas_low), ("pass 2", high, sigmas_high)):
-        lines.append(
-            f"{label}: {arm['lora']} × {float(arm['strength']):.2f}, {arm['scheduler']}, "
-            f"shift {float(arm['shift']):.1f} / {float(arm['audio_shift']):.1f}, "
-            f"sigmas {_sigma_text(sigmas)}"
-        )
+    lines += [_arm_line("pass 1", low, sigmas_low), _arm_line("pass 2", high, sigmas_high)]
     lines.append(f"hand-over sigma {float(sigmas_low[-1]):.4f} -> {float(sigmas_high[0]):.4f}")
     if len(sigmas_low) >= 2:
         lines.append(f"pass 1 last estimate from sigma {float(sigmas_low[-2]):.4f}")
@@ -148,6 +156,40 @@ def _size_line(latent, low_latent):
     (height, width), (low_h, low_w) = (tuple(item["samples"].unbind()[0].shape[-2:]) for item in (latent, low_latent))
     return (f"\npass 1 size {low_w * CELL}x{low_h * CELL}, final {width * CELL}x{height * CELL}, "
             f"stretch {100 * stretch((height, width), (low_h, low_w)):+.1f} %")
+
+
+def _upscaler_line(name, sharpness):
+    return (f"upscaler: {name}" + (" (nearest)" if name == "none" else "")
+            + (f", sharpness {sharpness}" if "upscaler_2d" in name.lower() else ""))
+
+
+def _memory_lines(saving, model, label, memory_log):
+    lines = ["memory saving: " + ("on" if saving else "off")]
+    if saving and not has_native_sparse(model):
+        lines.append(f"sol-attn: none on the model; {label} attention runs dense (slow and heavy at high resolution)")
+    if memory_log:
+        names = (("pass_1", "pass 1"), ("lift", "lift"), ("pass_2", "pass 2"))
+        lines.append("peak GPU memory: " + ", ".join(f"{name} {memory_log[key]:.1f} GB" for key, name in names if key in memory_log))
+    return lines
+
+
+def _unused(**fields):
+    """A wired list of steps, or a set field, that a draft or a final does not use: named, never silent."""
+    names = [name for name, given in fields.items() if given]
+    return ["not used here: " + ", ".join(names)] if names else []
+
+
+def _save_draft(source, draft, seed, prompt_text):
+    """Save the draft and say so. A full disk must not cost the video that was just made."""
+    low, final = (item["samples"].unbind()[0].shape for item in (draft, source["latent_image"]))
+    frames = sum(4 if i % 5 else 1 for i in range(final[2]))
+    info = {"frames": frames, "width": low[4] * CELL, "height": low[3] * CELL, "final_width": final[4] * CELL,
+            "final_height": final[3] * CELL, "seed": seed, "prompt_text": prompt_text}
+    try:
+        return f"DRAFT {luna_drafts.save_draft(luna_drafts.pack({**source, 'draft': draft}), info)} saved"
+    except Exception as error:  # safetensors reports a full disk with its own error class
+        logging.warning("[Luna-H3-Sampler] the draft could not be saved: %s", error)
+        return f"DRAFT not saved ({error}). The video is whole, but Finalize cannot use it."
 
 
 class LunaH3Sampler(io.ComfyNode):
@@ -168,14 +210,15 @@ class LunaH3Sampler(io.ComfyNode):
                     "model",
                     tooltip="Base MiniMax H3 model. Memory patches are already on this chain. Each pass clones it.",
                 ),
-                io.Conditioning.Input("positive", tooltip="Positive conditioning, shared by both passes."),
-                io.Conditioning.Input("negative", tooltip="Negative conditioning, shared by both passes."),
+                io.Conditioning.Input("positive", lazy=True, tooltip="Positive conditioning, shared by both passes."),
+                io.Conditioning.Input("negative", lazy=True, tooltip="Negative conditioning, shared by both passes."),
                 io.Vae.Input(
                     "vae",
                     tooltip="Video VAE. The lift uses it for the pixel route when rho is above 0.",
                 ),
                 io.Latent.Input(
                     "latent_image",
+                    lazy=True,
                     tooltip="H3 audio+video latent at the final size. Mask 0 keeps that region. An audio mask of 0 locks the song.",
                 ),
                 io.Combo.Input(
@@ -363,11 +406,13 @@ class LunaH3Sampler(io.ComfyNode):
                 io.Conditioning.Input(
                     "positive_low",
                     optional=True,
+                    lazy=True,
                     tooltip="Pass 1 positive, from a second MiniMaxH3ImageToVideo.positive at pass 1's size, as a native two-stage graph does. Leave it disconnected to use positive.",
                 ),
                 io.Conditioning.Input(
                     "negative_low",
                     optional=True,
+                    lazy=True,
                     tooltip="Pass 1 negative, built from positive_low. Used only when cfg_low is above 1. Leave it disconnected to use negative.",
                 ),
                 io.Float.Input(
@@ -406,6 +451,11 @@ class LunaH3Sampler(io.ComfyNode):
                     optional=True,
                     tooltip="On: pass 1 and pass 2 use less GPU memory with the same math (sol-attn fed slice by slice, the attention input freed early; small slices only when the GPU runs out of memory), so longer and larger videos fit; KJNodes memory nodes are not needed. Keep sol-attn on the model. Off: the blocks run as ComfyUI runs them.",
                 ),
+                RenderType.Input(
+                    "render",
+                    optional=True,
+                    tooltip="Optional: Luna-H3-Render.render, its choice of Full render, Draft or Finalize. Leave it disconnected for both passes.",
+                ),
             ],
             outputs=[
                 io.Latent.Output(
@@ -422,9 +472,9 @@ class LunaH3Sampler(io.ComfyNode):
     @classmethod
     def check_lazy_status(cls, **kwargs):
         # Unconnected optional inputs are absent. None means connected but not evaluated yet.
-        if "low_res_head" in kwargs and kwargs["low_res_head"] is None:
-            return ["low_res_head"]
-        return []
+        if (kwargs.get("render") or {}).get("mode") == "finalize":
+            return []
+        return [name for name in FROM_THE_DRAFT if name in kwargs and kwargs[name] is None]
 
     @classmethod
     def execute(
@@ -468,6 +518,7 @@ class LunaH3Sampler(io.ComfyNode):
         keep_shape=KEEP_SHAPE_CALL,
         audio_from_pass_1=False,
         memory_saving=MEMORY_SAVING_CALL,
+        render=None,
     ):
         low_arm = {
             "lora": lora_low,
@@ -503,8 +554,50 @@ class LunaH3Sampler(io.ComfyNode):
         handover = float(handover_sigma) if handover_sigma is not None and float(handover_sigma) > 0.0 else None
         sharpness = min(6, max(1, int(upscaler_sharpness)))
         loaded = {}
-        low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)
+        lifter = None if upscaler_model == "none" else (
+            lambda z, hw: learned_latent_lift(z, hw, upscaler_model, sharpness))
+        upscaler = _upscaler_line(upscaler_model, sharpness)
         high_base = model if high_res_model is None else high_res_model
+        mode = (render or {}).get("mode", "full")
+        if mode == "draft":
+            if low_res_head is not None:
+                raise ValueError("Luna-H3-Sampler: Draft and Finalize are for one clip. With a chain of clips press Full render.")
+            source = {"positive": positive, "negative": negative, "latent_image": latent_image}
+            luna_drafts.pack(source)    # says now, not after the render, what a draft cannot hold
+            low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)
+            saving = bool(memory_saving) and apply_memory_saving(low_model)
+            points = sigma_points(recipe_for(lora_low, load_recipes())) if float(strength_low) else None
+            sigmas, memory_log = draft_sigmas(low_model, scheduler_low, transition, points), {}
+            draft = draft_pass(low_model, positive, negative, latent_image, sampler_low, sigmas, int(noise_seed),
+                               float(cfg_low), float(lowres_scale), keep_shape=bool(keep_shape), positive_low=positive_low,
+                               negative_low=negative_low, memory_log=memory_log)
+            lines = [_save_draft(source, draft, int(noise_seed), render.get("prompt_text", "")),
+                     f"pass 1: {len(sigmas) - 1} steps" + (", the LoRA's own" if points else "") + " to the end",
+                     _arm_line("pass 1", low_arm, sigmas), *warnings,
+                     _size_line(latent_image, draft).strip()]
+            lines += _unused(sigmas_low=sigmas_low is not None)
+            lines += _memory_lines(saving, low_model, "pass 1", memory_log)
+            return io.NodeOutput(draft, draft, ui=ui.PreviewText("\n".join(lines)))
+        if mode == "finalize":
+            tree, info = luna_drafts.load_draft(render["draft"])
+            high_model = _arm_model(high_base, lora_high, strength_high, shift_high, audio_shift_high, loaded)
+            saving = bool(memory_saving) and apply_memory_saving(high_model)
+            strength = float(render["strength"])
+            sigmas, memory_log = finalize_sigmas(high_model, scheduler_high, total_steps - transition, strength), {}
+            latent = finalize_pass(high_model, tree["positive"], tree["negative"], vae, tree["latent_image"], tree["draft"],
+                                   sampler_high, sigmas, int(info["seed"]), float(cfg_high), float(rho), float(w_min),
+                                   float(w_max), latent_lifter=lifter, lift=lift_video, memory_log=memory_log)
+            lines = [f"FINAL of draft {info['id']}: its prompt, pictures, seed {info['seed']}, size and sound",
+                     f"finalize_strength {strength:.2f}: pass 2 starts at sigma {float(sigmas[0]):.4f}, {len(sigmas) - 1} steps",
+                     _arm_line("pass 2", high_arm, sigmas), *warnings,
+                     "pass 2 model: " + ("model" if high_res_model is None else "high_res_model"), upscaler,
+                     _size_line(latent, tree["draft"]).strip()]
+            lines += _unused(sigmas_high=sigmas_high is not None, highres_denoise=denoise is not None)
+            lines += _memory_lines(saving, high_model, "pass 2", memory_log)
+            return io.NodeOutput(latent, tree["draft"], ui=ui.PreviewText("\n".join(lines)))
+        if mode != "full":
+            raise ValueError(f"Luna-H3-Sampler: render has no mode {mode!r}")
+        low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)
         high_model = _arm_model(high_base, lora_high, strength_high, shift_high, audio_shift_high, loaded)
         saving = bool(memory_saving) and apply_memory_saving(low_model) and apply_memory_saving(high_model)
         memory_log = {}
@@ -537,8 +630,7 @@ class LunaH3Sampler(io.ComfyNode):
             sigmas_low=sigmas_low,
             sigmas_high=sigmas_high,
             lift=lift_video,
-            latent_lifter=(None if upscaler_model == "none" else
-                           lambda z, hw: learned_latent_lift(z, hw, upscaler_model, sharpness)),
+            latent_lifter=lifter,
             positive_low=positive_low,
             negative_low=negative_low,
             handover_sigma=handover,
@@ -552,15 +644,7 @@ class LunaH3Sampler(io.ComfyNode):
         text += "\npass 1 conditioning: " + ("positive" if positive_low is None else "positive_low")
         text += "\nsound: " + ("pass 1, kept" if audio_from_pass_1 else "both passes")
         text += "\npass 2 model: " + ("model" if high_res_model is None else "high_res_model")
-        text += f"\nupscaler: {upscaler_model}" + (" (nearest)" if upscaler_model == "none" else "")
-        if "upscaler_2d" in upscaler_model.lower():
-            text += f", sharpness {sharpness}"
+        text += "\n" + upscaler
         text += _size_line(latent, low_latent)
-        text += "\nmemory saving: " + ("on" if saving else "off")
-        if saving and not has_native_sparse(high_model):
-            text += "\nsol-attn: none on the model; pass 2 attention runs dense (slow and heavy at high resolution)"
-        if memory_log:
-            text += "\npeak GPU memory: " + ", ".join(
-                f"{label} {memory_log[key]:.1f} GB" for key, label in (("pass_1", "pass 1"), ("lift", "lift"),
-                                                                       ("pass_2", "pass 2")) if key in memory_log)
+        text += "".join("\n" + line for line in _memory_lines(saving, high_model, "pass 2", memory_log))
         return io.NodeOutput(latent, low_latent, ui=ui.PreviewText(text))
