@@ -5,6 +5,7 @@ import logging
 import sys
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import patch
 
@@ -419,6 +420,13 @@ class StreamedSparseTests(unittest.TestCase):
     def test_vsa_patch_runs_native(self):
         self.assertIsNone(luna_memory.native_sparse(self.native_attention(FakeSparsePatch(vsa=True))))
 
+    def test_spark_and_text_and_audio_run_native(self):
+        """ComfyUI reorders or regroups rows for these two; the streamed path does not, so they stay ComfyUI's."""
+        for name, fake in (("spark-attn", FakeSparsePatch(spark_attn=True)),
+                           ("text_and_audio", FakeSparsePatch(sink_conditioning="text_and_audio"))):
+            with self.subTest(name):
+                self.assertIsNone(luna_memory.native_sparse(self.native_attention(fake)))
+
     def test_has_native_sparse(self):
         plain = tiny_h3_model()
         self.assertFalse(luna_memory.has_native_sparse(plain))
@@ -696,6 +704,68 @@ class FreeBytesTests(unittest.TestCase):
         self.assertIsNone(luna_memory._free_bytes(torch.device("cpu"), {}))
 
 
+def minimax_attn_lowmem_forward(self, x, rope_freqs=None, transformer_options={}):
+    """KJ Low VRAM Attention's forward as KJNodes writes it: takes the input in a list and drops it early."""
+    if isinstance(x, list):
+        x = x.pop()
+    qkv = self.qkv_proj(x)
+    del x
+    inner = self.heads * self.head_dim
+    q, k, v = (part.view(-1, self.heads, self.head_dim) for part in qkv.split(inner, dim=-1))
+    q, k = q[None].contiguous(), k[None].contiguous()
+    luna_memory.comfy.quant_ops.ck.rms_rope_split_half_(q, k, rope_freqs, self.q_norm.weight, self.k_norm.weight,
+                                                        epsilon=self.q_norm.eps, rot_dim=rope_freqs.shape[-3] * 2)
+    q, k, v = (part.transpose(0, 1).unsqueeze(0) for part in (q[0], k[0], v))
+    out = luna_memory.optimized_attention(q, k, v, self.heads, mask=None, skip_reshape=True,
+                                          transformer_options=transformer_options)
+    return self.out_proj(out.squeeze(0))
+
+
+class DenseInputTests(unittest.TestCase):
+    """A dense step drops the attention's input once Q, K and V exist: it was 0.9 GB of pass 1's peak (2026-12-19)."""
+
+    def setUp(self):
+        self.patcher = tiny_multihead_model(heads=3)
+        self.block, self.args = capture_block_args(self.patcher)
+        self.expected = stock(self.block, self.args)
+
+    def alive_at_the_attention(self):
+        """Whether the input `qkv_proj` was given still exists when the attention itself starts."""
+        given, alive = [], []
+        project, attention = self.block.attn.qkv_proj.forward, luna_memory.optimized_attention
+
+        def spy_project(h):
+            given.append(weakref.ref(h))
+            return project(h)
+
+        def spy_attention(*args, **kwargs):
+            alive.append(given[-1]() is not None)
+            return attention(*args, **kwargs)
+
+        with patch.object(self.block.attn.qkv_proj, "forward", spy_project), \
+                patch.object(luna_memory, "optimized_attention", spy_attention):
+            result = ours(self.block, self.args, 3, state={})
+        torch.testing.assert_close(result, self.expected, atol=1e-6, rtol=1e-5)
+        self.assertEqual(len(given), 1)  # full size: one projection
+        return alive
+
+    def test_dense_input_is_freed_before_the_attention(self):
+        self.assertEqual(self.alive_at_the_attention(), [False])
+
+    def test_dense_input_is_freed_with_kj_low_vram_attention(self):
+        self.block.attn.forward = types.MethodType(minimax_attn_lowmem_forward, self.block.attn)
+        try:
+            self.assertEqual(self.alive_at_the_attention(), [False])
+        finally:
+            del self.block.attn.forward
+
+    def test_out_of_memory_while_adding_the_result_is_not_retried(self):
+        with patch.object(h3, "_mod_gate", side_effect=out_of_memory()), \
+                patch.object(luna_memory, "sliced_dense_attention", side_effect=AssertionError("counted twice")):
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                ours(self.block, self.args, 3, state={})
+
+
 class DenseRunMemoTests(unittest.TestCase):
     """Dense attention runs full-size; only a real out-of-memory switches it to query slices, for the rest of the run.
     No estimate decides (a 2 MP render's estimate flipped dense steps to slices at 221 s a step, 2026-12-14)."""
@@ -708,16 +778,16 @@ class DenseRunMemoTests(unittest.TestCase):
         self.fail = 0
 
     def run_call(self, state):
-        real = h3.Attention.forward
+        real = luna_memory.dense_attention
 
-        def spy(attn_self, h, rope_freqs=None, transformer_options={}):
+        def spy(*args):
             self.calls += 1
             if self.fail:
                 self.fail -= 1
                 raise out_of_memory()
-            return real(attn_self, h, rope_freqs=rope_freqs, transformer_options=transformer_options)
+            return real(*args)
 
-        with patch.object(h3.Attention, "forward", spy):
+        with patch.object(luna_memory, "dense_attention", spy):
             got = luna_memory.patched_block_forward(
                 self.block, self.args["x"].clone(), self.args["t_emb"], self.args["mod_segments"],
                 self.args["rope_freqs"], transformer_options=dict(self.args["transformer_options"]), chunk=3,
