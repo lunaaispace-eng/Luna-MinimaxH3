@@ -45,7 +45,6 @@ async function readDrafts() {
     } catch (error) {
         console.warn(`[${NAME}] the list of drafts could not be read`, error);
     }
-    for (const node of everyNode()) if (node.type === NAME) node._lunaNote = "";
     app.graph?.setDirtyCanvas?.(true, true);
 }
 
@@ -78,7 +77,7 @@ function setField(node, name, value) {
 
 async function click(node, mode) {
     const result = press(mode, state(node));
-    node._lunaNote = result.note;
+    node._lunaTried = mode;     // why it did nothing stays in the line while it is so
     node.setDirtyCanvas(true, true);
     if (!result.run) return;
     setField(node, "mode", mode);
@@ -96,7 +95,7 @@ async function pick(node, event) {
         event, title: "Finalize uses", className: "dark",
         callback: (entry) => {
             setField(node, "draft", entry.id);
-            node._lunaNote = "";
+            node._lunaTried = null;
             node.setDirtyCanvas(true, true);
         },
     });
@@ -112,6 +111,7 @@ function fit(ctx, text, width) {
 function draw(ctx, node, width, top) {
     const now = state(node);
     const chosen = field(node, "mode")?.value ?? "full";
+    const note = node._lunaTried ? press(node._lunaTried, now).note : "";
     ctx.save();
     ctx.font = FONT;
     ctx.textBaseline = "middle";
@@ -131,8 +131,8 @@ function draw(ctx, node, width, top) {
         ctx.fillStyle = lit ? LUNA.bg : LUNA.text;
         if (list) {
             ctx.textAlign = "left";
-            ctx.fillStyle = node._lunaNote ? LUNA.accent : LUNA.muted;
-            ctx.fillText(fit(ctx, node._lunaNote || draftLine(now.value, drafts), box.w - 32), box.x + 10, y + box.h / 2 + 1);
+            ctx.fillStyle = note ? LUNA.accent : LUNA.muted;
+            ctx.fillText(fit(ctx, note || draftLine(now.value, drafts), box.w - 32), box.x + 10, y + box.h / 2 + 1);
             ctx.textAlign = "right";
             ctx.fillStyle = LUNA.muted;
             if (drafts.length) ctx.fillText("▾", box.x + box.w - 10, y + box.h / 2 + 1);
@@ -245,7 +245,6 @@ app.registerExtension({
         const onConnections = P.onConnectionsChange;
         P.onConnectionsChange = function () {
             const result = onConnections?.apply(this, arguments);
-            this._lunaNote = "";
             guard("wires", () => {
                 const before = this.computeSize()[1];
                 hideFields(this);
