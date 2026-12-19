@@ -98,14 +98,27 @@ test("rounding is not a change, and a field without a known default is not count
 });
 
 test("a graph from before the button opens folded and is fitted once; later its size is kept", () => {
-    const old = makeNode({ open: undefined });
-    delete old.properties[OPEN];
-    old.size = [600, 1060];
-    fitOnce(old);
-    assert.equal(old.properties[OPEN], false);
-    assert.equal(old.properties[FIT], true);
-    assert.deepEqual(old.size, [600, ROW * (BASIC.length + 2)]);
-    old.size = [600, 700];                      // the user gave it room, and saved it
-    fitOnce(old);
-    assert.deepEqual(old.size, [600, 700]);
+    // ComfyUI makes a fresh node first (folded, fitted), then puts the saved properties over its own: what the graph
+    // itself says about the button is only in the saved properties.
+    const node = makeNode();
+    node.properties[FIT] = true;
+    syncFold(node);
+    node.size = [600, 1060];
+    fitOnce(node, { "Node name for S&R": "Luna-H3-Sampler" });
+    assert.equal(node.properties[OPEN], false);
+    assert.equal(node.properties[FIT], true);
+    assert.deepEqual(node.size, [600, ROW * (BASIC.length + 2)]);
+    node.size = [600, 700];                     // the user gave it room, and saved it
+    fitOnce(node, { [OPEN]: false, [FIT]: true });
+    assert.deepEqual(node.size, [600, 700]);
+});
+
+test("a graph saved open opens open, at its own size", () => {
+    const node = makeNode();
+    syncFold(node);
+    node.properties[OPEN] = true;               // put there by ComfyUI from the saved graph
+    node.size = [520, 950];
+    fitOnce(node, { [OPEN]: true, [FIT]: true });
+    assert.deepEqual(shown(node), [...ORDER, "advanced", "readout"]);
+    assert.deepEqual(node.size, [520, 950]);
 });

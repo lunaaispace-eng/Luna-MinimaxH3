@@ -1273,7 +1273,7 @@ app.registerExtension({
             guard("migrate", () => migrateSingleScheduler(this, info?.widgets_values), false);
             this.size[0] = Math.max(Number(this.size[0]) || 0, MIN_WIDTH);
             guard("fit", () => {
-                fitOnce(this);
+                fitOnce(this, info?.properties);
                 refreshFold(this);
             }, undefined);
             return configured;

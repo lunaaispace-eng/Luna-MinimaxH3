@@ -313,6 +313,13 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - `luna_recipes.json` holds tested values per LoRA; picking a LoRA fills that pass's strength, steps and shifts.
 - A LoRA is matched by its file name, in whatever folder ComfyUI finds it.
 
+**Simple and advanced view**
+
+- The node opens with the fields that change from run to run: both LoRAs and their strengths, `total_steps`, `transition`,
+  `noise_seed` and `lowres_scale`. The **▸ advanced** button under them shows every other field; click it again to fold them.
+- The button says when a folded field is not as the applied recipe or the defaults have it (`▸ advanced · 2 changed`); hover
+  it for their names. Folded fields work as before, and the ⚙ menu sets them too. A field with a wire always stays in sight.
+
 **Recipe menu (⚙ on the title bar)**
 - **Recipes**: the tested pairs (`luna_pair_recipes.json`) and your own. Pick one to see every value it sets; **Validate**
   checks it, **Apply** writes the widgets and the `sampler_name` of the KSamplerSelect nodes wired into `sampler_low` and

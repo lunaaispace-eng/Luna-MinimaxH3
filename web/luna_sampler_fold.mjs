@@ -61,11 +61,14 @@ export function syncFold(node, { resize = true } = {}) {
     node.setDirtyCanvas?.(true, true);
 }
 
-/** After a saved graph is loaded. One from before the button has the height of every field: it is fitted once. */
-export function fitOnce(node) {
+/**
+ * After a saved graph is loaded. One from before the button has the height of every field: it is fitted once. `saved` is
+ * the graph's own properties: the node's still hold what a fresh node set, where the graph says nothing.
+ */
+export function fitOnce(node, saved = {}) {
     node.properties ??= {};
-    node.properties[OPEN] ??= false;
-    const unfit = node.properties[FIT] !== true;
+    if (saved?.[OPEN] === undefined) node.properties[OPEN] = false;
+    const unfit = saved?.[FIT] !== true;
     node.properties[FIT] = true;
     syncFold(node, { resize: false });
     if (unfit) node.setSize([node.size[0], node.computeSize()[1]]);
