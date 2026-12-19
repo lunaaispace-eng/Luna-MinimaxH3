@@ -9,7 +9,7 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { LUNA } from "./luna_theme.mjs";
 import { trackLoading } from "./luna_h3_image_canvas.mjs";
-import { draftLine, HEIGHT, hit, layout, NEWEST, press, stampDraft, targets } from "./luna_h3_render.mjs";
+import { draftLine, HEIGHT, hit, layout, NEWEST, notSaved, press, refusal, stampDraft, targets } from "./luna_h3_render.mjs";
 
 const NAME = "Luna-H3-Render";
 const MIN_WIDTH = 310;
@@ -60,7 +60,10 @@ function fed(node) {
 function state(node) {
     const to = fed(node);
     return {
-        wired: to.length > 0,
+        // Any wire counts here, through a reroute or out of a subgraph too; where it ends is checked when the run is sent.
+        wired: (node.outputs?.find((o) => o.name === "render")?.links ?? []).length > 0,
+        off: (node.mode ?? 0) !== 0,
+        unsaved: !!node._lunaUnsaved,
         chained: to.some((n) => n.inputs?.some((i) => i.name === "low_res_head" && i.link != null)),
         drafts,
         value: field(node, "draft")?.value ?? NEWEST,
@@ -76,6 +79,10 @@ function setField(node, name, value) {
 }
 
 async function click(node, mode) {
+    // A double click is one click: the second would queue the same final again.
+    const last = node._lunaClicked ?? 0;
+    node._lunaClicked = Date.now();
+    if (node._lunaClicked - last < 600) return;
     const result = press(mode, state(node));
     node._lunaTried = mode;     // why it did nothing stays in the line while it is so
     node.setDirtyCanvas(true, true);
@@ -96,6 +103,7 @@ async function pick(node, event) {
         callback: (entry) => {
             setField(node, "draft", entry.id);
             node._lunaTried = null;
+            node._lunaUnsaved = false;
             node.setDirtyCanvas(true, true);
         },
     });
@@ -191,13 +199,15 @@ function watchQueue() {
     api._lunaRenderQueue = true;
     const original = api.queuePrompt;
     api.queuePrompt = async function (number, prompt, options, ...rest) {
-        let sent = options;
-        guard("run", () => {
-            const isOutput = (type) => !!LG().registered_node_types[type]?.nodeData?.output_node;
+        let sent = options, isOutput;
+        const no = guard("run", () => {
+            isOutput = (type) => !!LG().registered_node_types[type]?.nodeData?.output_node;
             stampDraft(prompt, drafts);
             const list = targets(prompt?.output, isOutput);
             if (list && !options?.partialExecutionTargets) sent = { ...options, partialExecutionTargets: list };
-        }, undefined);
+            return refusal(prompt?.output, isOutput);
+        }, "");
+        if (no) throw new Error(`${NAME}: ${no}`);
         return original.call(this, number, prompt, sent, ...rest);
     };
 }
@@ -206,9 +216,23 @@ app.registerExtension({
     name: "LunaH3Render.Buttons",
     setup() {
         watchQueue();
-        api.addEventListener("execution_success", () => {
-            if (everyNode().some((node) => node.type === NAME)) readDrafts();
-        });
+        // A stopped or failed run can have saved its draft already.
+        for (const end of ["execution_success", "execution_error", "execution_interrupted"]) {
+            api.addEventListener(end, () => {
+                if (everyNode().some((node) => node.type === NAME)) readDrafts();
+            });
+        }
+        api.addEventListener("executed", ({ detail }) => guard("result", () => {
+            const lost = notSaved(detail?.output?.text?.[0]);
+            if (lost === null) return;
+            const sampler = String(detail.display_node ?? detail.node).split(":").at(-1);
+            for (const node of everyNode()) {
+                if (node.type !== NAME || !fed(node).some((n) => String(n.id) === sampler)) continue;
+                node._lunaUnsaved = lost;
+                node._lunaTried = lost ? "finalize" : null;     // the line says it at once, not when Finalize is pressed
+            }
+            app.graph?.setDirtyCanvas?.(true, true);
+        }, undefined));
     },
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData?.name !== NAME) return;

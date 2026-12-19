@@ -625,9 +625,10 @@ class RenderTests(unittest.TestCase):
 
     def test_finalize_asks_for_no_prompt_pictures_or_latent(self):
         asked = dict.fromkeys(LAZY)
-        self.assertEqual(LunaH3Sampler.check_lazy_status(render={"mode": "finalize"}, **asked), [])
-        for render in ({"mode": "draft"}, {"mode": "full"}):
-            self.assertEqual(set(LunaH3Sampler.check_lazy_status(render=render, **asked)), LAZY)
+        clip = dict.fromkeys(LAZY - {"low_res_head"})
+        self.assertEqual(LunaH3Sampler.check_lazy_status(render={"mode": "finalize"}, **clip), [])
+        self.assertEqual(set(LunaH3Sampler.check_lazy_status(render={"mode": "draft"}, **clip)), set(clip))
+        self.assertEqual(set(LunaH3Sampler.check_lazy_status(render={"mode": "full"}, **asked)), LAZY)
         self.assertEqual(set(LunaH3Sampler.check_lazy_status(**asked)), LAZY)
         self.assertEqual(LunaH3Sampler.check_lazy_status(**{**asked, **dict.fromkeys(LAZY, 1)}), [])
 
@@ -671,6 +672,23 @@ class RenderTests(unittest.TestCase):
             self.run_node("draft", low_res_head=av_latent())
         ran.assert_not_called()
 
+    def test_a_chain_is_refused_on_its_first_clip_too(self):
+        """Luna-H3-ChainContinue gives no low_res_head on clip 1: the wire alone has to count, before anything runs."""
+        for mode in ("draft", "finalize"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "one clip.*press Full render"):
+                LunaH3Sampler.check_lazy_status(render={"mode": mode}, positive=None, low_res_head=None)
+
+    def test_draft_runs_again_after_a_save_that_failed(self):
+        """ComfyUI hands out the last result when nothing changed: then the take could never be kept."""
+        ask = dict(mode="draft", draft="newest", finalize_strength=0.3)
+        self.run_node("draft")
+        before = LunaH3Render.fingerprint_inputs(**ask)
+        self.assertEqual(before, LunaH3Render.fingerprint_inputs(**ask))
+        with patch("safetensors.torch.save_file", side_effect=OSError("no space left on device")):
+            self.assertIn("DRAFT not saved", self.text(self.run_node("draft")))
+        self.assertNotEqual(before, LunaH3Render.fingerprint_inputs(**ask))
+        self.assertEqual(LunaH3Render.fingerprint_inputs(**{**ask, "mode": "full"}), "")
+
     def test_wired_steps_it_does_not_use_are_named(self):
         steps = torch.tensor([1.0, 0.6, 0.3])
         draft = self.text(self.run_node("draft", sigmas_low=steps))
@@ -706,8 +724,6 @@ class RenderTests(unittest.TestCase):
         second = LunaH3Render.fingerprint_inputs(**ask)
         self.assertNotEqual(first, second)
         self.assertEqual(self.render("finalize", first)["draft"], first)
-        self.assertEqual(LunaH3Render.fingerprint_inputs(**{**ask, "mode": "full"}),
-                         LunaH3Render.fingerprint_inputs(**{**ask, "mode": "draft"}))
         self.assertEqual(self.render("full")["draft"], "")
 
     def test_finalize_without_a_draft_says_so(self):

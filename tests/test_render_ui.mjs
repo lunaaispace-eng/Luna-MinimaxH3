@@ -3,13 +3,13 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { draftLine, HEIGHT, hit, layout, MODES, press, stampDraft, targets } from "../web/luna_h3_render.mjs";
+import { draftLine, HEIGHT, hit, layout, MODES, notSaved, press, refusal, stampDraft, targets } from "../web/luna_h3_render.mjs";
 
 const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime() / 1000;
 const D1 = { id: "20261220-143210-s12345", made: at(20, 14, 32), frames: 243, seed: 12345 };
 const D2 = { id: "20261219-231005-s777", made: at(19, 23, 10), frames: 124, seed: 777 };
 const NOW = new Date(2026, 11, 20, 15, 0);
-const READY = { wired: true, chained: false, drafts: [D1, D2], value: "newest" };
+const READY = { wired: true, chained: false, off: false, unsaved: false, drafts: [D1, D2], value: "newest" };
 
 test("draft and finalize do nothing while the node is not wired", () => {
     for (const mode of ["draft", "finalize"]) {
@@ -27,6 +27,28 @@ test("a chain of clips is refused before the run", () => {
         assert.match(result.note, /Full render/);
     }
     assert.equal(press("full", { ...READY, chained: true }).run, true);
+});
+
+test("a node that is switched off starts no draft and no final", () => {
+    for (const mode of ["draft", "finalize"]) {
+        assert.deepEqual(press(mode, { ...READY, off: true }).run, false);
+        assert.match(press(mode, { ...READY, off: true }).note, /switched off/);
+    }
+    assert.equal(press("full", { ...READY, off: true }).run, true);
+});
+
+test("after a draft that was not saved, newest is not finalized by mistake", () => {
+    assert.equal(press("finalize", { ...READY, unsaved: true }).run, false);
+    assert.match(press("finalize", { ...READY, unsaved: true }).note, /not saved/i);
+    assert.equal(press("finalize", { ...READY, unsaved: true, value: D2.id }).run, true);       // picked by hand
+    assert.equal(press("draft", { ...READY, unsaved: true }).run, true);
+});
+
+test("what the sampler said about the draft: saved, not saved, something else", () => {
+    assert.equal(notSaved("DRAFT not saved (no space left on device). The video is whole, but Finalize cannot use it.\npass 1: 8 steps"), true);
+    assert.equal(notSaved("DRAFT 20261220-143210-s12345 saved\npass 1: 8 steps"), false);
+    assert.equal(notSaved("pass 1: steps 1-8 (low)"), null);
+    assert.equal(notSaved(undefined), null);
 });
 
 test("finalize waits for a draft, and for another one when the picked one is gone", () => {
@@ -113,10 +135,37 @@ test("nothing to leave out, full, no render node or a loose one: the run is sent
     delete bare[300];
     assert.equal(targets(bare, isOutput), null);
     assert.equal(targets({}, isOutput), null);
-    const last = MAIN("draft");
-    for (const id of [231, 103, 251]) delete last[id];      // the upscale is the only output: better that than no run
-    last[253].inputs = { render: ["300", 0] };
-    assert.equal(targets(last, isOutput), null);
+});
+
+test("two pairs in one workflow: a draft of one and the final of the other both run", () => {
+    const both = MAIN("finalize");
+    both[600] = { class_type: "Luna-H3-Render", inputs: { mode: "draft" } };
+    both[601] = { class_type: "Luna-H3-Sampler", inputs: { render: ["600", 0] } };
+    both[602] = { class_type: "Luna-SaveVideo", inputs: { images: ["601", 0] } };
+    both[603] = { class_type: "Luna-RelayVSR", inputs: { images: ["601", 0] } };
+    assert.deepEqual(targets(both, isOutput).sort(), ["231", "237", "602"]);
+});
+
+test("a run that could only do something else than the lit button is refused, and says why", () => {
+    assert.equal(refusal(MAIN("draft"), isOutput), "");
+    assert.equal(refusal(MAIN("finalize"), isOutput), "");
+    assert.equal(refusal({}, isOutput), "");
+    for (const mode of ["draft", "finalize"]) {
+        assert.match(refusal(MAIN(mode, { wired: false }), isOutput), /connect render to Luna-H3-Sampler/i);
+        const chain = MAIN(mode);
+        chain[253].inputs.low_res_head = ["7", 1];
+        assert.match(refusal(chain, isOutput), /one clip/);
+        const unsaved = MAIN(mode, { upscale: false });         // Save Video muted: only Purge VRAM and ShowText are left
+        delete unsaved[231];
+        assert.match(refusal(unsaved, isOutput), /save node/);
+    }
+    const big = MAIN("draft");                                  // the 4K node is the only one that saves
+    delete big[231];
+    assert.match(refusal(big, isOutput), /save node/);
+    const big4k = MAIN("finalize");
+    delete big4k[231];
+    assert.equal(refusal(big4k, isOutput), "");
+    for (const run of [MAIN("full", { wired: false }), MAIN("full")]) assert.equal(refusal(run, isOutput), "");
 });
 
 test("a sampler without the node keeps its outputs out of finalize", () => {
@@ -152,4 +201,13 @@ test("a picked draft, another mode and an empty list are sent as they are", () =
         assert.equal(prompt.workflow.nodes[0].widgets_values[1], draft);
     }
     stampDraft({ output: MAIN("finalize") }, [D1]);     // a run sent without its workflow
+});
+
+test("a node inside a subgraph is named in the saved workflow too", () => {
+    const inner = { id: 300, type: "Luna-H3-Render", widgets_values: ["finalize", "newest", 0.3] };
+    const prompt = { output: { "9:300": { class_type: "Luna-H3-Render", inputs: { mode: "finalize", draft: "newest" } } },
+        workflow: { nodes: [{ id: 9, type: "a-subgraph" }], definitions: { subgraphs: [{ nodes: [inner] }] } } };
+    stampDraft(prompt, [D1]);
+    assert.equal(prompt.output["9:300"].inputs.draft, D1.id);
+    assert.deepEqual(inner.widgets_values, ["finalize", D1.id, 0.3]);
 });

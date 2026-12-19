@@ -38,9 +38,10 @@ class DraftTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=os.environ.get("LUNA_TEST_TEMP"))
         self.addCleanup(self.temp.cleanup)
-        patcher = patch.object(luna_drafts, "_output_dir", lambda: self.temp.name)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for name, value in (("_output_dir", lambda: self.temp.name), ("_made_here", set()), ("_failed", 0)):
+            patcher = patch.object(luna_drafts, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self.folder = Path(self.temp.name) / luna_drafts.FOLDER
 
     def save(self, tree=None, at=None, **info):
@@ -94,6 +95,23 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(len(ids[:1:-1]), luna_drafts.KEEP)
         self.assertTrue(mine.exists())
         self.assertFalse((self.folder / f"{ids[0]}.safetensors").exists())
+
+    def test_the_newest_draft_is_the_last_one_saved_even_when_the_clock_went_back(self):
+        for i in range(luna_drafts.KEEP):
+            self.save(at=1_766_200_000.0 + i)
+        late = self.save(at=1_766_200_000.0 - 7200, seed=5)
+        self.assertEqual(luna_drafts.resolve("newest"), late)
+        self.assertEqual(len(luna_drafts.list_drafts()), luna_drafts.KEEP)
+
+    def test_lost_counts_failed_saves_and_drafts_of_this_session_that_are_gone(self):
+        start = luna_drafts.lost()
+        uid = self.save()
+        self.assertEqual(luna_drafts.lost(), start)
+        (self.folder / f"{uid}.safetensors").unlink()
+        self.assertEqual(luna_drafts.lost(), start + 1)
+        with patch("safetensors.torch.save_file", side_effect=OSError("no space left")), self.assertRaises(OSError):
+            self.save()
+        self.assertEqual(luna_drafts.lost(), start + 2)
 
     def test_the_list_says_what_each_draft_is(self):
         uid = self.save()

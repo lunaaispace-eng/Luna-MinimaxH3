@@ -275,7 +275,8 @@ Luna-H3-Render lets you see a take before you pay for its second pass. It is opt
 - From the draft: the prompt, the pictures, the seed, the size, the length, the sound. The canvas may have changed since.
 - From the canvas: the model, pass 2's LoRA, sampler, shifts and number of steps (`total_steps` minus `transition`), the
   upscaler, the VAE.
-- The text encoder, the pictures and an LLM node are not run again.
+- The text encoder and the pictures are not run again; nor is an LLM node, when the save node takes its text from
+  Luna-H3-Render.
 
 **`finalize_strength`**: how much Finalize may change the draft, as denoise on a KSampler.
 - 0.3 stays close to the draft; 0.5 is where pass 2 starts in the DMAD recipes: more new detail, and faces and small

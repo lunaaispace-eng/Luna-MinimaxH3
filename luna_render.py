@@ -23,7 +23,7 @@ Full render: both passes, as without this node.
 
 Draft: pass 1 alone, run to its end. It gives a small video with its finished sound, in the save node you already have, in about the time pass 1 takes. The draft is saved with its prompt, pictures, seed, size and length, and stays after ComfyUI restarts. The newest 20 are kept; saving one more deletes the oldest. A 4K upscale (Luna-RelayVSR) is left out of a draft, even when its switch is on.
 
-Finalize: pass 2 alone, on the draft named under the buttons: the newest, or the one you pick from the list. Prompt, pictures, seed, size, length and sound come from the draft, whatever the canvas says now. The model, pass 2's LoRA, sampler, steps and shifts, the upscaler and the VAE come from the canvas. The text encoder, the pictures and an LLM node are not run again.
+Finalize: pass 2 alone, on the draft named under the buttons: the newest, or the one you pick from the list. Prompt, pictures, seed, size, length and sound come from the draft, whatever the canvas says now. The model, pass 2's LoRA, sampler, steps and shifts, the upscaler and the VAE come from the canvas. The text encoder and the pictures are not run again, nor is an LLM node when the save node takes its prompt_text from here.
 
 finalize_strength is how much Finalize may change the draft, as denoise on a KSampler. 0.3 stays close to the draft. 0.5 is where pass 2 starts in the DMAD recipes: more new detail, and faces and small movements may move away from the draft.
 
@@ -80,7 +80,10 @@ class LunaH3Render(io.ComfyNode):
 
     @classmethod
     def fingerprint_inputs(cls, mode="full", draft=luna_drafts.NEWEST, **_kwargs):
-        """`newest` is another draft after each Draft, so ComfyUI must not hand out the last final again."""
+        """`newest` is another draft after each Draft, so ComfyUI must not hand out the last final again; nor the last
+        draft when its file was never saved or is gone."""
+        if mode == "draft":
+            return f"lost {luna_drafts.lost()}"
         if mode != "finalize":
             return ""
         try:

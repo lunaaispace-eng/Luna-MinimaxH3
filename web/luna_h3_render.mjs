@@ -42,20 +42,31 @@ export function draftLine(value, drafts, now = new Date()) {
     return `${NEWEST} · ${about(drafts[0], !today)}`;
 }
 
-/** What a click on a button does, and what to say when it does nothing. `chained`: the sampler's low_res_head is wired. */
-export function press(mode, { wired, chained, drafts, value }) {
+/**
+ * What a click on a button does, and what to say when it does nothing. `off`: the node is muted or bypassed. `chained`:
+ * the sampler's low_res_head is wired. `unsaved`: the last draft could not be saved, so the newest is not the one just seen.
+ */
+export function press(mode, { wired, chained, off, unsaved, drafts, value }) {
     const times = mode === "finalize" ? "once" : "queue";
     const no = (note) => ({ run: false, times, note });
     if (mode !== "full") {
+        if (off) return no("This node is switched off.");
         if (!wired) return no("Connect render to Luna-H3-Sampler.");
         if (chained) return no("For one clip only. Press Full render.");
     }
     if (mode === "finalize") {
+        if (unsaved && value === NEWEST) return no("Last draft not saved. Pick one.");
         if (value === NEWEST ? !drafts.length : !drafts.some((d) => d.id === value)) {
             return no(value === NEWEST ? "No draft yet. Press Draft first." : "That draft is gone. Pick another.");
         }
     }
     return { run: true, times, note: "" };
+}
+
+/** What the sampler's text says about the draft it just made: true not saved, false saved, null no draft. */
+export function notSaved(text) {
+    if (!String(text ?? "").startsWith("DRAFT ")) return null;
+    return String(text).startsWith("DRAFT not saved");
 }
 
 const feeds = (node) => Object.values(node.inputs ?? {}).filter((v) => Array.isArray(v) && v.length === 2).map((v) => String(v[0]));
@@ -75,28 +86,52 @@ function after(output, start) {
     return found;
 }
 
+/** The run ComfyUI is about to send: its output nodes, and the samplers of each mode a Luna-H3-Render feeds. */
+function read(output, isOutput) {
+    const nodes = Object.entries(output ?? {});
+    const choice = (n) => (n.class_type === SAMPLER && Array.isArray(n.inputs?.render) ? output[n.inputs.render[0]] : null);
+    const samplers = (mode) => nodes.filter(([, n]) => choice(n)?.class_type === RENDER && choice(n).inputs?.mode === mode)
+        .map(([id]) => id);
+    const draft = samplers("draft");
+    const fed = after(output, draft);
+    return {
+        nodes, draft, final: samplers("finalize"), full: samplers("full"), drawn: fed,
+        outputs: nodes.filter(([, n]) => isOutput(n.class_type)).map(([id]) => id),
+        big: after(output, nodes.filter(([id, n]) => fed.has(id) && UPSCALERS.includes(n.class_type)).map(([id]) => id)),
+    };
+}
+
 /**
  * The output nodes to run, or null to run them all. ComfyUI runs every output node and all it needs, and Purge VRAM and
  * ShowText are such nodes: without this, Finalize would run the text encoder and the pictures for nothing.
- * Finalize: what the finalized sampler feeds. Draft: all but the upscale of what it feeds.
+ * With a Finalize: what the samplers of the Luna-H3-Render nodes feed. With a Draft: all but the upscale of it.
  */
 export function targets(output, isOutput) {
-    const nodes = Object.entries(output ?? {});
-    const samplers = (mode) => nodes.filter(([, n]) => n.class_type === SAMPLER && Array.isArray(n.inputs?.render)
-        && output[n.inputs.render[0]]?.class_type === RENDER && output[n.inputs.render[0]].inputs?.mode === mode).map(([id]) => id);
-    const outputs = nodes.filter(([, n]) => isOutput(n.class_type)).map(([id]) => id);
-    const final = samplers("finalize");
-    if (final.length) {
-        const fed = after(output, final);
-        const list = outputs.filter((id) => fed.has(id));
-        return list.length && list.length < outputs.length ? list : null;
+    const { draft, final, full, outputs, big } = read(output, isOutput);
+    const fed = final.length ? after(output, [...final, ...draft, ...full]) : null;
+    const list = outputs.filter((id) => !big.has(id) && (!fed || fed.has(id)));
+    return list.length < outputs.length ? list : null;
+}
+
+/** Why this run must not start: it would do something else than the lit button says, or nothing. "" when it may. */
+export function refusal(output, isOutput) {
+    const { nodes, draft, final, outputs, drawn, big } = read(output, isOutput);
+    const lit = nodes.filter(([, n]) => n.class_type === RENDER && ["draft", "finalize"].includes(n.inputs?.mode));
+    for (const [id] of lit) {
+        if (!nodes.some(([, n]) => n.class_type === SAMPLER && String(n.inputs?.render?.[0]) === id)) {
+            return "Draft or Finalize is lit, but the node is not connected. Connect render to Luna-H3-Sampler, or press Full render.";
+        }
     }
-    const draft = samplers("draft");
-    if (!draft.length) return null;
-    const fed = after(output, draft);
-    const big = after(output, nodes.filter(([id, n]) => fed.has(id) && UPSCALERS.includes(n.class_type)).map(([id]) => id));
-    const list = outputs.filter((id) => !big.has(id));
-    return list.length && list.length < outputs.length ? list : null;
+    const asked = [...draft, ...final];
+    if (asked.some((id) => Array.isArray(output[id].inputs.low_res_head))) {
+        return "Draft and Finalize are for one clip. With a chain of clips press Full render.";
+    }
+    const saved = (id) => after(output, [id]);
+    if (draft.some((id) => !outputs.some((o) => saved(id).has(o) && drawn.has(o) && !big.has(o)))
+        || final.some((id) => !outputs.some((o) => saved(id).has(o)))) {
+        return "No save node is connected, or it is switched off: this run would make nothing you can see. A draft is not given to the 4K upscale.";
+    }
+    return "";
 }
 
 /**
@@ -109,7 +144,9 @@ export function stampDraft(prompt, drafts) {
     for (const [id, node] of Object.entries(prompt?.output ?? {})) {
         if (node.class_type !== RENDER || node.inputs?.mode !== "finalize" || node.inputs.draft !== NEWEST) continue;
         node.inputs.draft = newest;
-        const saved = prompt.workflow?.nodes?.find((n) => String(n.id) === id);
+        const own = id.split(":").at(-1);       // "9:300" is node 300 inside the subgraph that is node 9
+        const saved = [prompt.workflow?.nodes, ...(prompt.workflow?.definitions?.subgraphs ?? []).map((g) => g.nodes)]
+            .flatMap((list) => list ?? []).find((n) => n.type === RENDER && String(n.id) === own);
         if (Array.isArray(saved?.widgets_values)) {
             saved.widgets_values = saved.widgets_values.map((v) => (v === NEWEST ? newest : v));
         }

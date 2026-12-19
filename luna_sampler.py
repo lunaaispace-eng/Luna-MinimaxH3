@@ -65,6 +65,7 @@ KEEP_SHAPE_CALL = False
 MEMORY_SAVING_CALL = False
 # What only pass 1 needs, or what Finalize takes from the draft: asked for when the run uses it.
 FROM_THE_DRAFT = ("positive", "negative", "latent_image", "positive_low", "negative_low", "low_res_head")
+ONE_CLIP = "Luna-H3-Sampler: Draft and Finalize are for one clip. With a chain of clips press Full render."
 RenderType = io.Custom("LUNA_H3_RENDER")
 
 
@@ -472,7 +473,10 @@ class LunaH3Sampler(io.ComfyNode):
     @classmethod
     def check_lazy_status(cls, **kwargs):
         # Unconnected optional inputs are absent. None means connected but not evaluated yet.
-        if (kwargs.get("render") or {}).get("mode") == "finalize":
+        mode = (kwargs.get("render") or {}).get("mode", "full")
+        if mode != "full" and "low_res_head" in kwargs:     # wired: a chain, also on a clip that gets no head
+            raise ValueError(ONE_CLIP)
+        if mode == "finalize":
             return []
         return [name for name in FROM_THE_DRAFT if name in kwargs and kwargs[name] is None]
 
@@ -561,7 +565,7 @@ class LunaH3Sampler(io.ComfyNode):
         mode = (render or {}).get("mode", "full")
         if mode == "draft":
             if low_res_head is not None:
-                raise ValueError("Luna-H3-Sampler: Draft and Finalize are for one clip. With a chain of clips press Full render.")
+                raise ValueError(ONE_CLIP)
             source = {"positive": positive, "negative": negative, "latent_image": latent_image}
             luna_drafts.pack(source)    # says now, not after the render, what a draft cannot hold
             low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)

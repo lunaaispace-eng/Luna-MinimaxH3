@@ -7,7 +7,6 @@ so the list is read without loading a draft. The newest KEEP stay; saving one mo
 
 from __future__ import annotations
 
-import glob
 import json
 import logging
 import os
@@ -24,6 +23,8 @@ NEWEST = "newest"
 _NAME = re.compile(r"\d{8}-\d{6}-s\d+")
 _ZEROS_FROM = 1024      # an empty 2 MP latent is 56 MB of zeros: from this many values on, only its size is kept
 _ROUTE_READY = False
+_made_here = set()      # the drafts this ComfyUI saved since it started, and how often it could not
+_failed = 0
 
 
 def _output_dir():
@@ -99,13 +100,36 @@ def unpack(skeleton, tensors):
 
 def save_draft(packed, info):
     """Save what `pack` gave. Returns the draft's name. Written beside and moved into place: never half a draft."""
+    global _failed
+    try:
+        draft_id = _write(packed, info)
+    except BaseException:
+        _failed += 1
+        raise
+    _made_here.add(draft_id)
+    for old in _names()[KEEP:]:
+        try:
+            os.remove(_path(old))
+        except OSError as error:
+            logging.warning("[Luna-H3-Render] the old draft %s could not be deleted: %s", old, error)
+    return draft_id
+
+
+def _stamp(made):
+    return time.strftime("%Y%m%d-%H%M%S", time.localtime(made))
+
+
+def _write(packed, info):
     import safetensors.torch
     skeleton, tensors = packed
     os.makedirs(_folder(), exist_ok=True)
-    made = int(_now())
-    while glob.glob(os.path.join(glob.escape(_folder()), time.strftime("%Y%m%d-%H%M%S", time.localtime(made)) + "-s*")):
-        made += 1
-    draft_id = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(made))}-s{int(info['seed'])}"
+    # Always later than the newest name there: two in one second, or a clock that went back, must not put it behind others.
+    made, last = int(_now()), "".join(_names()[:1])[:15]
+    if _stamp(made) <= last:
+        made = max(made, int(time.mktime(time.strptime(last, "%Y%m%d-%H%M%S"))))
+        while _stamp(made) <= last:
+            made += 1
+    draft_id = f"{_stamp(made)}-s{int(info['seed'])}"
     part = os.path.join(_folder(), f"{draft_id}.part")
     header = {"info": json.dumps({**info, "id": draft_id, "made": made}), "tree": json.dumps(skeleton)}
     try:
@@ -115,12 +139,13 @@ def save_draft(packed, info):
         if os.path.exists(part):
             os.remove(part)
         raise
-    for old in _names()[KEEP:]:
-        try:
-            os.remove(_path(old))
-        except OSError as error:
-            logging.warning("[Luna-H3-Render] the old draft %s could not be deleted: %s", old, error)
     return draft_id
+
+
+def lost():
+    """How many drafts of this session are not on disk: the save failed, or the file went. ComfyUI gives the last result
+    again when nothing changed, so a Draft pressed again after one was lost has to count as a change."""
+    return _failed + sum(not os.path.isfile(_path(name)) for name in _made_here)
 
 
 def _header(draft_id):
