@@ -1241,11 +1241,11 @@ function refreshFold(node) {
     const fold = node._lunaFold;
     if (!fold) return;
     const { base, recipe } = foldBase(node, node._lunaDefaults);
+    const changed = changedFields(node, base);
+    fold.tooltip = changed.length ? `Changed: ${changed.join(", ")}` : "Shows the settings a recipe or the defaults already set.";
     const label = foldLabel(node, base, recipe);
     if (fold.label === label) return;
     fold.label = label;
-    const changed = changedFields(node, base);
-    fold.tooltip = changed.length ? `Changed: ${changed.join(", ")}` : "Shows the settings a recipe or the defaults already set.";
     node.setDirtyCanvas?.(true, true);
 }
 

@@ -168,6 +168,19 @@ test("the ⚙ sits one slot left of the chevron", () => {
     }
 });
 
+test("the advanced button's hover text follows the values even when its label does not change", () => {
+    const src = readFileSync(join(root, "web", "luna_sampler.js"), "utf8").replace(/^import .*$/gm, "");
+    const make = new Function("app", "LUNA", "foldLabel", "changedFields", `${src}\nreturn { refreshFold };`);
+    let changed = ["rho"];
+    const { refreshFold } = make({ registerExtension() {} }, {}, () => "▸ advanced · 1 changed", () => changed);
+    const node = { _lunaFold: {}, _lunaDefaults: {}, properties: {} };
+    refreshFold(node);
+    assert.equal(node._lunaFold.tooltip, "Changed: rho");
+    changed = ["w_min"];
+    refreshFold(node);
+    assert.equal(node._lunaFold.tooltip, "Changed: w_min");
+});
+
 test("an empty or mistyped panel field is null, not 0", () => {
     const { num } = samplerFunctions();
     for (const bad of ["", "  ", null, undefined, "abc"]) assert.equal(num(bad), null, String(bad));

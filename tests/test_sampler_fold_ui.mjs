@@ -67,6 +67,16 @@ test("a field with a wire is never folded", () => {
     assert.deepEqual(changedFields(node, BASE), []); // it is in sight, so the button does not count it
 });
 
+test("a folded field leaves its row, so its unseen socket catches no wire", () => {
+    const node = makeNode({ open: true });
+    syncFold(node);
+    node.widgets.forEach((x, i) => { x.y = 300 + i * ROW; });       // LiteGraph, for the fields in sight only
+    node.properties[OPEN] = false;
+    syncFold(node);
+    for (const name of ADVANCED) assert.ok(w(node, name).y < -1000, name);
+    for (const name of BASIC) assert.ok(w(node, name).y >= 300, name);
+});
+
 test("a folded node (the chevron) keeps everything folded and remembers the change", () => {
     const node = makeNode({ open: true });
     for (const x of node.widgets) { x._lunaWasHidden = false; x.hidden = true; }   // luna_collapse.mjs

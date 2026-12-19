@@ -10,6 +10,7 @@ export const ADVANCED = ["shift_low", "audio_shift_low", "cfg_low", "scheduler_l
     "upscaler_sharpness", "keep_shape", "audio_from_pass_1", "memory_saving"];
 export const OPEN = "luna_advanced_open";
 export const FIT = "luna_fitted";
+const OFF_NODE = -100000;
 
 const field = (node, name) => node.widgets?.find((w) => w.name === name);
 const wired = (node, name) => (node.inputs ?? []).some((i) => (i.widget?.name ?? i.name) === name && i.link != null);
@@ -47,6 +48,9 @@ export function syncFold(node, { resize = true } = {}) {
         const want = !open && !wired(node, name);
         if (want === (w._lunaFold === true)) continue;
         w._lunaFold = want;
+        // LiteGraph keeps a hidden field's last row and still finds its socket there, under the field now in sight: a wire
+        // dropped on one went to the other. It gives the field its row back when it shows again.
+        if (want) w.y = OFF_NODE;
         // Folded by luna_collapse.mjs: it gives back what it remembered, so change that and leave the field folded.
         if (w._lunaWasHidden !== undefined) w._lunaWasHidden = want;
         else w.hidden = want;
