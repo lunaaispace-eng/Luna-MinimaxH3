@@ -44,7 +44,7 @@ audio_from_pass_1 keeps that finished pass 1 sound instead: pass 2 gets it clean
 
 positive_low and negative_low are optional: conditioning built at pass 1's size, used by pass 1 only.
 
-memory_saving (on) lets both passes use less GPU memory with the same math: each H3 block runs its feed-forward in slices, feeds sol-attn slice by slice and frees its attention input early; only if the GPU actually runs out of memory, sol-attn takes the heads in groups and dense steps run their queries in slices, for the rest of the run. The KJNodes memory nodes are not needed with it; sol-attn (BlockSparseAttention) is still needed for high resolution and length. The readout shows each stage's peak GPU memory.
+memory_saving (on) lets both passes use less GPU memory with the same math: each H3 block feeds sol-attn slice by slice and frees its attention input early, and everything else runs full size, so it costs no speed; only if the GPU actually runs out of memory, sol-attn takes the heads in groups and the dense steps, the feed-forward and the projection run in slices, for the rest of the run. The KJNodes memory nodes are not needed with it; sol-attn (BlockSparseAttention) is still needed for high resolution and length. The readout shows each stage's peak GPU memory.
 
 latent is the full-grid result. Connect it to a save node, or to the next scene as latent_image. low_res_latent is the low-grid video with that same finished audio. Connect it to the next scene's low_res_head.
 """
@@ -404,7 +404,7 @@ class LunaH3Sampler(io.ComfyNode):
                     "memory_saving",
                     default=True,
                     optional=True,
-                    tooltip="On: pass 1 and pass 2 use less GPU memory with the same math (feed-forward in slices, sol-attn fed slice by slice), so longer and larger videos fit; KJNodes memory nodes are not needed. Keep sol-attn on the model. Off: the blocks run as ComfyUI runs them.",
+                    tooltip="On: pass 1 and pass 2 use less GPU memory with the same math (sol-attn fed slice by slice, the attention input freed early; small slices only when the GPU runs out of memory), so longer and larger videos fit; KJNodes memory nodes are not needed. Keep sol-attn on the model. Off: the blocks run as ComfyUI runs them.",
                 ),
             ],
             outputs=[
