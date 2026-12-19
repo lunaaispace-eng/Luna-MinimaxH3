@@ -106,6 +106,47 @@ test("each pass's recipe is checked against its own scheduler", () => {
     assert.deepEqual(notes, ["pass 2 b recipe: scheduler linear_quadratic, set simple"]);
 });
 
+// The user's Main on 2026-12-19: "DMAD Quality" runs 12 / 8 on purpose, where the LoRAs' own entry says 6 / 4.
+const DMAD_8 = "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors";
+const DMAD_4 = "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors";
+const OWN = { total_steps: 6, transition: 4, strength: 1, shift: 12, audio_shift: 2, scheduler: "simple", cfg: 1 };
+const LORA_RECIPES = { [`MiniMaxH3/${DMAD_8}`]: OWN, [`MiniMaxH3/${DMAD_4}`]: OWN };
+const arm = (lora) => ({ lora, strength: 1, sampler: "lcm", scheduler: "simple", shift: 12, audio_shift: 2, cfg: 1 });
+const PICKED = { name: "DMAD Quality · 2 MP", low: arm(DMAD_8), high: arm(DMAD_4), total_steps: 12, transition: 8 };
+
+function dmadNode(values = {}) {
+    const all = { total_steps: 12, transition: 8, lora_low: `MiniMaxH3/${DMAD_8}`, lora_high: `MiniMaxH3/${DMAD_4}` };
+    for (const side of ["low", "high"]) {
+        Object.assign(all, { [`strength_${side}`]: 1, [`shift_${side}`]: 12, [`audio_shift_${side}`]: 2,
+            [`scheduler_${side}`]: "simple", [`cfg_${side}`]: 1 });
+    }
+    return { widgets: Object.entries({ ...all, ...values }).map(([name, value]) => ({ name, value })) };
+}
+
+test("a value the picked recipe asks for is no warning", () => {
+    const { recipeNotes } = samplerFunctions();
+    assert.equal(recipeNotes(dmadNode(), LORA_RECIPES).length, 4);         // no recipe picked: the LoRAs' own entries speak
+    assert.deepEqual(recipeNotes(dmadNode(), LORA_RECIPES, PICKED), []);
+});
+
+test("a value neither the picked recipe nor the LoRA asks for still warns", () => {
+    const { recipeNotes } = samplerFunctions();
+    assert.deepEqual(recipeNotes(dmadNode({ cfg_low: 3, total_steps: 10 }), LORA_RECIPES, PICKED), [
+        "pass 1 minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16 recipe: total_steps 6, set 10",
+        "pass 1 minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16 recipe: cfg 1.0, set 3.0",
+        "pass 2 minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16 recipe: total_steps 6, set 10",
+    ]);
+});
+
+test("the picked recipe speaks only for its own LoRAs", () => {
+    const { recipeNotes } = samplerFunctions();
+    const recipes = { ...LORA_RECIPES, "other.safetensors": OWN };
+    assert.deepEqual(recipeNotes(dmadNode({ lora_high: "other.safetensors" }), recipes, PICKED), [
+        "pass 2 other recipe: total_steps 6, set 12",
+        "pass 2 other recipe: transition 4, set 8",
+    ]);
+});
+
 test("the LoRA lists keep their folders: only the closed widget is shortened", () => {
     const src = code("luna_sampler.js");
     assert.ok(!src.includes("getOptionLabel"));

@@ -65,6 +65,14 @@ export function syncFold(node, { resize = true } = {}) {
     node.setDirtyCanvas?.(true, true);
 }
 
+/** The readout got longer or shorter: the node goes with it, unless the user gave it room the text still fits in. */
+export function fitText(node) {
+    const need = node.computeSize()[1];
+    const tight = node._lunaNeed !== undefined && Math.abs(node.size[1] - node._lunaNeed) < 1;
+    if (node.size[1] < need || (tight && node.size[1] !== need)) node.setSize([node.size[0], need]);
+    node._lunaNeed = need;
+}
+
 /**
  * After a saved graph is loaded. One from before the button has the height of every field: it is fitted once. `saved` is
  * the graph's own properties: the node's still hold what a fresh node set, where the graph says nothing.

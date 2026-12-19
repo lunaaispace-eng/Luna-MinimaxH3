@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ADVANCED, BASIC, changedFields, FIT, fitOnce, foldLabel, OPEN, syncFold } from "../web/luna_sampler_fold.mjs";
+import { ADVANCED, BASIC, changedFields, FIT, fitOnce, fitText, foldLabel, OPEN, syncFold } from "../web/luna_sampler_fold.mjs";
 
 const ROW = 24;
 const ORDER = [
@@ -105,6 +105,28 @@ test("rounding is not a change, and a field without a known default is not count
     const node = makeNode({ values: { handover_sigma: 0.923077 } });
     assert.deepEqual(changedFields(node, { ...BASE, handover_sigma: 0.9230769999 }), []);
     assert.deepEqual(changedFields(node, {}), []);
+});
+
+test("the node follows its readout when that gets longer or shorter", () => {
+    let need = 568;
+    const node = { size: [520, 568], computeSize: () => [214, need], setSize(size) { this.size = size; } };
+    fitText(node);
+    assert.deepEqual(node.size, [520, 568]);
+    need = 610;                                 // three warnings more
+    fitText(node);
+    assert.deepEqual(node.size, [520, 610]);
+    need = 568;                                 // put right again
+    fitText(node);
+    assert.deepEqual(node.size, [520, 568]);
+    node.size = [520, 700];                     // the user gave it room: kept, as long as the text fits
+    need = 610;
+    fitText(node);
+    need = 568;
+    fitText(node);
+    assert.deepEqual(node.size, [520, 700]);
+    need = 720;
+    fitText(node);
+    assert.deepEqual(node.size, [520, 720]);
 });
 
 test("a graph from before the button opens folded and is fitted once; later its size is kept", () => {

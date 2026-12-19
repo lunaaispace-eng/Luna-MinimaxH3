@@ -19,7 +19,7 @@
 import { app } from "../../scripts/app.js";
 import { LUNA } from "./luna_theme.mjs";
 import { defaultsOf, trackLoading } from "./luna_h3_image_canvas.mjs";
-import { changedFields, FIT, fitOnce, foldLabel, OPEN, syncFold } from "./luna_sampler_fold.mjs";
+import { changedFields, FIT, fitOnce, fitText, foldLabel, OPEN, syncFold } from "./luna_sampler_fold.mjs";
 
 const WATCH = new Set([
     "lora_low", "lora_high",
@@ -150,7 +150,9 @@ function ensureRecipes() {
     return recipesPromise;
 }
 
-function recipeNotes(node, recipes) {
+// `picked`: the recipe last applied from the ⚙ menu. A value it asks for, with its own LoRA in that pass, is no warning,
+// even where the LoRA's own entry says otherwise (DMAD Quality runs 12 / 8 on purpose; the entry says 6 / 4).
+function recipeNotes(node, recipes, picked = null) {
     if (!recipes) return [];
     const notes = [];
     const total = Number(widgetValue(node, "total_steps"));
@@ -178,10 +180,15 @@ function recipeNotes(node, recipes) {
             scheduler: widgetValue(node, `scheduler_${side}`),
             cfg: widgetValue(node, `cfg_${side}`),
         };
+        const arm = picked?.[side];
+        const chosen = arm && fileName(arm.lora) === fileName(lora)
+            ? { ...arm, total_steps: picked.total_steps, transition: picked.transition }
+            : {};
         for (const field of COMPARE_FIELDS) {
             const wanted = recipe[field];
             if (wanted === null || wanted === undefined) continue;
             if (!differs(actual[field], wanted)) continue;
+            if (chosen[field] !== null && chosen[field] !== undefined && same(actual[field], chosen[field])) continue;
             notes.push(
                 `pass ${index} ${shortName(lora)} recipe: ${field} ${showValue(field, wanted)}, set ${showValue(field, actual[field])}`,
             );
@@ -251,7 +258,9 @@ function readoutLines(ctx, node, width) {
     ctx.font = "12px sans-serif";
     for (const text of wrap(ctx, scheduleLine(node), width)) out.push({ text, font: "12px sans-serif", color: LUNA.text });
     ctx.font = "11px sans-serif";
-    for (const note of recipeNotes(node, recipesCache).slice(0, 8)) {
+    // Until the menu's recipes are here, what the picked one asks for is not known: no warning yet.
+    const waiting = node.properties?.lunaRecipe && !menuCache;
+    for (const note of (waiting ? [] : recipeNotes(node, recipesCache, pickedRecipe(node))).slice(0, 8)) {
         const color = note.includes("no recipe") ? LUNA.muted : LUNA.danger;
         for (const text of wrap(ctx, note, width)) out.push({ text, font: "11px sans-serif", color });
     }
@@ -285,6 +294,7 @@ function drawReadout(ctx, node, y) {
             ctx.fillStyle = line.color;
             ctx.fillText(line.text, x + PAD, y + 18 + index * LINE);
         });
+        return lines.length;
     } finally {
         ctx.restore();
     }
@@ -481,13 +491,17 @@ function allRecipes() {
     return [...(menuCache?.shipped || []), ...(menuCache?.user || [])];
 }
 
+// The recipe last applied from the menu, whether or not the widgets still match it.
+function pickedRecipe(node) {
+    const name = node.properties?.lunaRecipe;
+    return name ? allRecipes().find((item) => item.name === name) ?? null : null;
+}
+
 // The readout's and the badge's name: the recipe last applied while the widgets still match it.
 function recipeLabel(node) {
-    const name = node.properties?.lunaRecipe;
-    if (!name || !menuCache) return null;
-    const recipe = allRecipes().find((item) => item.name === name);
+    const recipe = pickedRecipe(node);
     if (!recipe) return null;
-    return matchesRecipe(node, recipe) ? name : `custom (changed from ${name})`;
+    return matchesRecipe(node, recipe) ? recipe.name : `custom (changed from ${recipe.name})`;
 }
 
 // Writes the widgets and the two sampler names. Returns notes for what could not be set.
@@ -1229,11 +1243,10 @@ function wrapGear(nodeType) {
 
 // What the folded fields are measured against: the applied recipe's values over the node's defaults.
 function foldBase(node, defaults) {
-    const name = node.properties?.lunaRecipe;
-    const recipe = name ? allRecipes().find((item) => item.name === name) : null;
+    const recipe = pickedRecipe(node);
     if (!recipe) return { base: defaults, recipe: null };
     const set = Object.entries(recipeToFlat(recipe)).filter(([, value]) => value !== null && value !== undefined);
-    return { base: { ...defaults, ...Object.fromEntries(set) }, recipe: name };
+    return { base: { ...defaults, ...Object.fromEntries(set) }, recipe: recipe.name };
 }
 
 // The button's text follows the values, whoever changed them: a field, the ⚙ menu, a loaded graph.
@@ -1305,7 +1318,11 @@ app.registerExtension({
                     return [0, 22 + count * LINE];
                 },
                 draw(ctx, _node, _width, widgetY) {
-                    guard("draw", () => drawReadout(ctx, node, widgetY), undefined);
+                    const lines = guard("draw", () => drawReadout(ctx, node, widgetY), undefined);
+                    if (lines !== undefined && lines !== node._lunaLines) {
+                        node._lunaLines = lines;
+                        guard("fit text", () => fitText(node), undefined);
+                    }
                     guard("fold label", () => refreshFold(node), undefined);
                 },
             });

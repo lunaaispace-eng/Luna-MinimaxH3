@@ -332,6 +332,8 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty in one 
 - **Save as recipe**: after a clip you judged, save what the node runs now, with what it was tested on and your verdict.
   Saved recipes live in ComfyUI's `user\default\luna_sampler_recipes.json`, so a pack update never touches them.
 - The readout names the recipe while the widgets still match it.
+- Red lines in the readout: a value is not what that LoRA's own entry (`luna_recipes.json`) says. A value the applied recipe
+  asks for is never red: DMAD Quality runs 12 / 8 on purpose, where the LoRAs' entry says 6 / 4.
 
 **`high_res_model`** (optional)
 - Not connected: pass 2 uses `model`.
