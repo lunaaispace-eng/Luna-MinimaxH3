@@ -219,10 +219,23 @@ def _ordinary(graph, remember_id):
     return graph
 
 
-def take_rows(plan, graph, uid, *, as_wired=False):
+# What a draft does not read: the lift, pass 2, and how much GPU memory a run takes. The head wire is off in a draft.
+# A sampler field that is not here counts, so a new one is never forgotten silently.
+NOT_IN_A_DRAFT = frozenset((
+    "vae", "lora_high", "strength_high", "shift_high", "audio_shift_high", "sampler_high", "cfg_high", "scheduler_high",
+    "total_steps", "highres_denoise", "upscaler_model", "upscaler_sharpness", "rho", "w_min", "w_max", "low_res_head",
+    "sigmas_low", "sigmas_high", "high_res_model", "handover_sigma", "audio_from_pass_1", "memory_saving"))
+
+
+def draft_rows(plan, graph, uid):
+    """The rows as a draft sees them: `render_revision` covers what reaches pass 1, `media_revision` the scene's files."""
+    return take_rows(plan, graph, uid, pass_1=True)
+
+
+def take_rows(plan, graph, uid, *, as_wired=False, pass_1=False):
     """Fingerprint just the render route plus each row's own library assignments."""
     if not plan.get("scene_routing") or as_wired:
-        return _wired_rows(plan, graph, uid, range(len(plan["scenes"])))
+        return _wired_rows(plan, graph, uid, range(len(plan["scenes"])), pass_1)
     if __package__:
         from .shotlist_conditioning import bind_scene
     else:
@@ -235,12 +248,12 @@ def take_rows(plan, graph, uid, *, as_wired=False):
     rows = [None] * len(plan["scenes"])
     for indices in groups.values():
         routed = bind_scene(graph, uid, plan["scenes"][indices[0]]["chain"])
-        for i, row in zip(indices, _wired_rows(plan, routed, uid, indices)):
+        for i, row in zip(indices, _wired_rows(plan, routed, uid, indices, pass_1)):
             rows[i] = row
     return rows
 
 
-def _wired_rows(plan, graph, uid, indices):
+def _wired_rows(plan, graph, uid, indices, pass_1=False):
     uid = str(uid)
     if __package__:
         from .film_ports import render_graph
@@ -280,6 +293,8 @@ def _wired_rows(plan, graph, uid, indices):
                 inputs[field] = _media_file(inputs[field])
         elif kind == "Luna-H3-ChainContinue":
             first_look = first_look or bool(inputs.get("keep_look_of_clip_1"))
+        elif kind == SAMPLER and pass_1:
+            inputs = {name: value for name, value in inputs.items() if name not in NOT_IN_A_DRAFT}
         if kind in _NEUTRAL_INPUTS and _NEUTRAL_INPUTS[kind][0] not in inputs:
             neutral_kinds.add(kind)
         return kind, inputs
@@ -313,6 +328,8 @@ def _wired_rows(plan, graph, uid, indices):
 
     def render_path(explicit, other_head=False):
         seen.clear()
+        if pass_1:
+            return upstream(remember.get("latent"), explicit, other_head)
         path = {k: upstream(v, explicit, other_head) for k, v in remember.items() if k in ("latent", "low_res_latent")}
         picture = joined.get("images")
         if not _standard_picture(graph, picture, remember_id, seen):
@@ -338,7 +355,7 @@ def _wired_rows(plan, graph, uid, indices):
                 uses_card_text = True
     # At most three legacy encodings. Decode media and inspect node schemas only once.
     kinds = sorted(neutral_kinds)
-    encodings = [explicit for size in range(len(kinds) + 1) for explicit in combinations(kinds, size)]
+    encodings = [] if pass_1 else [explicit for size in range(len(kinds) + 1) for explicit in combinations(kinds, size)]
     equivalents = [render_path(explicit) for explicit in encodings[1:]]
     # ChainContinue has no ending to give a fresh row, so there the head wire makes no difference.
     other_heads = [render_path(explicit, True) for explicit in encodings]
@@ -370,6 +387,9 @@ def _wired_rows(plan, graph, uid, indices):
             return values
 
         canonical = timed_assets(False, scene_timing=True)
+        if pass_1:
+            rows.append({**row, "render_revision": _digest(render), "media_revision": _digest(canonical)})
+            continue
         row["render_revision"] = _digest([render, canonical])
         paths = [render, *equivalents, *([] if row["overlap"] else other_heads)]
         revisions = dict.fromkeys(_digest([path, data]) for path in paths

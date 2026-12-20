@@ -623,6 +623,12 @@ class RenderTests(unittest.TestCase):
         found = [(item["sampler"], item["lora"]) for item in reversed(luna_drafts.list_drafts())]
         self.assertEqual(found, [("lcm", ""), ("euler", "H3/pika.safetensors"), ("euler", "")])
 
+    def test_a_draft_holds_pass_1s_settings(self):
+        self.run_node("draft", sampler_low=sampler("lcm"), strength_low=0.0, shift_low=9.0)
+        self.assertEqual(luna_drafts.list_drafts()[0]["pass_1"],
+                         {"lora": "none", "strength": 0.0, "shift": 9.0, "audio_shift": 3.0, "sampler": "lcm", "cfg": 1.0,
+                          "scheduler": "simple", "steps": 2, "lowres_scale": 0.5})
+
     def test_a_draft_and_its_final_are_one_run_at_the_same_steps(self):
         """Over the disk, through the node: what two_pass_sample gives with a finished pass 1 and the same pass 2."""
         self.run_node("draft", noise_seed=7)

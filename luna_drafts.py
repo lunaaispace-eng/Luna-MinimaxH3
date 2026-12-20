@@ -98,11 +98,13 @@ def unpack(skeleton, tensors):
     return comfy.nested_tensor.NestedTensor(items) if kind == "nested" else tuple(items)
 
 
-def save_draft(packed, info):
-    """Save what `pack` gave. Returns the draft's name. Written beside and moved into place: never half a draft."""
+def save_draft(packed, info, scene=None):
+    """Save what `pack` gave. Returns the draft's name. Written beside and moved into place: never half a draft.
+
+    `scene`: the scene of a ShotList film it is made for (shotlist_drafts.py). The list names its film and scene."""
     global _failed
     try:
-        draft_id = _write(packed, info)
+        draft_id = _write(packed, info, scene)
     except BaseException:
         _failed += 1
         raise
@@ -119,7 +121,7 @@ def _stamp(made):
     return time.strftime("%Y%m%d-%H%M%S", time.localtime(made))
 
 
-def _write(packed, info):
+def _write(packed, info, scene):
     import safetensors.torch
     skeleton, tensors = packed
     os.makedirs(_folder(), exist_ok=True)
@@ -131,7 +133,10 @@ def _write(packed, info):
             made += 1
     draft_id = f"{_stamp(made)}-s{int(info['seed'])}"
     part = os.path.join(_folder(), f"{draft_id}.part")
-    header = {"info": json.dumps({**info, "id": draft_id, "made": made}), "tree": json.dumps(skeleton)}
+    info = {**info, "id": draft_id, "made": made}
+    if scene:
+        info.update(film_id=scene["film_id"], scene_id=scene["scene_id"])
+    header = {"info": json.dumps(info), "tree": json.dumps(skeleton), **({"scene": json.dumps(scene)} if scene else {})}
     try:
         safetensors.torch.save_file(tensors, part, metadata=header)
         os.replace(part, _path(draft_id))
@@ -157,6 +162,11 @@ def _header(draft_id):
 def draft_info(draft_id):
     """What the draft is, without loading it."""
     return {**json.loads(_header(draft_id)["info"]), "id": draft_id}
+
+
+def draft_scene(draft_id):
+    """The scene of a ShotList film the draft was made for, or None."""
+    return json.loads(_header(draft_id).get("scene", "null"))
 
 
 def load_draft(draft_id):

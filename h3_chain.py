@@ -754,6 +754,8 @@ class LunaH3ChainContinue:
             return _with_start(cond, index, _picture(vae, image, video))
 
         if fresh:
+            if row and (chain.get("take") or {}).get("mode") == "draft":    # the draft's file says which scene it is
+                latent = {**latent, "luna_scene": chain["take"]["made_for"]}
             return (latent, None, image, placed(positive, 0), placed(positive_low, 0))
 
         take = chain.get("take") if row else None
@@ -888,7 +890,8 @@ class LunaH3ChainRemember:
             n = _scene_overlap(chain, overlap, who)
             clip = chain["scene"] - 1
             take = chain.get("take")
-            if take:
+            drafting = bool(take) and take["mode"] == "draft"
+            if take and not drafting:
                 root = _take_folder(take)
                 if take["mode"] == "reuse":
                     data = _load(str(root / "whole.latent"))
@@ -900,6 +903,8 @@ class LunaH3ChainRemember:
             frames = chain["frames"]
             if video.shape[2] != video_steps(frames):
                 raise ValueError(f"{LOG} {who}: scene {chain['scene_id']} needs an H3 latent for {frames} frames.")
+            if drafting:        # only a look: the film keeps its takes and their endings
+                return ([], latent)
             low = low_res_latent["samples"] if low_res_latent is not None else None
             if getattr(low, "is_nested", False):
                 low = low.unbind()[0]
@@ -1075,12 +1080,15 @@ def _join_scene(row, images, audio, saved, overlap):
     frames, start, end = row["frames"], row["visible_start"], row["visible_end"]
     if images.shape[0] != frames or not 0 <= start < end <= frames:
         raise ValueError(f"{LOG} {who}: scene {row['scene_id']} needs its {frames} decoded frames before trimming.")
+    take = row.get("take")
+    if take and take["mode"] == "draft":
+        clip_audio = _scene_audio(row, audio)
+        return images[start:end], clip_audio, clip_audio
     ending = Path(saved[-1])
     made = _metadata(str(ending))
     if (made.get("scene_id") != row["scene_id"] or made.get("frames") != str(frames)
             or made.get("render_end") != str(row["master_start_frame"] + frames)):
         raise ValueError(f"{LOG} {who}: saved ending does not match scene {row['scene_id']}.")
-    take = row.get("take")
     if take:
         folder = _take_folder(take)
         if ending.resolve() != (folder / "ending.latent").resolve():

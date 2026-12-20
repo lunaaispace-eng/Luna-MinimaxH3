@@ -49,6 +49,15 @@ class DraftTests(unittest.TestCase):
         with patch.object(luna_drafts, "_now", lambda: at if at is not None else 1_766_200_000.0):
             return luna_drafts.save_draft(packed, {**INFO, **info})
 
+    def test_a_draft_keeps_the_scene_it_was_made_for(self):
+        made_for = {"film_id": "f", "scene_id": "a", "row": {"prompt": "é", "frames": 124}}
+        of_a_film = luna_drafts.save_draft(luna_drafts.pack({"x": torch.ones(2)}), INFO, made_for)
+        alone = luna_drafts.save_draft(luna_drafts.pack({"x": torch.ones(2)}), INFO)
+        self.assertEqual(luna_drafts.draft_scene(of_a_film), made_for)
+        self.assertIsNone(luna_drafts.draft_scene(alone))
+        self.assertEqual([(item.get("film_id"), item.get("scene_id")) for item in luna_drafts.list_drafts()],
+                         [(None, None), ("f", "a")])
+
     def test_a_conditioning_comes_back_bit_for_bit(self):
         cond = [[torch.randn(1, 7, 8), {
             "pooled_output": None, "strength": 0.5, "n": 3, "on": True, "size": (4, 5), "name": "é <Picture 1>",

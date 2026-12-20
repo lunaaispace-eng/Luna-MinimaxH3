@@ -19,13 +19,15 @@ from uuid import uuid4
 from comfy_execution.graph_utils import ExecutionBlocker
 
 try:
+    from . import shotlist_drafts as drafts
     from . import shotlist_takes as takes
-    from .shotlist_revision import take_rows
+    from .shotlist_revision import draft_rows, render_choice, take_rows
     from .shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from .shot_plan import clock, plan_scenes
 except ImportError:  # imported flat by the unit tests
+    import shotlist_drafts as drafts
     import shotlist_takes as takes
-    from shotlist_revision import take_rows
+    from shotlist_revision import draft_rows, render_choice, take_rows
     from shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from shot_plan import clock, plan_scenes
 
@@ -113,7 +115,8 @@ class LunaShotList:
         "frames and absolute audio timing. Legacy scripts leave this output unassigned.",
         "First visible frame inside this render (zero-based). Feeds ImageFromBatch.batch_index for a simple slice.",
         "Number of visible frames from this scene. Feeds ImageFromBatch.length; trim a take only once.",
-        "Wire to the unmanaged scene saver's frame_rate on a simple queue canvas. Reviewed films save their own previews.",
+        "Wire to the unmanaged scene saver's frame_rate on a simple queue canvas. Reviewed films save their own previews, "
+        "so there it is on only for a Draft of Luna-H3-Render.",
         "Wire to the managed film saver's frame_rate for Whole script, From this scene on, Resume and Join only.",
         "True when this scene locks external sound. Wire to the latent and delivery audio switches.",
         "Connect to Luna-H3-Sampler.noise_seed. A saved scene seed is fixed. With a blank seed a rerender gets a new take seed.",
@@ -171,6 +174,13 @@ class LunaShotList:
         if not 1 <= int(scene) <= len(scenes):
             raise RuntimeError(f"[{NODE}] Scene {scene} asked, but the script has {len(scenes)} scene(s).")
         whole = make != THIS_SCENE
+        # What Luna-H3-Render asks for, None when both passes run. Outside a film the sampler alone looks after it.
+        choice = render_choice(workflow_prompt, unique_id) if film_id else None
+        if choice and whole:
+            raise ValueError("Draft and Finalize make one scene. Set make to This scene, or press Full render.")
+        if choice and scenes[int(scene) - 1]["overlap"]:
+            raise ValueError(drafts.continues(int(scene)))
+        drafting = bool(choice) and choice["mode"] == "draft"
         if meta_batch is not None:
             self._check_saver_wiring(workflow_prompt, unique_id, whole)
         if whole:
@@ -236,7 +246,9 @@ class LunaShotList:
                 rows = meta_batch.shotlist_rows
             record = dict(rows[n - 1])
             prefix = meta_batch.shotlist_prefix if whole else []
-            if n <= len(prefix):
+            if drafting:
+                record["take"] = drafts.begin(film_id, draft_rows(plan, workflow_prompt, unique_id), n - 1)
+            elif n <= len(prefix):
                 record["take"] = takes.reuse(film_id, rows, n - 1, prefix)
             else:
                 record["take"] = takes.begin_render(film_id, rows, n - 1, automatic=whole,
@@ -263,7 +275,7 @@ class LunaShotList:
         return {"ui": {"luna_shot": [n], "luna_scene_progress": [progress]},
                 "result": (n, len(scenes), s["frames"], float(s["seconds"]), float(s["start"]),
                            s["prompt"], s["overlap"], info, record, start, end - start,
-                           inactive if whole or film_id else fps, fps if whole else inactive,
+                           inactive if whole or film_id and not drafting else fps, fps if whole else inactive,
                            bool(record and record["sound"] == "external"), seed)}
 
     @classmethod

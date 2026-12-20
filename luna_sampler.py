@@ -180,15 +180,16 @@ def _unused(**fields):
     return ["not used here: " + ", ".join(names)] if names else []
 
 
-def _save_draft(source, draft, seed, prompt_text, arm):
-    """Save the draft and say so. A full disk must not cost the video that was just made. `arm`: pass 1's settings."""
+def _save_draft(source, draft, seed, prompt_text, arm, scene=None):
+    """Save the draft and say so. A full disk must not cost the video that was just made. `arm`: pass 1's settings.
+    `scene`: the scene of a ShotList film it was made for."""
     low, final = (item["samples"].unbind()[0].shape for item in (draft, source["latent_image"]))
     frames = sum(4 if i % 5 else 1 for i in range(final[2]))
     info = {"frames": frames, "width": low[4] * CELL, "height": low[3] * CELL, "final_width": final[4] * CELL,
             "final_height": final[3] * CELL, "seed": seed, "prompt_text": prompt_text, "sampler": arm["sampler"],
-            "lora": arm["lora"] if arm["lora"] != "none" and float(arm["strength"]) else ""}
+            "lora": arm["lora"] if arm["lora"] != "none" and float(arm["strength"]) else "", "pass_1": arm}
     try:
-        return f"DRAFT {luna_drafts.save_draft(luna_drafts.pack({**source, 'draft': draft}), info)} saved"
+        return f"DRAFT {luna_drafts.save_draft(luna_drafts.pack({**source, 'draft': draft}), info, scene)} saved"
     except Exception as error:  # safetensors reports a full disk with its own error class
         logging.warning("[Luna-H3-Sampler] the draft could not be saved: %s", error)
         return f"DRAFT not saved ({error}). The video is whole, but Finalize cannot use it."
@@ -567,6 +568,8 @@ class LunaH3Sampler(io.ComfyNode):
         if mode == "draft":
             if low_res_head is not None:
                 raise ValueError(ONE_CLIP)
+            scene = latent_image.get("luna_scene")
+            latent_image = {key: value for key, value in latent_image.items() if key != "luna_scene"}
             source = {"positive": positive, "negative": negative, "latent_image": latent_image}
             luna_drafts.pack(source)    # says now, not after the render, what a draft cannot hold
             low_model = _arm_model(model, lora_low, strength_low, shift_low, audio_shift_low, loaded)
@@ -576,7 +579,8 @@ class LunaH3Sampler(io.ComfyNode):
             draft = draft_pass(low_model, positive, negative, latent_image, sampler_low, sigmas, int(noise_seed),
                                float(cfg_low), float(lowres_scale), keep_shape=bool(keep_shape), positive_low=positive_low,
                                negative_low=negative_low, memory_log=memory_log)
-            lines = [_save_draft(source, draft, int(noise_seed), render.get("prompt_text", ""), low_arm),
+            made_with = {**low_arm, "steps": len(sigmas) - 1, "lowres_scale": float(lowres_scale)}
+            lines = [_save_draft(source, draft, int(noise_seed), render.get("prompt_text", ""), made_with, scene),
                      f"pass 1: {len(sigmas) - 1} steps" + (", the LoRA's own" if points else "") + " to the end",
                      _arm_line("pass 1", low_arm, sigmas), *warnings,
                      _size_line(latent_image, draft).strip()]

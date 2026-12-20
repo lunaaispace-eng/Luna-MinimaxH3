@@ -116,12 +116,12 @@ def _index(film_id, *, write=False):
         db.close()
 
 
-def _content(row):
+def content(row):
     return {key: value for key, value in row.items() if key not in _RUNTIME}
 
 
 def _revision(row):
-    payload = json.dumps(_content(row), sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    payload = json.dumps(content(row), sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -140,16 +140,27 @@ def _matches_revision(take, row, index):
             and take["revision"] == _revision({**row, "seed": 12345 + index}))
 
 
-def _render_seed(db, scene, row, index, uid):
+def _render_seed(db, scene, row, index, uid, drafted=()):
     if "seed" in row:
         return row["seed"]
     default = 12345 + index
     used = {json.loads(rec["request"])["take"].get("render_seed", default)
-            for rec in db.execute("SELECT request FROM takes WHERE scene=?", (scene,))}
+            for rec in db.execute("SELECT request FROM takes WHERE scene=?", (scene,))} if db else set()
+    used.update(drafted)
     seed = int(uid[-8:], 16) if used else default
     while seed in used:
         seed = (seed + 1) % (1 << 32)
     return seed
+
+
+def draft_seed(film_id, rows, index, drafted):
+    """The seed of a draft: the scene's own, or with Auto one that no take of the scene and none of `drafted` has."""
+    _check_index(rows, index)
+    asked = (rows[index]["scene_id"], rows[index], index, uuid4().hex, drafted)
+    if not (_film(film_id) / "takes.sqlite").exists():
+        return _render_seed(None, *asked)
+    with _index(film_id) as db:
+        return _render_seed(db, *asked)
 
 
 def _saved_seed(take, row, index):
@@ -316,7 +327,7 @@ def publish(take, row):
             files[name] = dict(_helpers()._file_entry(path, f), mtime_ns=f.stat().st_mtime_ns)
         manifest = _child(path, "take.json")
         _child(path, "take.json.part")
-        _helpers()._write_json(manifest, {**request, "version": 1, "row": _content(row), "files": files})
+        _helpers()._write_json(manifest, {**request, "version": 1, "row": content(row), "files": files})
         db.execute("UPDATE takes SET manifest_sha=? WHERE id=?", (_helpers().sha256_file(manifest), uid))
         if request["automatic"]:
             selected = _selected(db)
