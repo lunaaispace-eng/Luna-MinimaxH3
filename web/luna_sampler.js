@@ -151,7 +151,7 @@ function ensureRecipes() {
 }
 
 // `picked`: the recipe last applied from the ⚙ menu. A value it asks for, with its own LoRA in that pass, is no warning,
-// even where the LoRA's own entry says otherwise (DMAD Quality runs 12 / 8 on purpose; the entry says 6 / 4).
+// even where the LoRA's own entry says otherwise (a recipe can run a LoRA at other steps on purpose).
 function recipeNotes(node, recipes, picked = null) {
     if (!recipes) return [];
     const notes = [];
@@ -215,7 +215,7 @@ function setWidget(node, name, value) {
     widget.value = value;
 }
 
-// Picking a LoRA fills the recipe's strength, total steps and shifts. Null fields stay.
+// Picking a LoRA fills the recipe's strength, steps (both fields, or the split may not fit) and shifts. Null fields stay.
 function applyRecipe(node, widgetName, recipes) {
     const pass = widgetName === "lora_low" ? "low" : "high";
     const lora = widgetValue(node, widgetName);
@@ -225,6 +225,7 @@ function applyRecipe(node, widgetName, recipes) {
     setWidget(node, `shift_${pass}`, recipe.shift);
     setWidget(node, `audio_shift_${pass}`, recipe.audio_shift);
     setWidget(node, "total_steps", recipe.total_steps);
+    setWidget(node, "transition", recipe.transition);
 }
 
 const PAD = 10;

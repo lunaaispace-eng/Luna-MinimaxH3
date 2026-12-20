@@ -128,7 +128,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 | `qwen3vl_32b_minimax_h3_int8_convrot` | `text_encoders` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/text_encoders) |
 | `minimax_h3_video_vae_int8_convrot` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/vae) |
 | `minimax_h3_audio_vae_fp32` | `vae` | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3/tree/main/vae) |
-| A speed LoRA pair (see step 4) | `loras` | DMAD: [ZhengmingYu/DMAD](https://huggingface.co/ZhengmingYu/DMAD); Pika: [Pika-Labs/Pika-H3-Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex); lightx: [lightx2v/Minimax-h3-Turbo](https://huggingface.co/lightx2v/Minimax-h3-Turbo) |
+| A speed LoRA pair (see step 4) | `loras` | DMAD: [ZhengmingYu/DMAD](https://huggingface.co/ZhengmingYu/DMAD); Pika Turbo: [Pika-Labs/Pika-H3-Flex-Turbo-LoRA](https://huggingface.co/Pika-Labs/Pika-H3-Flex-Turbo-LoRA); Pika: [Pika-Labs/Pika-H3-Flex](https://huggingface.co/Pika-Labs/Pika-H3-Flex); lightx: [lightx2v/Minimax-h3-Turbo](https://huggingface.co/lightx2v/Minimax-h3-Turbo) |
 | `minimax_h3_latent_upscaler_3d_conv_v1_fp16`, optional (the same file as `..._3d_fp16` below) | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_3d_conv_v1) |
 | `minimax_h3_latent_upscaler_2d_conv_v1_fp16`, optional, for a `lowres_scale` other than 0.5 | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_2d_conv_v1) |
 
@@ -152,9 +152,10 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 **4. Set the values with the ⚙ menu**
 1. Click the ⚙ on the Sampler's title bar.
 2. Tab **Recipes**, pick one:
-   - **Natural skin · 2 MP**: DMAD 8-step LoRA in pass 1, DMAD 4-step in pass 2. Truest faces in our tests.
-   - **DMAD Quality · 2 MP**: the same two LoRAs with twice the steps, 12 / 8. Slower; quality against speed.
-   - **Smooth · 2 MP**: the two Pika LoRAs. Smoother motion, a little washed out.
+   - **Pika Turbo · 2 MP**: Pika's 8-step HD LoRA in pass 1, its 4-step in pass 2, `euler` in both. Follows the prompt closely,
+     clean small faces; the sound is quieter.
+   - **DMAD Quality · 2 MP**: DMAD 8-step LoRA in pass 1, DMAD 4-step in pass 2. Truer faces and shadows.
+   - **Smooth · 2 MP**: the two first Pika LoRAs. Smoother motion, a little washed out.
    - A recipe whose LoRA file is not in `models/loras` shows "missing" and cannot be applied.
 3. **Validate**, then **Apply**. Apply sets the LoRAs, strengths, shifts, steps, `transition`, `handover_sigma`,
    `lowres_scale` and the two KSamplerSelect sampler names.
@@ -163,16 +164,16 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 
 **5. The settings of each recipe** (what Apply writes; set them by hand if you do not use the ⚙ menu)
 
-| Setting | Natural skin | DMAD Quality | Smooth |
+| Setting | Pika Turbo | DMAD Quality | Smooth |
 |---|---|---|---|
-| `lora_low`, strength | DMAD 8-step rank 58, 1.0 | same | Pika ref2va rank 55, 1.0 |
-| `lora_high`, strength | DMAD 4-step rank 39, 1.0 | same | Pika fl2va, 1.0 |
-| sampler pass 1 / pass 2 (KSamplerSelect) | `lcm` / `er_sde` | same | `lcm` / `lcm` |
+| `lora_low`, strength | Pika turbo 8-step HD ref2va, 1.0 | DMAD 8-step rank 58, 1.0 | Pika ref2va rank 55, 1.0 |
+| `lora_high`, strength | Pika turbo 4-step ref2va, 1.0 | DMAD 4-step rank 39, 1.0 | Pika fl2va, 1.0 |
+| sampler pass 1 / pass 2 (KSamplerSelect) | `euler` / `euler` | `lcm` / `er_sde` | `lcm` / `lcm` |
 | `scheduler_low`, `scheduler_high` | `simple` | same | `linear_quadratic` |
 | `shift_low`, `shift_high` | 12 | 12 | 12 |
-| `audio_shift_low`, `audio_shift_high` | 2 | 2 | 3 |
+| `audio_shift_low`, `audio_shift_high` | 3 | 2 | 3 |
 | `cfg_low`, `cfg_high` | 1 | 1 | 1 |
-| `total_steps` / `transition` | 6 / 4 | **12 / 8** | 8 / 5 |
+| `total_steps` / `transition` | 12 / 8 | 12 / 8 | 8 / 5 |
 | `handover_sigma` | 0.923077 | 0.923077 | 0 |
 | `highres_denoise` | 1 | 1 | 1 |
 | `lowres_scale` | by size, step 6 | same | same |
@@ -180,8 +181,9 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 | `rho`, `w_min`, `w_max` | 0, 0.5, 1 | same | same |
 
 - These values do not change with the resolution: only `lowres_scale` does (step 6).
-- Natural skin and Smooth are tested at 1920x1088 (2 MP), 5 s, once each; Smooth also at 1344x768 (1 MP) with `lowres_scale` 0.5.
-- DMAD Quality is tested on a music video. **Validate** notes that its LoRAs' own recipe is 6 / 4; 12 / 8 is meant.
+- A LoRA made for 8 steps runs 8, one made for 4 runs 4: `total_steps` 12, `transition` 8.
+- Pika Turbo is tested at 1920x1088 (2 MP), 12 s, one seed. Draft then Finalize (0.3) held more fine detail; Full render had the cleaner sound. DMAD Quality is tested on a music video.
+- Smooth is tested at 1920x1088 (2 MP), 5 s, once, and at 1344x768 (1 MP) with `lowres_scale` 0.5.
 
 **6. Size and length**
 - Only `lowres_scale` changes with the size; the recipe's other settings (step 5) stay the same.
@@ -189,7 +191,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 | Final size | MP | `lowres_scale` | Pass 1 | Tested |
 |---|---|---|---|---|
 | 1344x768 | 1.0 | 0.5 | 672x384 | yes: clean, with the Smooth settings (Pika, `lcm`, `linear_quadratic`, 8 / 5) and the upscaler |
-| 1920x1088 | 2.0 | 0.7 | about 1 MP | yes: clean, both recipes. 0.5 (pass 1 960x544): a fast draft, see below |
+| 1920x1088 | 2.0 | 0.7 | about 1 MP | yes: clean, all three recipes. 0.5 (pass 1 960x544): a fast draft, see below |
 | 1280x720, 960x544 | 0.9, 0.5 | 0.5 | a quarter of the area | no; 0.5 as at 1 MP |
 | 1536x864 | 1.3 | 0.85 | about 1 MP | no |
 | 2560x1440 | 3.5 | 0.5 | about 1 MP | no |
@@ -215,7 +217,6 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
   | 1920x1088 | 0.5 | 14 min 27 s | 22.6 GB |
   | 1920x1088 | 0.7 | 19 min 31 s | 22.6 GB |
 
-  The DMAD LoRAs' own 4+2 recipe (6 / 4) took 9 min 57 s at 2 MP and 0.7, with a brighter top end in the sound.
   Reference pictures at `max` instead of `match` cost about 4 % more time at 2 MP.
 - For a 2K or 4K video: render at 1344x768 with 0.5, then upscale the video (tested: Luna-RelayVSR x2 to 2688x1536,
   178 s for the whole graph). Far faces are smaller at 1 MP, so they keep less detail than a 2 MP render.
@@ -372,7 +373,7 @@ Luna-H3-Render lets you see a take before you pay for its second pass. It is opt
   checks it, **Apply** writes the widgets and the `sampler_name` of the KSamplerSelect nodes wired into `sampler_low` and
   `sampler_high`. A recipe whose LoRA is not installed says "missing" and cannot be applied.
 - **Custom**: pick the two LoRAs, strengths, samplers and the final size. The node recommends the hand-over sigma (the
-  lowest sigma point both LoRAs' schedulers make that leaves pass 2 two of its own steps), the steps per pass and a
+  lowest sigma point both LoRAs' schedulers make that leaves pass 2 two of its own steps), each LoRA's own step count and a
   `lowres_scale` that puts pass 1 at about 1 MP (the size is read from Luna-H3-Canvas, or typed). A LoRA with no known
   sigma points, or with a custom list (Pika), gets the step split (`handover_sigma` 0). Every value can be changed; a
   changed one is marked "yours ↺".
@@ -380,7 +381,7 @@ Luna-H3-Render lets you see a take before you pay for its second pass. It is opt
   Saved recipes live in ComfyUI's `user\default\luna_sampler_recipes.json`, so a pack update never touches them.
 - The readout names the recipe while the widgets still match it.
 - Red lines in the readout: a value is not what that LoRA's own entry (`luna_recipes.json`) says. A value the applied recipe
-  asks for is never red: DMAD Quality runs 12 / 8 on purpose, where the LoRAs' entry says 6 / 4.
+  asks for is never red, even where the LoRA's entry says otherwise.
 
 **`high_res_model`** (optional)
 - Not connected: pass 2 uses `model`.

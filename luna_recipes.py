@@ -307,9 +307,11 @@ def _side(index):
 def recommend(lora_low, lora_high, width=None, height=None, recipes: dict | None = None) -> dict:
     """The Custom tab's recommendation for a LoRA pair and a final size.
 
-    Hand-over: the lowest sigma point both LoRAs share that leaves pass 2 at least two of its own steps. Steps: pass 1
-    runs its own points above the hand-over, pass 2 its own points from it to 0. Each pass takes the scheduler its
-    points come from and its recipe's shifts and CFG. With no shared point, or a LoRA with no known points, the
+    Hand-over: the lowest sigma point both LoRAs share that leaves pass 2 at least two of its own steps. Steps: each
+    LoRA runs its whole step count on its side of it, 8 and 4 for an 8-step and a 4-step LoRA (the user, 2026-12-20; only
+    its own points on that side, 4 and 2, was not good enough). One LoRA in both passes shares its steps between them.
+    Each pass takes the scheduler its points come from and its recipe's shifts and CFG. With no shared point, or a LoRA
+    with no known points, the
     hand-over is 0 (the step split) and the steps come from pass 1's recipe. Returns `{"values", "why", "notes",
     "shared"}`; `values` holds only what is known.
     """
@@ -346,6 +348,8 @@ def recommend(lora_low, lora_high, width=None, height=None, recipes: dict | None
             steps_low = sum(1 for p in low_points if p > point + SIGMA_TOLERANCE)
             steps_high = sum(1 for q in high_points if q < point - SIGMA_TOLERANCE)
             if steps_high >= 2 and steps_low >= 1:
+                if file_name(lora_low) != file_name(lora_high):
+                    steps_low, steps_high = len(low_points) - 1, len(high_points) - 1
                 choice = (point, steps_low, steps_high)
                 break
     if choice:
@@ -355,8 +359,8 @@ def recommend(lora_low, lora_high, width=None, height=None, recipes: dict | None
         values["total_steps"] = steps_low + steps_high
         shown = " ".join(f"{p:.3f}".lstrip("0") for p in shared)
         why["handover_sigma"] = f"Both LoRAs know {shown}; the lowest that leaves pass 2 two of its own steps."
-        why["steps"] = (f"Pass 1: its own points 1 -> {point:.3f} ({steps_low}). Pass 2: its own points {point:.3f} -> 0 "
-                        f"({steps_high}). total_steps {steps_low + steps_high}, transition {steps_low}.")
+        why["steps"] = (f"Each LoRA's own step count: pass 1 {steps_low} steps, pass 2 {steps_high} steps. "
+                        f"total_steps {steps_low + steps_high}, transition {steps_low}.")
     else:
         values["handover_sigma"] = 0.0
         listed = [file_name(lora) for side, _index, lora in arms
@@ -372,8 +376,9 @@ def recommend(lora_low, lora_high, width=None, height=None, recipes: dict | None
             notes.append("No sigma point both LoRAs share leaves pass 2 two steps, so the step split (hand-over 0)")
         base = found["low"] or found["high"]
         if base and _as_int(base.get("total_steps")) and _as_int(base.get("transition")):
-            values["total_steps"] = _as_int(base["total_steps"])
-            values["transition"] = _as_int(base["transition"])
+            steps_high = _as_int(base["total_steps"]) - _as_int(base["transition"])
+            values["transition"] = len(low_points) - 1 if low_points else _as_int(base["transition"])
+            values["total_steps"] = values["transition"] + steps_high
             why["steps"] = f"From the {'pass 1' if found['low'] else 'pass 2'} LoRA's recipe."
         why["handover_sigma"] = "Step split: pass 1 runs the first transition steps of one schedule."
     scale = lowres_for(width, height)

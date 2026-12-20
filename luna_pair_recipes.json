@@ -1,36 +1,36 @@
 [
   {
-    "name": "Natural skin · 2 MP",
+    "name": "Pika Turbo · 2 MP",
     "label": "TESTED",
-    "note": "Tested once: one seed, 5 s, 1920x1088, base minimax_h3_ref2va_int8_convrot. Truer face and shadows; a little tanned.",
-    "source": "Decided 2026-11-10 as the conclusion of that day (SPEC Decisions log); M1_dmad8_dmad4_newsheet_orig_int8_5s, 133.7 s",
+    "note": "Pika's turbo LoRAs with euler: follows the prompt closely, clean small faces; the sound is quieter than with lcm. Tested at 12 s, 1920x1088, one seed: Draft then Finalize at 0.3 holds more fine detail, Full render has the cleaner sound.",
+    "source": "The user, 2026-12-20: euler in both passes; draft MMH3_00029, final MMH3_00031, full render MMH3_00033, base minimax_h3_hybrid_fl2va_ref2va_b25-49-int8",
     "low": {
-      "lora": "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors",
+      "lora": "pika_h3_flex_turbo_8step_hd_ref2va.safetensors",
       "strength": 1.0,
-      "sampler": "lcm",
+      "sampler": "euler",
       "scheduler": "simple",
       "shift": 12.0,
-      "audio_shift": 2.0,
+      "audio_shift": 3.0,
       "cfg": 1.0
     },
     "high": {
-      "lora": "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors",
+      "lora": "pika_h3_flex_turbo_4step_ref2va.safetensors",
       "strength": 1.0,
-      "sampler": "er_sde",
+      "sampler": "euler",
       "scheduler": "simple",
       "shift": 12.0,
-      "audio_shift": 2.0,
+      "audio_shift": 3.0,
       "cfg": 1.0
     },
-    "total_steps": 6,
-    "transition": 4,
+    "total_steps": 12,
+    "transition": 8,
     "handover_sigma": 0.923077,
     "lowres_scale": 0.7
   },
   {
     "name": "DMAD Quality · 2 MP",
     "label": "TESTED",
-    "note": "Natural skin with twice the steps: quality against speed. Validate points at the LoRAs' own 6 / 4; 12 / 8 is meant.",
+    "note": "DMAD's 8-step LoRA in pass 1 and its 4-step LoRA in pass 2, each at its own step count. Truer faces and shadows; a little tanned. Tested on a music video.",
     "source": "Saved 2026-11-27 after a music video, as DMAD_Quality (verdict: quality vs speed)",
     "low": {
       "lora": "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors",
@@ -58,7 +58,7 @@
   {
     "name": "Smooth · 2 MP",
     "label": "TESTED",
-    "note": "Smoother motion and more fine detail, but washed against Natural skin (17 % less colour, brighter highlights).",
+    "note": "The first Pika LoRAs. Smoother motion and more fine detail, but washed against the DMAD pair (17 % less colour, brighter highlights).",
     "source": "Judged 2026-11-10: the Pika result is washed out; M1_pika_newsheet_orig_int8_5s (1.0, lcm, linear_quadratic 12/3, 8 / 5, step split, 0.7), 149.9 s",
     "low": {
       "lora": "pika_h3_flex_ref2va_v1_avg_rank_55_bf16.safetensors",

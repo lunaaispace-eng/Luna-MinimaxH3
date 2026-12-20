@@ -42,7 +42,7 @@ test("readout file registers no second help, collapse or tint", () => {
 function samplerFunctions() {
     const src = readFileSync(join(root, "web", "luna_sampler.js"), "utf8")
         .replace(/^import .*$/gm, "");
-    const make = new Function("app", "LUNA", `${src}\nreturn { migrateSingleScheduler, recipeNotes, scheduleLine, recipeFor, recipeToFlat, nodeRecipe, matchesRecipe, GEAR_INSET, num };`);
+    const make = new Function("app", "LUNA", `${src}\nreturn { applyRecipe, migrateSingleScheduler, recipeNotes, scheduleLine, recipeFor, recipeToFlat, nodeRecipe, matchesRecipe, GEAR_INSET, num };`);
     return make({ registerExtension() {} }, {});
 }
 
@@ -106,7 +106,21 @@ test("each pass's recipe is checked against its own scheduler", () => {
     assert.deepEqual(notes, ["pass 2 b recipe: scheduler linear_quadratic, set simple"]);
 });
 
-// The user's Main on 2026-12-19: "DMAD Quality" runs 12 / 8 on purpose, where the LoRAs' own entry says 6 / 4.
+test("picking a LoRA writes both step fields, so the split always fits", () => {
+    const { applyRecipe } = samplerFunctions();
+    const own = { strength: 1, total_steps: 12, transition: 8, shift: 12, audio_shift: 3 };
+    for (const [total, transition] of [[12, 8], [8, 5], [6, 4], [25, 18]]) {
+        const node = fakeNode(NEW_ORDER);
+        const value = (name) => node.widgets.find((w) => w.name === name);
+        Object.assign(value("total_steps"), { value: total });
+        Object.assign(value("transition"), { value: transition });
+        Object.assign(value("lora_low"), { value: "H3/pika.safetensors" });
+        applyRecipe(node, "lora_low", { "H3/pika.safetensors": own });
+        assert.deepEqual([value("total_steps").value, value("transition").value], [12, 8], `from ${total} / ${transition}`);
+    }
+});
+
+// An applied recipe can run a LoRA at other steps than its own entry says (here 12 / 8 against 6 / 4).
 const DMAD_8 = "minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors";
 const DMAD_4 = "minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors";
 const OWN = { total_steps: 6, transition: 4, strength: 1, shift: 12, audio_shift: 2, scheduler: "simple", cfg: 1 };

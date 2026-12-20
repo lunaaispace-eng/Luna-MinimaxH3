@@ -1,14 +1,14 @@
 {
   "MiniMaxH3/minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors": {
     "strength": 1.0,
-    "total_steps": 6,
-    "transition": 4,
+    "total_steps": 12,
+    "transition": 8,
     "shift": 12.0,
     "audio_shift": 2.0,
     "sampler": "lcm",
     "scheduler": "simple",
     "cfg": 1.0,
-    "source": "Decided 2026-11-10, conclusion of that day (SPEC Decisions log): base minimax_h3_ref2va_int8_convrot, pass 1 DMAD 8-step lcm, pass 2 DMAD 4-step er_sde, handover_sigma 0.923077, lowres_scale 0.7, 2 MP; M1_dmad8_dmad4_newsheet_orig_int8_5s, 133.7 s; its metadata: 8 steps, shift 12 / audio 2, re-noise step rule; sigma_points: simple 8 at shift 12, the file's own metadata (8 steps, shift 12), MEASURED 2026-11-10 with calculate_sigmas",
+    "source": "Decided 2026-11-10, conclusion of that day (SPEC Decisions log): base minimax_h3_ref2va_int8_convrot, pass 1 DMAD 8-step lcm, pass 2 DMAD 4-step er_sde, handover_sigma 0.923077, lowres_scale 0.7, 2 MP; M1_dmad8_dmad4_newsheet_orig_int8_5s, 133.7 s; its metadata: 8 steps, shift 12 / audio 2, re-noise step rule; sigma_points: simple 8 at shift 12, the file's own metadata (8 steps, shift 12), MEASURED 2026-11-10 with calculate_sigmas. The user, 2026-12-20: 8 + 4 steps, each LoRA at its own count; the 4 + 2 of 2026-11-10 is out, it is not very good.",
     "label": "TESTED",
     "sigma_points": {
       "scheduler": "simple",
@@ -17,14 +17,46 @@
   },
   "MiniMaxH3/minimax_h3_DMAD_4step_full_lora_avg_rank_39_bf16.safetensors": {
     "strength": 1.0,
-    "total_steps": 6,
-    "transition": 4,
+    "total_steps": 12,
+    "transition": 8,
     "shift": 12.0,
     "audio_shift": 2.0,
     "sampler": "er_sde",
     "scheduler": "simple",
     "cfg": 1.0,
-    "source": "Decided 2026-11-10, conclusion of that day (SPEC Decisions log): base minimax_h3_ref2va_int8_convrot, pass 1 DMAD 8-step lcm, pass 2 DMAD 4-step er_sde, handover_sigma 0.923077, lowres_scale 0.7, 2 MP; M1_dmad8_dmad4_newsheet_orig_int8_5s, 133.7 s; earlier alone: Snow_Minimax_setup_24Oct.json, 0.8, 12 steps, er_sde, simple (judged good by ear); audio 2 = the DMAD card (decided 2026-10-29: DMAD always takes its recommended audio shift); sigma_points: simple 4 at shift 12, MEASURED 2026-11-10 with calculate_sigmas",
+    "source": "Decided 2026-11-10, conclusion of that day (SPEC Decisions log): base minimax_h3_ref2va_int8_convrot, pass 1 DMAD 8-step lcm, pass 2 DMAD 4-step er_sde, handover_sigma 0.923077, lowres_scale 0.7, 2 MP; M1_dmad8_dmad4_newsheet_orig_int8_5s, 133.7 s; earlier alone: Snow_Minimax_setup_24Oct.json, 0.8, 12 steps, er_sde, simple (judged good by ear); audio 2 = the DMAD card (decided 2026-10-29: DMAD always takes its recommended audio shift); sigma_points: simple 4 at shift 12, MEASURED 2026-11-10 with calculate_sigmas. The user, 2026-12-20: 8 + 4 steps, each LoRA at its own count; the 4 + 2 of 2026-11-10 is out, it is not very good.",
+    "label": "TESTED",
+    "sigma_points": {
+      "scheduler": "simple",
+      "steps": 4
+    }
+  },
+  "MiniMaxH3/pika_h3_flex_turbo_8step_hd_ref2va.safetensors": {
+    "strength": 1.0,
+    "total_steps": 12,
+    "transition": 8,
+    "shift": 12.0,
+    "audio_shift": 3.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "cfg": 1.0,
+    "source": "Hugging Face Pika-Labs/Pika-H3-Flex-Turbo-LoRA (DOCUMENTED): strength 1.0, cfg 1, simple, video shift 12, audio shift 3, euler / lcm / res_multistep, 6 to 8 steps. euler in both passes: the user, 2026-12-20, after three 12 s takes at 2 MP, seed 12345 (MMH3_00028 lcm, MMH3_00031 euler, MMH3_00032 lcm then euler). sigma_points: simple 8 at shift 12",
+    "label": "TESTED",
+    "sigma_points": {
+      "scheduler": "simple",
+      "steps": 8
+    }
+  },
+  "MiniMaxH3/pika_h3_flex_turbo_4step_ref2va.safetensors": {
+    "strength": 1.0,
+    "total_steps": 12,
+    "transition": 8,
+    "shift": 12.0,
+    "audio_shift": 3.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "cfg": 1.0,
+    "source": "Hugging Face Pika-Labs/Pika-H3-Flex-Turbo-LoRA (DOCUMENTED): strength 1.0, cfg 1, simple, video shift 12, audio shift 3, euler / lcm / res_multistep, exactly 4 steps. euler in both passes: the user, 2026-12-20, after three 12 s takes at 2 MP, seed 12345 (MMH3_00028 lcm, MMH3_00031 euler, MMH3_00032 lcm then euler). sigma_points: simple 4 at shift 12",
     "label": "TESTED",
     "sigma_points": {
       "scheduler": "simple",

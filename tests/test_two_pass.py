@@ -605,11 +605,28 @@ class RecipeMenuPointTests(unittest.TestCase):
         out = luna_recipes.recommend(d8, d4, 1920, 1088, recipes)
         v = out["values"]
         self.assertEqual(v["handover_sigma"], 0.923077)
-        self.assertEqual((v["total_steps"], v["transition"], v["lowres_scale"]), (6, 4, 0.7))
+        self.assertEqual((v["total_steps"], v["transition"], v["lowres_scale"]), (12, 8, 0.7))
         self.assertEqual((v["scheduler_low"], v["scheduler_high"]), ("simple", "simple"))
-        natural = luna_recipes.load_pair_recipes()[0]
-        for key in ("handover_sigma", "total_steps", "transition", "lowres_scale"):
-            self.assertEqual(v[key], natural[key], key)
+
+    def test_custom_gives_the_shipped_recipe_of_each_8_and_4_step_pair(self):
+        import luna_recipes
+
+        for pair in luna_recipes.load_pair_recipes()[:2]:
+            v = luna_recipes.recommend(pair["low"]["lora"], pair["high"]["lora"], 1920, 1088)["values"]
+            for key in ("handover_sigma", "total_steps", "transition", "lowres_scale"):
+                self.assertEqual(v[key], pair[key], (pair["name"], key))
+            for side in ("low", "high"):
+                for key in ("strength", "sampler", "scheduler", "shift", "audio_shift", "cfg"):
+                    self.assertEqual(v[f"{key}_{side}"], pair[side][key], (pair["name"], side, key))
+
+    def test_a_pika_turbo_draft_runs_the_same_sigmas_as_before_its_entry(self):
+        import luna_recipes
+
+        armed = luna_sampler_shift(tiny_h3_model())
+        own = luna_recipes.sigma_points(luna_recipes.recipe_for("pika_h3_flex_turbo_8step_hd_ref2va.safetensors", luna_recipes.load_recipes()))
+        with_entry, without = draft_sigmas(armed, "simple", 8, own), draft_sigmas(armed, "simple", 8)
+        self.assertEqual(len(own), 9)
+        self.assertTrue(torch.allclose(with_entry, without.float(), atol=1e-6))
 
     def test_handover_lands_on_both_dmad_grids(self):
         # The existing hand-over placement, at 0.923077 with 4 / 2 on shift 12 `simple`, gives the LoRAs' own points.

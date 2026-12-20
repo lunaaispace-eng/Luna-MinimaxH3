@@ -54,14 +54,14 @@ class RecipeTests(unittest.TestCase):
     def test_load_seed_entry(self):
         recipes = load_recipes()
         self.assertIn(DMAD, recipes)
-        self.assertEqual(len(recipes), 6)
+        self.assertEqual(len(recipes), 8)
         for name, item in recipes.items():
             self.assertEqual(set(item), set(RECIPE_FIELDS), name)
             self.assertLess(item["transition"], item["total_steps"], name)
         entry = recipes[DMAD]
         self.assertEqual(entry["strength"], 1.0)
-        self.assertEqual(entry["total_steps"], 6)
-        self.assertEqual(entry["transition"], 4)
+        self.assertEqual(entry["total_steps"], 12)
+        self.assertEqual(entry["transition"], 8)
         self.assertEqual(entry["shift"], 12.0)
         self.assertEqual(entry["audio_shift"], 2.0)
         self.assertEqual(entry["sampler"], "er_sde")
@@ -99,19 +99,19 @@ class RecipeTests(unittest.TestCase):
         _errors, warnings = check_values(values(low="missing.safetensors", high="none"))
         self.assertEqual(warnings, ["pass 1 missing.safetensors: no recipe"])
 
-        clean, quiet = check_values(values(high=DMAD, audio_shift=2.0, strength=1.0, total=6, transition=4))
+        clean, quiet = check_values(values(high=DMAD, audio_shift=2.0, strength=1.0, total=12, transition=8))
         self.assertEqual(clean, [])
         self.assertEqual(quiet, [])
 
-        _errors, off = check_values(values(high=DMAD, audio_shift=2.0, strength=1.0, total=8, transition=4))
-        self.assertEqual(off, [f"pass 2 {DMAD} recipe: total_steps 6, set 8"])
+        _errors, off = check_values(values(high=DMAD, audio_shift=2.0, strength=1.0, total=6, transition=4))
+        self.assertEqual(off, [f"pass 2 {DMAD} recipe: total_steps 12, set 6", f"pass 2 {DMAD} recipe: transition 8, set 4"])
 
     def test_lora_in_another_folder_finds_its_recipe(self):
         recipes = load_recipes()
         for name in (file_name(DMAD), "other/" + file_name(DMAD), "a\\b\\" + file_name(DMAD)):
             with self.subTest(name=name):
                 self.assertIs(recipe_for(name, recipes), recipes[DMAD])
-                _errors, warnings = check_values(values(high=name, audio_shift=3.0, strength=1.0, total=6, transition=4))
+                _errors, warnings = check_values(values(high=name, audio_shift=3.0, strength=1.0, total=12, transition=8))
                 self.assertEqual(warnings, [f"pass 2 {name} recipe: audio_shift 2.0, set 3.0"])
         self.assertIsNone(recipe_for("none", recipes))
         self.assertIsNone(recipe_for("nothing.safetensors", recipes))
@@ -136,12 +136,14 @@ def listed(grid, **extra):
 
 @patch("luna_recipes._computed_points", lambda scheduler, steps, shift: list(FAKE_GRIDS[scheduler]))
 class RecommendTests(unittest.TestCase):
-    def test_dmad8_to_dmad4_at_2mp_is_todays_recipe(self):
+    def test_dmad8_to_dmad4_at_2mp_runs_each_lora_at_its_own_steps(self):
+        """8 + 4, not only the points on each side of the hand-over (4 + 2): the user, 2026-12-20."""
         recipes = {"a/d8.safetensors": listed("g8"), "d4.safetensors": listed("g4", sampler="er_sde")}
         out = recommend("x/d8.safetensors", "d4.safetensors", 1920, 1088, recipes)
         v = out["values"]
         self.assertEqual(v["handover_sigma"], 0.9231)
-        self.assertEqual((v["total_steps"], v["transition"]), (6, 4))
+        self.assertEqual((v["total_steps"], v["transition"]), (12, 8))
+        self.assertIn("pass 1 8 steps, pass 2 4 steps", out["why"]["steps"])
         self.assertEqual(v["lowres_scale"], 0.7)
         self.assertEqual((v["sampler_low"], v["sampler_high"]), ("lcm", "er_sde"))
         self.assertEqual((v["shift_low"], v["audio_shift_high"]), (12.0, 2.0))
@@ -160,6 +162,18 @@ class RecommendTests(unittest.TestCase):
         none = recommend("new.safetensors", "none", None, None, recipes)
         self.assertEqual(none["notes"][0], "pass 1 new.safetensors: no recipe, its values stay as set")
         self.assertNotIn("lowres_scale", none["values"])
+
+    def test_one_lora_in_both_passes_shares_its_own_steps(self):
+        """An 8-step LoRA used twice runs 8 steps in all, not 8 in each pass."""
+        v = recommend("d8.safetensors", "other/d8.safetensors", 1920, 1088, {"d8.safetensors": listed("g8")})["values"]
+        self.assertEqual((v["handover_sigma"], v["total_steps"], v["transition"]), (0.8, 8, 6))
+
+    def test_pass_1_keeps_its_loras_steps_when_there_is_no_shared_point(self):
+        recipes = {"d4.safetensors": listed("g4", total_steps=12, transition=8),
+                   "d8.safetensors": listed("g8", total_steps=12, transition=8)}
+        for low, steps in (("d4.safetensors", (8, 4)), ("d8.safetensors", (12, 8))):
+            v = recommend(low, "new.safetensors", None, None, recipes)["values"]
+            self.assertEqual((v["handover_sigma"], (v["total_steps"], v["transition"])), (0.0, steps), low)
 
     def test_no_shared_point(self):
         recipes = {"a.safetensors": listed("ga"), "b.safetensors": listed("gb")}
@@ -237,33 +251,36 @@ AVAILABLE = [
 class PairRecipeTests(unittest.TestCase):
     def test_shipped_recipes_are_valid_and_match_their_lora_recipes(self):
         pairs = load_pair_recipes()
-        self.assertEqual([p["name"] for p in pairs], ["Natural skin · 2 MP", "DMAD Quality · 2 MP", "Smooth · 2 MP"])
-        # Twice Natural skin's steps on purpose: Validate names the LoRAs' own step counts and nothing else.
-        meant = {"DMAD Quality · 2 MP": ["total_steps 6, set 12", "transition 4, set 8"] * 2}
+        self.assertEqual([p["name"] for p in pairs], ["Pika Turbo · 2 MP", "DMAD Quality · 2 MP", "Smooth · 2 MP"])
         for pair in pairs:
             with self.subTest(pair=pair["name"]):
                 self.assertEqual(check_pair(pair), [])
                 errors, warnings = check_values(pair_to_values(pair))
                 self.assertEqual(errors, [])
-                self.assertEqual([w.split(" recipe: ")[1] for w in warnings], meant.get(pair["name"], []))
+                self.assertEqual(warnings, [])
                 for side in ("low", "high"):
                     self.assertNotIn("/", pair[side]["lora"])
-        natural = pairs[0]
-        self.assertEqual((natural["total_steps"], natural["transition"]), (6, 4))
-        self.assertEqual((natural["handover_sigma"], natural["lowres_scale"]), (0.923077, 0.7))
-        self.assertEqual((natural["low"]["sampler"], natural["high"]["sampler"]), ("lcm", "er_sde"))
-        quality = pairs[1]
-        self.assertEqual((quality["total_steps"], quality["transition"]), (12, 8))
-        for key in ("low", "high", "handover_sigma", "lowres_scale"):
-            self.assertEqual(quality[key], natural[key], key)
+        pika, quality = pairs[:2]
+        for pair in (pika, quality):
+            self.assertEqual((pair["total_steps"], pair["transition"]), (12, 8))
+            self.assertEqual((pair["handover_sigma"], pair["lowres_scale"]), (0.923077, 0.7))
+        self.assertEqual((quality["low"]["sampler"], quality["high"]["sampler"]), ("lcm", "er_sde"))
+        # What the user's draft MMH3_00029 and final MMH3_00031 ran with, 2026-12-20.
+        arm = {"strength": 1.0, "sampler": "euler", "scheduler": "simple", "shift": 12.0, "audio_shift": 3.0, "cfg": 1.0}
+        self.assertEqual(pika["low"], {"lora": "pika_h3_flex_turbo_8step_hd_ref2va.safetensors", **arm})
+        self.assertEqual(pika["high"], {"lora": "pika_h3_flex_turbo_4step_ref2va.safetensors", **arm})
+
+    def test_no_lora_entry_asks_for_4_and_2(self):
+        for name, item in load_recipes().items():
+            self.assertNotEqual((item["total_steps"], item["transition"]), (6, 4), name)
 
     def test_locate_by_file_name(self):
-        natural, _quality, smooth = load_pair_recipes()
-        # A pair whose pass-1 LoRA is not installed: Natural skin with another file name.
-        fast = json.loads(json.dumps(natural))
+        _pika, quality, smooth = load_pair_recipes()
+        # A pair whose pass-1 LoRA is not installed: DMAD Quality with another file name.
+        fast = json.loads(json.dumps(quality))
         fast["name"] = "Missing LoRA"
         fast["low"]["lora"] = "minimax_h3_not_installed_bf16.safetensors"
-        where = locate(natural, AVAILABLE)
+        where = locate(quality, AVAILABLE)
         self.assertEqual(where["low"], AVAILABLE[0])
         self.assertEqual(where["high"], AVAILABLE[1])
         self.assertEqual((where["missing"], where["duplicates"]), ([], []))
@@ -275,19 +292,19 @@ class PairRecipeTests(unittest.TestCase):
         self.assertEqual(gone["missing"], [fast["low"]["lora"]])
         errors, _warnings = validate_pair(fast, available=AVAILABLE)
         self.assertEqual(errors, [f"missing: {fast['low']['lora']}"])
-        self.assertEqual(validate_pair(natural, available=AVAILABLE), ([], []))
+        self.assertEqual(validate_pair(quality, available=AVAILABLE), ([], []))
 
     def test_check_pair_errors(self):
         bad = json.loads(json.dumps(load_pair_recipes()[0]))
         bad["name"] = " "
         bad["low"]["strength"] = 3
-        bad["transition"] = 6
+        bad["transition"] = 12
         bad["handover_sigma"] = 0.99
         bad["lowres_scale"] = 0.1
         self.assertEqual(check_pair(bad), [
             "the recipe has no name",
             "pass 1 strength 3.0 is outside [0, 2]",
-            "transition 6 is not in [1, 5]",
+            "transition 12 is not in [1, 11]",
             "handover_sigma must be in [0, 0.95]",
             "lowres_scale must be in [0.25, 1]",
         ])
@@ -297,7 +314,7 @@ class UserRecipeTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
         self.path = self.folder / "default" / "luna_sampler_recipes.json"
-        self.shipped = ["Natural skin · 2 MP"]
+        self.shipped = ["Pika Turbo · 2 MP"]
 
     def tearDown(self):
         for item in sorted(self.folder.rglob("*"), reverse=True):
@@ -317,7 +334,7 @@ class UserRecipeTests(unittest.TestCase):
         self.assertEqual(again, items)
         saved = again[0]
         self.assertEqual(saved["label"], "MINE")
-        self.assertEqual((saved["total_steps"], saved["handover_sigma"]), (6, 0.923077))
+        self.assertEqual((saved["total_steps"], saved["handover_sigma"]), (12, 0.923077))
         self.assertEqual(saved["low"], load_pair_recipes()[0]["low"])
         self.assertTrue(saved["date"])
         renamed = change_user_recipes("rename", {"name": "Close-up · 2 MP", "new_name": "Close"}, self.path, self.shipped)
@@ -327,7 +344,7 @@ class UserRecipeTests(unittest.TestCase):
 
     def test_refusals(self):
         with self.assertRaisesRegex(ValueError, "already exists"):
-            change_user_recipes("save", {"recipe": self.mine("Natural skin · 2 MP")}, self.path, self.shipped)
+            change_user_recipes("save", {"recipe": self.mine("Pika Turbo · 2 MP")}, self.path, self.shipped)
         change_user_recipes("save", {"recipe": self.mine()}, self.path, self.shipped)
         with self.assertRaisesRegex(ValueError, "already exists"):
             change_user_recipes("save", {"recipe": self.mine()}, self.path, self.shipped)
