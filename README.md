@@ -291,6 +291,8 @@ Luna-H3-Render lets you see a take before you pay for its second pass. It is opt
 - With an external song, keep the same song and start between a draft and its final: the save node takes the song from your
   loader.
 - For one clip. In a chain of clips (`low_res_head` connected) use Full render.
+- In a Luna-H3-ShotList film it works for a scene that starts fresh: a final is a take like any other, a draft never is.
+  See [Draft and Finalize in a film](docs/shotlist-scene-row.md#draft-and-finalize-in-a-film).
 
 ### How it works
 

@@ -44,6 +44,53 @@ A row with an explicit seed repeats that seed. Leaving the seed blank gives a re
 
 For exact length, set each row’s optional `keep_frames` to the number of frames it contributes to the final picture. H3 renders its full grid length. For a carried row the cut can move inside the shared head, keeping the picture aligned with absolute master time. Set the top-level `audio_fade_frames` for one fade at the end of the finished film. At 24 fps a value of 60 gives a 2.5-second fade. Per-scene previews keep their original audio. The managed Luna-SaveVideo stages the film privately and publishes the numbered MP4 after the audio mux succeeds. A cancelled encode preserves previously finished films.
 
+## Draft and Finalize in a film
+
+**Luna-H3-Render** makes a scene in two goes: a draft to look at, then the final of the draft you choose. In a film this works for a fresh scene (`overlap` 0) with **make** on This scene.
+
+| | What is queued | What comes of it |
+|---|---|---|
+| Draft | The scene's normal graph without the wire on Luna-H3-Sampler.low_res_head, and Luna-H3-Render (`mode` draft) on the sampler's `render`. To see it, connect a Luna-SaveVideo of its own to ChainJoin `images` and `clip_audio`, with `preview_fps` on its frame_rate. | A small video with its sound and a file in `output/luna_h3_drafts`. No take: the film, its selections and its saved endings stay as they are. With a blank seed each draft gets a new one. |
+| Finalize | The same graph with `mode` finalize, the draft's own name in `draft` and the `finalize_strength`. | A candidate take like any other. Select it, continue from it, resume or join with it. It does not need the draft any more. |
+
+- A take belongs to the scene, however it was made. A final and a full render of the same scene are both current, whichever of the graphs asks. Changing the prompt, the media, the timing, the size or a sampler setting makes both stale.
+- The final has to be made with the sampler settings the film's normal graph has. `finalize_strength` is free.
+- Finalize takes a draft only for the scene it was made for, as that scene is now. If the prompt, direction, media, timing, sound, size, model or a pass 1 setting changed since, it stops and names what changed. Pass 2's settings and where the scene is cut may change. A fixed scene seed has to be the draft's; a blank one takes any.
+- The newest 20 drafts of all films and workflows stay on disk. A draft that is gone, one from another scene, and `newest` are refused.
+- A continued scene, and every **make** but This scene, needs Full render.
+
+### Request contract
+
+`POST /lunasave/shot-list/takes` takes `script`, `workflow_prompt` (the normal graph or any of the two above), `unique_id` (the ShotList node), `scene` (from 1) and `action`.
+
+`action: "drafts"` lists the scene's drafts, newest first, and makes nothing:
+
+```json
+{"drafts": [{"id": "20261220-111614-s12345", "film_id": "…", "scene_id": "scene-1", "made": 1766222174, "seed": 12345,
+             "frames": 294, "width": 1344, "height": 768, "final_width": 1920, "final_height": 1088,
+             "sampler": "euler", "lora": "pika_8step.safetensors", "pass_1": {"steps": 8, "lowres_scale": 0.7, "…": "…"},
+             "usable": true, "reason": ""}]}
+```
+
+`usable` false comes with the sentence a Finalize would stop with. `action: "list"` and `"select"` answer as before; every take also has `final`, null for a full render:
+
+```json
+{"final": {"draft": "20261220-111614-s12345", "strength": 0.3,
+           "pass_1": {"lora": "…", "strength": 1.0, "shift": 12.0, "audio_shift": 3.0, "sampler": "euler", "cfg": 1.0,
+                      "scheduler": "simple", "steps": 8, "lowres_scale": 0.7},
+           "pass_2": {"lora": "…", "strength": 1.0, "shift": 12.0, "audio_shift": 3.0, "sampler": "euler", "cfg": 1.0,
+                      "scheduler": "simple", "steps": 4, "upscaler": "…"}}}
+```
+
+The two nodes a request adds or changes, here for Finalize:
+
+```json
+{"11": {"class_type": "Luna-H3-Sampler", "inputs": {"…": "as in the film, without low_res_head", "render": ["900", 0]}},
+ "900": {"class_type": "Luna-H3-Render", "inputs": {"mode": "finalize", "draft": "20261220-111614-s12345", "finalize_strength": 0.3}}}
+```
+
+Draft has `"mode": "draft", "draft": "newest"`, and the scene's prompt on `prompt_text` if the draft should keep it as text. The sampler's text output names the draft it saved: `DRAFT 20261220-111614-s12345 saved`. ChainRemember and ChainJoin stay in the graph in both. Run a Draft for its preview saver, a Finalize for ChainJoin.
+
 ## Carry a saved ending from A into B
 
 Use the same film name on **Luna-H3-ChainContinue** and **Luna-H3-ChainRemember**. Both take ShotList.chain and ShotList.overlap. ChainContinue takes the current, unsampled AV latent (with its song lock when the row asks for external sound). Connect its latent and low_res_head to Luna-H3-Sampler.latent_image and low_res_head. Send the sampler's latent and low_res_latent into ChainRemember. Decode from ChainRemember.latent so saving the ending is on the execution path. For a scene opening, connect AssetLoader.start_picture and the video VAE to ChainContinue, and pass the H3 positive conditioning through it.

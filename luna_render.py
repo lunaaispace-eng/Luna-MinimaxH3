@@ -29,7 +29,7 @@ finalize_strength is how much Finalize may change the draft, as denoise on a KSa
 
 Connect render to Luna-H3-Sampler.render. For the text file beside the video, connect your prompt text to prompt_text, and prompt_text here to Luna-SaveVideo.prompt_text: a final then gets its draft's own prompt. With an external song, keep the same song and start between a draft and its final.
 
-For one clip. In a chain of clips (low_res_head connected) use Full render.
+For one clip. In a chain of clips (low_res_head connected) use Full render. In a Luna-H3-ShotList film: a scene that starts fresh, on This scene, with the draft picked by name; the final is a take of that scene, a draft never is.
 """
 
 
