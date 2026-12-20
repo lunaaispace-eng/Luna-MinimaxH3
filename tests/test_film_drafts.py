@@ -3,10 +3,10 @@ tiny model on the CPU), ChainRemember, ChainJoin and the take store. Plan `plans
 
 Imports the harness first: it puts ComfyUI in CPU mode, so this file runs with the other harness files.
 """
+import asyncio
 import json
 import os
 import sys
-from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -96,9 +96,10 @@ class Film:
 
     def pick(self, graph):
         inputs = graph["s"]["inputs"]
-        shotlist = shot_list.LunaFilmShotList()
-        shotlist._film_manager = SimpleNamespace(inputs={}, reset=lambda: None, frames_per_batch=1)
-        result = shotlist.pick(inputs["script"], scene=inputs["scene"], make=inputs["make"], workflow_prompt=graph, unique_id="s")
+        if not inputs.get("requeue"):       # one node object serves a whole-film run, as ComfyUI keeps it
+            self.shotlist = shot_list.LunaFilmShotList()
+            self.shotlist._film_manager = SimpleNamespace(inputs={}, reset=lambda: None, frames_per_batch=1)
+        result = self.shotlist.pick(inputs["script"], scene=inputs["scene"], make=inputs["make"], workflow_prompt=graph, unique_id="s")
         return dict(zip(OUT, result["result"]))
 
     def run(self, mode=None, number=1, draft="newest", strength=0.3, make="This scene", requeue=0):
@@ -140,6 +141,22 @@ class Film:
         """Every file of the take store but the databases, with its bytes; the databases' rows are read by review and pin."""
         root = self.folder / "output" / "h3_takes"
         return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file() and p.suffix != ".sqlite"}
+
+    def ask(self, action, number=1, graph=None, **asked):
+        """What the Director and the review window send to /lunasave/shot-list/takes."""
+        body = {"script": self.script, "workflow_prompt": graph or self.graph(), "unique_id": "s", "scene": number, "action": action, **asked}
+
+        async def read():
+            return body
+        answer = asyncio.run(shot_list._review_takes(SimpleNamespace(json=read)))
+        return answer.status, json.loads(answer.text)
+
+    def stale(self, number=1, **asked):
+        return {take["id"]: take["stale"] for take in self.review(number, **asked)["takes"]}
+
+    def draft(self, number=1):
+        self.run("draft", number)
+        return luna_drafts.list_drafts()[0]["id"]
 
     def folders(self):
         root = self.folder / "output" / "h3_takes" / self.id
@@ -246,3 +263,196 @@ def test_only_what_pass_1_reads_counts_for_a_draft(film):
     changed = seen()
     (film.folder / "input" / "actor.png").write_bytes(b"another face")
     assert seen()[0] == changed[0] and seen()[1] != changed[1]
+
+
+# --- A checked draft becomes a take ------------------------------------------------------------------------------------
+
+def test_draft_then_finalize_is_a_selectable_take(film):
+    film.run()                                              # 12345 is taken, so the draft has a seed of its own
+    draft = film.draft()
+    made = film.run("finalize", draft=draft)
+    assert f"FINAL of draft {draft}" in made.text
+    sibling = film.run().take
+    finishing = dict(mode="finalize", draft=draft)
+    assert len(film.stale()) == 3 and not any(film.stale().values())
+    assert film.stale(**finishing) == film.stale()
+    assert film.review()["selected"] is None                # a candidate, as any single scene
+    for rows in (film.rows(), film.rows(**finishing)):
+        for uid in (made.take, sibling):
+            assert store.select(film.id, rows, 0, uid)["selected"] == uid
+    seed = luna_drafts.draft_info(draft)["seed"]
+    take = next(t for t in film.review()["takes"] if t["id"] == made.take)
+    assert seed != 12345 and take["render_seed"] == str(seed) and made.out["seed"] == seed
+
+
+def test_the_final_says_how_it_was_made(film):
+    draft = film.draft()
+    made = film.run("finalize", draft=draft, strength=0.35)
+    full = film.run().take
+    final = {"draft": draft, "strength": 0.35,
+             "pass_1": {"lora": "none", "strength": 0.8, "shift": 12.0, "audio_shift": 3.0, "sampler": "euler", "cfg": 1.0,
+                        "scheduler": "simple", "steps": 2, "lowres_scale": 0.5},
+             "pass_2": {"lora": "none", "strength": 0.8, "shift": 12.0, "audio_shift": 3.0, "sampler": "lcm", "cfg": 1.0,
+                        "scheduler": "simple", "steps": 2, "upscaler": "none"}}
+    assert {t["id"]: t["final"] for t in film.review()["takes"]} == {made.take: final, full: None}
+    for uid, expected in ((made.take, final), (full, None)):
+        manifest = json.loads((store.folder(film.id, uid) / "take.json").read_text(encoding="utf8"))
+        assert manifest.get("final") == expected
+
+
+def test_a_final_leads_into_continue(film):
+    film.scenes = [scene("a"), scene("b", overlap=39)]
+    made = film.run("finalize", draft=film.draft())
+    ending = h3_chain._load(str(store.folder(film.id, made.take) / "ending.latent"))
+    assert ending["video"].shape[-2:] == (4, 4) and ending["low_video"].shape[-2:] == (2, 2)
+    store.select(film.id, film.rows(), 0, made.take)
+    child = film.run(number=2)
+    shared = h3_chain.video_steps(39)
+    assert torch.equal(child.latent["samples"].unbind()[0][:, :, :shared], ending["video"][:, :, -shared:].to(torch.float32))
+    assert film.stale(2) == {child.take: False}
+
+
+def test_a_mixed_film_resumes_and_joins(film):
+    film.scenes = [scene("a"), scene("b", overlap=39), scene("c")]
+    for number, mode in ((1, None), (2, None), (3, "finalize")):
+        made = film.run(mode, number, draft=film.draft(number) if mode else "newest")
+        store.select(film.id, film.rows(), number - 1, made.take)
+    kept = store.pin(film.id, film.rows())
+    assert store.first_incomplete(film.id, film.rows(), kept) == 3
+    assert film.ask("check", make="Resume")[1] == {"ready": True, "first_render_scene": None, "selected": kept}
+    assert film.ask("check", make="Join only")[1]["ready"] is True
+    runs = [film.run(number=1, make="Join only", requeue=step) for step in range(3)]
+    assert [run.take for run in runs] == kept and not any(run.sampled for run in runs)
+    assert sum(run.images.shape[0] for run in runs) == plan_scenes(film.script)["film_frames"]
+
+
+def test_two_drafts_of_one_seed_and_another_strength_are_all_current(film):
+    film.scenes[0]["seed"] = 12
+    one, two = film.draft(), film.draft()
+    finals = [film.run("finalize", draft=draft, strength=strength).take for draft, strength in ((one, 0.3), (two, 0.3), (one, 0.35))]
+    assert len(set(finals)) == 3
+    assert film.stale() == dict.fromkeys(finals, False) == film.stale(mode="finalize", draft=two, strength=0.5)
+
+
+def test_the_draft_may_go_after_the_take_is_made(film):
+    draft = film.draft()
+    made = film.run("finalize", draft=draft)
+    before = film.review()
+    os.remove(luna_drafts._path(draft))
+    assert film.review() == before and film.stale(mode="finalize", draft=draft) == {made.take: False}
+    store.select(film.id, film.rows(), 0, made.take)
+    assert store.snapshot(film.id, film.rows(), count=1) == [made.take]
+
+
+def refused(film, draft, number=1):
+    """What a Finalize of it says; the film's store has nothing of it."""
+    before = film.folders(), film.review(number)
+    with pytest.raises(ValueError) as error:
+        film.run("finalize", number, draft=draft)
+    assert (film.folders(), film.review(number)) == before
+    return str(error.value)
+
+
+def test_a_draft_gone_before_the_run_is_refused(film):
+    draft = film.draft()
+    film.draft()
+    os.remove(luna_drafts._path(draft))
+    assert f"the draft {draft} is no longer on disk" in refused(film, draft)
+
+
+def test_an_unrelated_draft_is_refused(film):
+    not_mine = "was not made for this scene of this film. Press Draft on this scene."
+    other_scene = film.draft(2)
+    assert refused(film, other_scene) == f"Draft {other_scene} {not_mine}"
+    own, film.id = film.id, uuid4().hex
+    other_film = film.draft()
+    film.id, film.both_outputs = None, False
+    no_film = film.draft()
+    film.id, film.both_outputs = own, True
+    assert refused(film, other_film) == f"Draft {other_film} {not_mine}"
+    assert refused(film, no_film) == f"Draft {no_film} {not_mine}"
+    film.draft()
+    assert refused(film, "newest") == "Name the draft to finalize. In a film the newest one is not taken by itself."
+    assert film.folders() == []
+
+
+def test_a_changed_scene_refuses_its_draft(film):
+    draft = film.draft(2)
+    says = f"Draft {draft} no longer fits this scene: its {{}} changed since. Restore that, or press Draft."
+
+    def change(**fields):
+        film.scenes[1].update(fields)
+    for names, do, undo in (
+            ("prompt", lambda: change(prompt="She leaves."), lambda: change(prompt="Prompt of b.")),
+            ("direction", lambda: change(direction="slower"), lambda: change(direction="")),
+            ("sound", lambda: change(sound="silent"), lambda: change(sound="native")),
+            ("media", lambda: change(assets=[{"asset_id": "actor", "role": "reference", "purpose": "her hands"}]),
+             lambda: change(assets=film.scenes[0]["assets"])),
+            ("media", lambda: (film.folder / "input" / "actor.png").write_bytes(b"another face"),
+             lambda: (film.folder / "input" / "actor.png").write_bytes(b"her face")),
+            ("timing", lambda: film.scenes[0].update(keep_frames=40), lambda: film.scenes[0].update(keep_frames=KEPT)),
+            ("size or pass 1 settings", lambda: setattr(film, "size", (96, 64)), lambda: setattr(film, "size", (64, 64))),
+            ("size or pass 1 settings", lambda: film.sampler.update(shift_low=9.0), lambda: film.sampler.update(shift_low=12.0)),
+            ("prompt and sound", lambda: change(prompt="She leaves.", sound="silent"),
+             lambda: change(prompt="Prompt of b.", sound="native"))):
+        do()
+        assert refused(film, draft, 2) == says.format(names)
+        undo()
+    assert film.run("finalize", 2, draft=draft).take
+
+
+def test_finishing_settings_and_the_cut_do_not_refuse_it(film):
+    film.scenes[0] = scene("a")
+    draft = film.draft()
+    film.sampler.update(total_steps=5, shift_high=5.0, rho=0.25)
+    film.scenes[1] = scene("b", overlap=39)
+    made = film.run("finalize", draft=draft, strength=0.5)
+    assert made.images.shape[0] == FRAMES - 17              # the cut the film has now
+    assert film.stale() == {made.take: False}
+
+
+def test_a_fixed_seed_has_to_be_the_drafts(film):
+    film.scenes[0]["seed"] = 12
+    draft = film.draft()
+    film.scenes[0]["seed"] = 34
+    assert refused(film, draft) == f"Draft {draft} has seed 12, the scene is set to 34. Set the scene's seed to 12 or to Auto."
+    del film.scenes[0]["seed"]
+    auto = film.run("finalize", draft=draft)
+    assert auto.out["seed"] == 12 and film.stale() == {auto.take: False}
+    film.scenes[0]["seed"] = 12
+    fixed = film.run("finalize", draft=draft)
+    assert film.stale()[fixed.take] is False
+
+
+def test_a_final_expires_as_any_take(film):
+    film.scenes = [scene("a"), scene("b", overlap=39)]
+    draft = film.draft()
+    first = film.run("finalize", draft=draft).take
+    second = film.run("finalize", draft=draft).take
+    store.select(film.id, film.rows(), 0, first)
+    child = film.run(number=2).take
+    store.select(film.id, film.rows(), 1, child)
+    store.select(film.id, film.rows(), 0, second)
+    assert film.stale(2) == {child: True}                   # its parent was replaced
+    for change, undo in ((dict(shift_high=5.0), dict(shift_high=12.0)), (dict(total_steps=6), dict(total_steps=4))):
+        film.sampler.update(change)
+        assert film.stale() == {first: True, second: True}
+        film.sampler.update(undo)
+    film.scenes[0]["prompt"] = "She leaves."
+    assert film.stale() == {first: True, second: True}
+
+
+def test_the_route_lists_this_scenes_drafts(film):
+    first, _other, second = film.draft(), film.draft(2), film.draft()
+    for graph in (film.graph(), film.graph("finalize", draft=first)):
+        status, answer = film.ask("drafts", graph=graph)
+        assert status == 200
+        assert [(d["id"], d["usable"], d["reason"]) for d in answer["drafts"]] == [(second, True, ""), (first, True, "")]
+    assert {"made", "seed", "width", "final_width", "frames", "pass_1", "sampler", "lora"} <= set(answer["drafts"][0])
+    film.scenes[0]["prompt"] = "She leaves."
+    drafts = film.ask("drafts")[1]["drafts"]
+    assert [d["usable"] for d in drafts] == [False, False] and "its prompt changed since" in drafts[0]["reason"]
+    film.scenes = [scene("a"), scene("b", overlap=39)]
+    assert film.ask("drafts", 2)[1]["drafts"][0]["reason"] == f"Scene 2 {CONTINUE}"
+    assert film.ask("drafts", 3)[0] == 400
+    assert film.folders() == []

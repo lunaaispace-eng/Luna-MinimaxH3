@@ -21,13 +21,13 @@ from comfy_execution.graph_utils import ExecutionBlocker
 try:
     from . import shotlist_drafts as drafts
     from . import shotlist_takes as takes
-    from .shotlist_revision import draft_rows, render_choice, take_rows
+    from .shotlist_revision import draft_rows, final_settings, render_choice, take_rows
     from .shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from .shot_plan import clock, plan_scenes
 except ImportError:  # imported flat by the unit tests
     import shotlist_drafts as drafts
     import shotlist_takes as takes
-    from shotlist_revision import draft_rows, render_choice, take_rows
+    from shotlist_revision import draft_rows, final_settings, render_choice, take_rows
     from shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from shot_plan import clock, plan_scenes
 
@@ -246,13 +246,19 @@ class LunaShotList:
                 rows = meta_batch.shotlist_rows
             record = dict(rows[n - 1])
             prefix = meta_batch.shotlist_prefix if whole else []
+            final = None
+            if choice:
+                drawn = draft_rows(plan, workflow_prompt, unique_id)
+                if not drafting:
+                    final = drafts.final(choice, film_id, drawn[n - 1], final_settings(workflow_prompt, choice["sampler"]))
             if drafting:
-                record["take"] = drafts.begin(film_id, draft_rows(plan, workflow_prompt, unique_id), n - 1)
+                record["take"] = drafts.begin(film_id, drawn, n - 1)
             elif n <= len(prefix):
                 record["take"] = takes.reuse(film_id, rows, n - 1, prefix)
             else:
                 record["take"] = takes.begin_render(film_id, rows, n - 1, automatic=whole,
-                                                    expected_prefix=meta_batch.shotlist_emitted if whole else None)
+                                                    expected_prefix=meta_batch.shotlist_emitted if whole else None,
+                                                    final=final)
             if whole:
                 meta_batch.shotlist_emitted.append(record["take"]["id"])
         elif record and record["sound"] == "native" and record["overlap"]:
@@ -348,6 +354,12 @@ if PromptServer is not None:
             film = plan.get("film_id")
             if not film:
                 raise ValueError("Save the film in the ShotList editor to enable takes")
+            if body.get("action") == "drafts":
+                rows = await asyncio.to_thread(draft_rows, plan, graph, body["unique_id"])
+                index = int(body["scene"]) - 1
+                if not 0 <= index < len(rows):
+                    raise ValueError("The film has no such scene.")
+                return web.json_response({"drafts": await asyncio.to_thread(drafts.for_scene, film, rows, index)})
             # Only a read-only historical comparison can use the literal old wiring.
             rows = await asyncio.to_thread(take_rows, plan, graph, body["unique_id"],
                                            as_wired=body.get("as_wired") is True and body.get("action") == "list")

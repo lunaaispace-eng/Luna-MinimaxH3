@@ -199,6 +199,23 @@ def render_choice(graph, uid):
     return picked[0] if picked else None
 
 
+def final_settings(graph, sampler_id):
+    """Pass 2 as it is set on the sampler: what a final is finished with."""
+    inputs = graph[sampler_id]["inputs"]
+
+    def setting(name):
+        value = inputs.get(name)
+        if not _link(value, graph):
+            return value
+        source = graph[value[0]]        # a wired KSamplerSelect, or whatever else stands there
+        name = source.get("inputs", {}).get("sampler_name")
+        return name if isinstance(name, str) else source["class_type"]
+
+    steps = [setting("total_steps"), setting("transition")]
+    return {**{name: setting(f"{name}_high") for name in ("lora", "strength", "shift", "audio_shift", "sampler", "cfg", "scheduler")},
+            "steps": steps[0] - steps[1] if all(type(n) is int for n in steps) else None, "upscaler": setting("upscaler_model")}
+
+
 def _chain_head(graph, inputs):
     """The small ending that belongs to this sampler's latent, when both come from ChainContinue."""
     link = inputs.get("latent_image")

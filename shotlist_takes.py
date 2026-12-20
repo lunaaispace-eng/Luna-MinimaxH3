@@ -269,7 +269,8 @@ def _check_index(rows, index):
         raise ValueError(f"Invalid ShotList row index {index!r}")
 
 
-def begin_render(film_id, rows, index, automatic=False, expected_prefix=None):
+def begin_render(film_id, rows, index, automatic=False, expected_prefix=None, final=None):
+    """Open a take of this row. `final`: made by Finalize from a draft (shotlist_drafts.final), with that draft's seed."""
     film_id = _uuid(film_id)
     _check_index(rows, index)
     row = rows[index]
@@ -294,6 +295,8 @@ def begin_render(film_id, rows, index, automatic=False, expected_prefix=None):
                        automatic=bool(automatic), revision=_revision(row),
                        render_seed=_render_seed(db, scene, row, index, take_id),
                        first_id=ids[0], predecessor=ids[index-1] if row.get("predecessor_id") else None)
+        if final:
+            request.update(render_seed=final["seed"], final={key: value for key, value in final.items() if key != "seed"})
         dependencies = {rows[i]["scene_id"]: uid for i, uid in checked}
         details = dict(take=request, dependencies=dependencies,
                        generation=selected[scene]["generation"] if scene in selected else 0)
@@ -376,6 +379,7 @@ def review(film_id, rows, index):
             takes.append(dict(id=uid, selected=uid == current, stale=bool(issue), reason=issue,
                               created_at=rec["created"], automatic=request["automatic"],
                               render_seed=str(render_seed) if render_seed is not None else None,
+                              final=request.get("final"),
                               selected_by=selected[scene]["source"] if uid == current else None))
         return {"takes": takes, "selected": current}
 
