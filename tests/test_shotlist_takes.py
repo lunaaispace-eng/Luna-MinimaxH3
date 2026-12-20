@@ -431,3 +431,38 @@ def test_global_cutoffs_order_concurrent_selections_in_different_films(film, mon
         assert store.pin(fid, rows, at_ns=before) == [None]
         assert store.pin(fid, rows, at_ns=after) == [uid]
 
+
+def test_finalized_fresh_take_survives_normal_review(film):
+    from shotlist_revision import take_rows
+
+    def node(kind, **inputs):
+        return dict(class_type=kind, inputs=inputs)
+
+    plan = {"scenes": [{"chain": dict(scene("a"), overlap=0)},
+                       {"chain": dict(scene("b", previous="a"), overlap=39)}]}
+    full = {
+        "s": node("Luna-H3-ShotListV2"),
+        "c": node("Luna-H3-ChainContinue", chain=["s", 1]),
+        "k": node("Luna-H3-Sampler", latent_image=["c", 0], low_res_head=["c", 1]),
+        "r": node("Luna-H3-ChainRemember", chain=["s", 1],
+                  latent=["k", 0], low_res_latent=["k", 1]),
+        "j": node("Luna-H3-ChainJoin", chain=["s", 1], saved=["r", 0]),
+    }
+    final = deepcopy(full)
+    final["k"]["inputs"].pop("low_res_head")
+    final["k"]["inputs"]["render"] = ["x", 0]
+    final["x"] = node("Luna-H3-Render", mode="finalize",
+                      draft="20261220-111111-s12", finalize_strength=0.30)
+    ordinary = take_rows(plan, full, "s")
+    finishing = take_rows(plan, final, "s")
+    sibling = candidate(film, ordinary, 0)["id"]
+    store.select(film, ordinary, 0, sibling)
+    uid = candidate(film, finishing, 0)["id"]
+    store.select(film, finishing, 0, uid)
+    status = {t["id"]: t["stale"] for t in store.review(film, ordinary, 0)["takes"]}
+    assert status == {sibling: False, uid: False}
+    store.select(film, ordinary, 0, uid)
+    child = candidate(film, ordinary, 1)
+    assert child["predecessor"] == uid
+    store.select(film, ordinary, 1, child["id"])
+    assert store.first_incomplete(film, ordinary, store.pin(film, ordinary)) == 2

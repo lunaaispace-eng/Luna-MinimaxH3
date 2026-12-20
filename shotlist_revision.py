@@ -143,6 +143,82 @@ def _standard_picture(graph, link, remember_id, sampled_nodes):
             all(vae == decode["vae"] for vae in vaes))
 
 
+SAMPLER = "Luna-H3-Sampler"
+_DIRECT = "Connect Luna-H3-Render directly to Luna-H3-Sampler.render, with its mode and draft set on the node."
+
+
+def _link(value, graph):
+    return isinstance(value, list) and len(value) == 2 and isinstance(value[0], str) and value[0] in graph
+
+
+def _film_node(graph, uid, kind, why):
+    """The one node of this kind that takes ShotList.chain."""
+    found = [key for key, node in graph.items() if node.get("class_type") == kind
+             and node.get("inputs", {}).get("chain") == [uid, 8]]
+    if len(found) != 1:
+        raise ValueError(f"Connect ShotList.chain directly to one {kind} {why}")
+    return found[0]
+
+
+def _remember(graph, uid):
+    return _film_node(graph, uid, "Luna-H3-ChainRemember", "for saved takes")
+
+
+def _choices(graph, remember_id):
+    """What Luna-H3-Render tells each sampler on the way to this film's ChainRemember."""
+    found, seen, waiting = {}, set(), [remember_id]
+    while waiting:
+        key = waiting.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        inputs = graph[key].get("inputs", {})
+        waiting += [value[0] for value in inputs.values() if _link(value, graph)]
+        if graph[key].get("class_type") != SAMPLER or inputs.get("render") is None:
+            continue
+        node = graph[inputs["render"][0]] if _link(inputs["render"], graph) else {}
+        values = node.get("inputs", {})
+        mode, draft, strength = (values.get(name) for name in ("mode", "draft", "finalize_strength"))
+        if (node.get("class_type") != "Luna-H3-Render" or not isinstance(mode, str) or not isinstance(draft, str)
+                or type(strength) not in (int, float)):
+            raise ValueError(_DIRECT)
+        found[key] = {"mode": mode, "draft": draft, "strength": float(strength), "sampler": key}
+    return found
+
+
+def render_choice(graph, uid):
+    """Draft or Finalize of this film's sampler, or None when both passes run."""
+    if __package__:
+        from .film_ports import render_graph
+    else:
+        from film_ports import render_graph
+    graph = render_graph(graph) or {}
+    picked = [choice for choice in _choices(graph, _remember(graph, str(uid))).values() if choice["mode"] != "full"]
+    if len(picked) > 1:
+        raise ValueError("Draft and Finalize need one Luna-H3-Sampler in the scene.")
+    return picked[0] if picked else None
+
+
+def _chain_head(graph, inputs):
+    """The small ending that belongs to this sampler's latent, when both come from ChainContinue."""
+    link = inputs.get("latent_image")
+    if _link(link, graph) and link[1] == 0 and graph[link[0]].get("class_type") == "Luna-H3-ChainContinue":
+        return [link[0], 1]
+    return None
+
+
+def _ordinary(graph, remember_id):
+    """The full render this graph stands for: how a take is made is recorded with it, not part of which scene it is."""
+    graph = dict(graph)
+    for key, choice in _choices(graph, remember_id).items():
+        inputs = {name: value for name, value in graph[key]["inputs"].items() if name != "render"}
+        head = _chain_head(graph, inputs)
+        if choice["mode"] != "full" and head and "low_res_head" not in inputs:
+            inputs["low_res_head"] = head   # Draft and Finalize run only without this wire
+        graph[key] = {**graph[key], "inputs": inputs}
+    return graph
+
+
 def take_rows(plan, graph, uid, *, as_wired=False):
     """Fingerprint just the render route plus each row's own library assignments."""
     if not plan.get("scene_routing") or as_wired:
@@ -171,20 +247,15 @@ def _wired_rows(plan, graph, uid, indices):
     else:
         from film_ports import render_graph
     graph = render_graph(graph) or {}
-    remember = [n for n in graph.values() if n.get("class_type") == "Luna-H3-ChainRemember"
-                and n.get("inputs", {}).get("chain") == [uid, 8]]
-    if len(remember) != 1:
-        raise ValueError("Connect ShotList.chain directly to one Luna-H3-ChainRemember for saved takes")
-    joined = [n for n in graph.values() if n.get("class_type") == "Luna-H3-ChainJoin"
-              and n.get("inputs", {}).get("chain") == [uid, 8]]
-    if len(joined) != 1:
-        raise ValueError("Connect ShotList.chain directly to one Luna-H3-ChainJoin to finish each saved take")
+    remember_id = _remember(graph, uid)
+    graph = _ordinary(graph, remember_id)
+    remember = graph[remember_id]["inputs"]
+    joined = graph[_film_node(graph, uid, "Luna-H3-ChainJoin", "to finish each saved take")]["inputs"]
     seen, active, libraries = {}, set(), {}
     first_look = False
 
     prepared = {}
     neutral_kinds = set()
-    remember_id = next(k for k, node in graph.items() if node is remember[0])
 
     def prepare(key):
         nonlocal first_look
@@ -213,7 +284,7 @@ def _wired_rows(plan, graph, uid, indices):
             neutral_kinds.add(kind)
         return kind, inputs
 
-    def upstream(value, explicit):
+    def upstream(value, explicit, other_head):
         if not (isinstance(value, list) and len(value) == 2 and isinstance(value[0], str)
                 and isinstance(value[1], int) and value[0] in graph):
             return value
@@ -227,7 +298,12 @@ def _wired_rows(plan, graph, uid, indices):
             if key not in prepared:
                 prepared[key] = prepare(key)
             kind, inputs = prepared[key]
-            hashed = {k: upstream(v, explicit) for k, v in inputs.items()}
+            if other_head and kind == SAMPLER and (head := _chain_head(graph, inputs)):
+                if inputs.get("low_res_head") == head:
+                    inputs = {k: v for k, v in inputs.items() if k != "low_res_head"}
+                elif "low_res_head" not in inputs:
+                    inputs = {**inputs, "low_res_head": head}
+            hashed = {k: upstream(v, explicit, other_head) for k, v in inputs.items()}
             if kind in explicit:
                 field, default = _NEUTRAL_INPUTS[kind]
                 hashed.setdefault(field, default)
@@ -235,14 +311,13 @@ def _wired_rows(plan, graph, uid, indices):
             active.remove(key)
         return (seen[key], slot)
 
-    def render_path(explicit):
+    def render_path(explicit, other_head=False):
         seen.clear()
-        path = {k: upstream(v, explicit) for k, v in remember[0]["inputs"].items()
-                if k in ("latent", "low_res_latent")}
-        picture = joined[0]["inputs"].get("images")
+        path = {k: upstream(v, explicit, other_head) for k, v in remember.items() if k in ("latent", "low_res_latent")}
+        picture = joined.get("images")
         if not _standard_picture(graph, picture, remember_id, seen):
-            path["picture"] = upstream(picture, explicit)
-        path["delivery"] = upstream(joined[0]["inputs"].get("audio"), explicit)
+            path["picture"] = upstream(picture, explicit, other_head)
+        path["delivery"] = upstream(joined.get("audio"), explicit, other_head)
         return path
 
     render = render_path(())
@@ -263,8 +338,10 @@ def _wired_rows(plan, graph, uid, indices):
                 uses_card_text = True
     # At most three legacy encodings. Decode media and inspect node schemas only once.
     kinds = sorted(neutral_kinds)
-    equivalents = [render_path(explicit) for size in range(1, len(kinds) + 1)
-                   for explicit in combinations(kinds, size)]
+    encodings = [explicit for size in range(len(kinds) + 1) for explicit in combinations(kinds, size)]
+    equivalents = [render_path(explicit) for explicit in encodings[1:]]
+    # ChainContinue has no ending to give a fresh row, so there the head wire makes no difference.
+    other_heads = [render_path(explicit, True) for explicit in encodings]
     rows = []
     mixed = len({s["chain"]["sound"] for s in plan["scenes"]}) > 1
     for index in indices:
@@ -294,7 +371,8 @@ def _wired_rows(plan, graph, uid, indices):
 
         canonical = timed_assets(False, scene_timing=True)
         row["render_revision"] = _digest([render, canonical])
-        revisions = dict.fromkeys(_digest([path, data]) for path in [render, *equivalents]
+        paths = [render, *equivalents, *([] if row["overlap"] else other_heads)]
+        revisions = dict.fromkeys(_digest([path, data]) for path in paths
                                   for data in [canonical, assets, timed_assets(False), timed_assets(True),
                                                timed_assets(True, scene_timing=True)])
         revisions.pop(row["render_revision"])
