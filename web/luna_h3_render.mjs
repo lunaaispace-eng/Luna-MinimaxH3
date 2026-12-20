@@ -25,10 +25,24 @@ export function hit(x, y, width) {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const two = (n) => String(n).padStart(2, "0");
 
+// What nearly every H3 LoRA's file name carries: it tells no two drafts apart.
+const COMMON = ["minimax", "minimaxh3", "h3", "full", "lora", "comfy", "comfyui", "resized", "avg", "bf16", "fp16"];
+
+/** A LoRA's file name, short enough to read in the list. */
+export function loraName(file) {
+    const name = file.split(/[\\/]/).at(-1).replace(/\.safetensors$/i, "");
+    return name.replace(/rank[_-]?(\d+)/i, "r$1").split(/[_-]+/).filter((word) => !COMMON.includes(word.toLowerCase())).join(" ") || name;
+}
+
+/** "lcm · pika flex turbo 8step hd ref2va · ": what the draft knows of pass 1. Drafts from before 2026-12-20 know nothing. */
+function madeWith(draft) {
+    return [draft.sampler, draft.lora && loraName(draft.lora)].filter(Boolean).map((part) => `${part} · `).join("");
+}
+
 function about(draft, day) {
     const made = new Date(draft.made * 1000);
     const time = `${two(made.getHours())}:${two(made.getMinutes())}`;
-    return `${day ? `${made.getDate()} ${MONTHS[made.getMonth()]} ` : ""}${time} · ${Math.round(draft.frames / 24)} s · seed ${draft.seed}`;
+    return `${day ? `${made.getDate()} ${MONTHS[made.getMonth()]} ` : ""}${time} · ${madeWith(draft)}${Math.round(draft.frames / 24)} s · seed ${draft.seed}`;
 }
 
 /** The line under the buttons: the draft Finalize will use. */

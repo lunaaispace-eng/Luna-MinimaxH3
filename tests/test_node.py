@@ -612,6 +612,17 @@ class RenderTests(unittest.TestCase):
         self.assertIn(f"FINAL of draft {item['id']}: its prompt, pictures, seed 7, size and sound", self.text(final))
         self.assertIn("finalize_strength 0.50", self.text(final))
 
+    def test_a_draft_says_what_made_it(self):
+        """The list on Luna-H3-Render tells drafts apart by pass 1's sampler and LoRA."""
+        self.run_node("draft", sampler_low=sampler("lcm"), sampler_high=sampler("euler"))
+        with patch("luna_sampler.folder_paths.get_full_path_or_raise", return_value="x"), \
+                patch("luna_sampler.comfy.utils.load_torch_file", return_value={}), \
+                patch("luna_sampler.comfy.sd.load_lora_for_models", side_effect=lambda model, *_: (model, None)):
+            self.run_node("draft", lora_low="H3/pika.safetensors", strength_low=1.0)
+            self.run_node("draft", lora_low="H3/pika.safetensors", strength_low=0.0)
+        found = [(item["sampler"], item["lora"]) for item in reversed(luna_drafts.list_drafts())]
+        self.assertEqual(found, [("lcm", ""), ("euler", "H3/pika.safetensors"), ("euler", "")])
+
     def test_a_draft_and_its_final_are_one_run_at_the_same_steps(self):
         """Over the disk, through the node: what two_pass_sample gives with a finished pass 1 and the same pass 2."""
         self.run_node("draft", noise_seed=7)

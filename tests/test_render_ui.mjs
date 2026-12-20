@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { draftLine, HEIGHT, hit, layout, MODES, notSaved, press, refusal, stampDraft, targets, withTargets } from "../web/luna_h3_render.mjs";
+import { draftLine, HEIGHT, hit, layout, loraName, MODES, notSaved, press, refusal, stampDraft, targets, withTargets } from "../web/luna_h3_render.mjs";
 
 const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).getTime() / 1000;
 const D1 = { id: "20261220-143210-s12345", made: at(20, 14, 32), frames: 243, seed: 12345 };
@@ -72,6 +72,27 @@ test("the line names the newest, a picked one and a missing one", () => {
     assert.equal(draftLine(D1.id, [D1, D2], NOW), "20 Dec 14:32 · 10 s · seed 12345");
     assert.equal(draftLine("newest", [], NOW), "no draft yet");
     assert.equal(draftLine("20200101-000000-s1", [D1], NOW), "that draft is gone, pick another");
+});
+
+test("the line says which sampler and LoRA made the draft, when the draft knows", () => {
+    const pika = { ...D1, sampler: "lcm", lora: "MiniMaxH3/pika_h3_flex_turbo_8step_hd_ref2va.safetensors" };
+    assert.equal(draftLine(D1.id, [pika], NOW), "20 Dec 14:32 · lcm · pika flex turbo 8step hd ref2va · 10 s · seed 12345");
+    assert.equal(draftLine("newest", [pika], NOW), "newest · 14:32 · lcm · pika flex turbo 8step hd ref2va · 10 s · seed 12345");
+    assert.equal(draftLine(D1.id, [{ ...D1, sampler: "euler", lora: "" }], NOW), "20 Dec 14:32 · euler · 10 s · seed 12345");    // one can be loaded before the sampler
+    assert.equal(draftLine(D1.id, [{ ...pika, sampler: null }], NOW), "20 Dec 14:32 · pika flex turbo 8step hd ref2va · 10 s · seed 12345");
+});
+
+test("a LoRA's name without its folder and the words every H3 LoRA carries", () => {
+    const names = {
+        "MiniMaxH3/minimax_h3_DMAD_8step_full_lora_avg_rank_58_bf16.safetensors": "DMAD 8step r58",
+        "MiniMaxH3\\pika_h3_flex_turbo_4step_ref2va_lite_r32.safetensors": "pika flex turbo 4step ref2va lite r32",
+        "minimax_h3_ref2v_lightx2v_turbo_4step_v0.1_resized_avg_rank_20_bf16.safetensors": "ref2v lightx2v turbo 4step v0.1 r20",
+        "pika_h3_flex_ref2va_v1_bf16.safetensors": "pika flex ref2va v1",
+        "pika_h3_flex_ref2va_v1_avg_rank_55_bf16.safetensors": "pika flex ref2va v1 r55",
+        "H3-PK-Parasyte-Turbo.safetensors": "PK Parasyte Turbo",
+        "minimax_h3_lora.safetensors": "minimax_h3_lora",      // nothing would be left: the name as it is
+    };
+    for (const [file, short] of Object.entries(names)) assert.equal(loraName(file), short);
 });
 
 test("every button and the list are hit where they are drawn, at 300 and 600 wide", () => {
