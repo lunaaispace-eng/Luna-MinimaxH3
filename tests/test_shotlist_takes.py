@@ -466,3 +466,38 @@ def test_finalized_fresh_take_survives_normal_review(film):
     assert child["predecessor"] == uid
     store.select(film, ordinary, 1, child["id"])
     assert store.first_incomplete(film, ordinary, store.pin(film, ordinary)) == 2
+
+def test_project_selection_isolation_and_reopen(tmp_path, film, monkeypatch):
+    import project_media
+    other = uuid4().hex
+    root = tmp_path / "Projects"
+    monkeypatch.setattr(project_media, "_settings", lambda: tmp_path / "prefs.json")
+    with (tmp_path / "prefs.json").open("w") as stream:
+        json.dump({"root": str(root)}, stream)
+    paths = []
+    for fid in (film, other):
+        pid = uuid4().hex
+        project = root / ("First--" + pid)
+        folder = project / "Films" / ("Same--" + fid)
+        folder.mkdir(parents=True)
+        for file, value in [(project / "project.json", {"id":pid}),
+                            (folder / "film.json", {"film_id":fid, "project_id":pid})]:
+            with file.open("w") as stream:
+                json.dump(value, stream)
+        paths.append(folder)
+    rows = [scene("one")]
+    first = candidate(film, rows, 0, automatic=True)
+    before = store.selection_cutoff(film)
+    second = candidate(film, rows, 0)
+    store.select(film, rows, 0, second["id"])
+    assert store.pin(film, rows, at_ns=before) == [first["id"]]
+    assert store.pin(film, rows) == [second["id"]]
+    assert store.pin(other, rows) == [None]
+    assert store.folder(film, first["id"]).parent == paths[0] / "Takes"
+    assert (paths[0] / "Takes/selection_clock.sqlite").is_file()
+    assert not (tmp_path / "h3_takes").exists()
+    with pytest.raises(ValueError):
+        project_media.require_binding(film, uuid4().hex)
+    paths[0].rename(paths[0].with_name("removed"))
+    with pytest.raises(ValueError):
+        project_media.require_binding(film, paths[0].parents[1].name[-32:])

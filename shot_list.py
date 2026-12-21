@@ -19,12 +19,14 @@ from uuid import uuid4
 from comfy_execution.graph_utils import ExecutionBlocker
 
 try:
+    from . import project_media
     from . import shotlist_drafts as drafts
     from . import shotlist_takes as takes
     from .shotlist_revision import draft_rows, final_settings, render_choice, take_rows
     from .shotlist_conditioning import bind_scene, route_batch, TEMPLATE
     from .shot_plan import clock, plan_scenes
 except ImportError:  # imported flat by the unit tests
+    import project_media
     import shotlist_drafts as drafts
     import shotlist_takes as takes
     from shotlist_revision import draft_rows, final_settings, render_choice, take_rows
@@ -169,6 +171,8 @@ class LunaShotList:
         if make not in MODES:
             raise ValueError(f"[{NODE}] Unknown queue mode {make!r}")
         film_id = plan.get("film_id")
+        if plan.get("project_id"):
+            project_media.require_binding(film_id, plan["project_id"])
         if make in (FROM_SCENE, RESUME, JOIN) and not film_id:
             raise ValueError(f"[{NODE}] Save the film in the ShotList editor before using {make}.")
         if not 1 <= int(scene) <= len(scenes):
@@ -317,6 +321,7 @@ if PromptServer is not None:
     def _pin_on_submit(payload):
         graph = payload.get("prompt", {})
         token = None
+        project_tokens = {}
         for uid in list(graph):
             node = graph[uid]
             if node.get("class_type") not in (NODE, LIST):
@@ -335,6 +340,18 @@ if PromptServer is not None:
             # A single clock transaction also pins all literal scenes at the same instant.
             inputs.pop("take_selection", None)
             inputs["take_selection_clock"] = "unavailable"
+            if isinstance(script, str):
+                try:
+                    film = json.loads(script)
+                except ValueError:
+                    film = {}
+                if isinstance(film, dict) and film.get("project_id"):
+                    fid = film.get("film_id")
+                    project_media.require_binding(fid, film["project_id"])
+                    if fid not in project_tokens:
+                        project_tokens[fid] = str(takes.selection_cutoff(fid))
+                    inputs["take_selection_clock"] = project_tokens[fid]
+                    continue
             if token is None:
                 token = str(takes.selection_cutoff())
             inputs["take_selection_clock"] = token
@@ -342,6 +359,15 @@ if PromptServer is not None:
 
     if hasattr(PromptServer.instance, "add_on_prompt_handler"):
         PromptServer.instance.add_on_prompt_handler(_pin_on_submit)
+
+    @PromptServer.instance.routes.get("/lunasave/shot-list/project/{project_id}/{film_id}")
+    async def _project_storage(request):
+        try:
+            await asyncio.to_thread(project_media.require_binding, request.match_info["film_id"],
+                                    request.match_info["project_id"])
+            return web.json_response({"project_storage": 1})
+        except (ValueError, KeyError, OSError):
+            return web.json_response({"error": "Connect the Director Projects folder first."}, status=400)
 
     @PromptServer.instance.routes.post("/lunasave/shot-list/takes")
     async def _review_takes(request):
@@ -354,6 +380,8 @@ if PromptServer is not None:
             film = plan.get("film_id")
             if not film:
                 raise ValueError("Save the film in the ShotList editor to enable takes")
+            if plan.get("project_id"):
+                await asyncio.to_thread(project_media.require_binding, film, plan["project_id"])
             if body.get("action") == "drafts":
                 rows = await asyncio.to_thread(draft_rows, plan, graph, body["unique_id"])
                 index = int(body["scene"]) - 1

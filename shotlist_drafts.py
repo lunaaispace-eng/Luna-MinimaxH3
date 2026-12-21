@@ -28,7 +28,13 @@ def _files():
 
 
 def _of_scene(film_id, scene_id):
-    return [item for item in _files().list_drafts() if item.get("film_id") == film_id and item.get("scene_id") == scene_id]
+    if __package__:
+        from . import project_media
+    else:
+        import project_media
+    files = _files()
+    drafts = files.list_drafts(film_id=film_id) if project_media.film_directory(film_id) is not None else files.list_drafts()
+    return [item for item in drafts if item.get("film_id") == film_id and item.get("scene_id") == scene_id]
 
 
 def continues(number):

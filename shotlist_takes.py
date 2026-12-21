@@ -53,12 +53,21 @@ def _root():
     return _child(output, "h3_takes")
 
 
+def _project(film_id):
+    if not film_id:
+        return None
+    media = import_module(".project_media", __package__) if __package__ else import_module("project_media")
+    return media.film_directory(_uuid(film_id))
+
+
 def _film(film_id):
-    return _child(_root(), _uuid(film_id))
+    project = _project(film_id)
+    return _child(project, "Takes") if project else _child(_root(), _uuid(film_id))
 
 
-def _clock_path():
-    root = _root()
+def _clock_path(film_id=None):
+    project = _project(film_id)
+    root = _child(project, "Takes") if project else _root()
     root.mkdir(exist_ok=True, parents=True)
     path = _child(root, "selection_clock.sqlite")
     db = sqlite3.connect(path, timeout=60, isolation_level=None)
@@ -78,9 +87,9 @@ def _tick(db, schema):
                          DO UPDATE SET ns=max(ns+1, excluded.ns) RETURNING ns""", (time.time_ns(),)).fetchone()[0]
 
 
-def selection_cutoff():
+def selection_cutoff(film_id=None):
     """Reserve a submission token before a dynamically linked film or its rows are known."""
-    db = sqlite3.connect(_clock_path(), timeout=60, isolation_level=None)
+    db = sqlite3.connect(_clock_path(film_id), timeout=60, isolation_level=None)
     try:
         db.execute("BEGIN IMMEDIATE")
         token = _tick(db, "main")
@@ -175,10 +184,10 @@ def _ids(rows, selected):
     return [selected[r["scene_id"]]["id"] if r["scene_id"] in selected else None for r in rows]
 
 
-def _pick(db, scene, take_id, source):
+def _pick(db, scene, take_id, source, film_id=None):
     # Attach only after checking all media. The per-film selection, its history entry and
     # the shared clock then commit together in SQLite's multi-database rollback journal.
-    db.execute("ATTACH DATABASE ? AS clock_db", (str(_clock_path()),))
+    db.execute("ATTACH DATABASE ? AS clock_db", (str(_clock_path(film_id)),))
     ns = _tick(db, "clock_db")
     # Preserve the last selection from a pre-history database before changing it for the first time.
     db.execute("""INSERT INTO selection_history SELECT scene, 0, id FROM selected WHERE scene=?
@@ -342,7 +351,7 @@ def publish(take, row):
                 info["selection_conflict"] = True
                 db.execute("UPDATE takes SET request=? WHERE id=?", (json.dumps(info), uid))
             else:
-                _pick(db, scene, uid, "automatic")
+                _pick(db, scene, uid, "automatic", film_id)
     if conflict:
         raise ValueError(f"Take {uid}: saved as a candidate because the selection changed while rendering")
 
@@ -391,7 +400,7 @@ def select(film_id, rows, index, take_id):
         ids = _ids(rows, _selected(db))
         ids[index] = take_id
         _validate(db, film_id, rows, index, ids, {})
-        _pick(db, rows[index]["scene_id"], take_id, "user")
+        _pick(db, rows[index]["scene_id"], take_id, "user", film_id)
     return review(film_id, rows, index)
 
 

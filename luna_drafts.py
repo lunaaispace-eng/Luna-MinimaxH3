@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+from pathlib import Path
 import re
+import stat
 import time
 
 import torch
@@ -21,6 +23,8 @@ FOLDER = "luna_h3_drafts"
 KEEP = 20
 NEWEST = "newest"
 _NAME = re.compile(r"\d{8}-\d{6}-s\d+")
+_PROJECT_NAME = re.compile(r"([0-9a-f]{32})--(\d{8}-\d{6}-s\d+)")
+_FILM_ID = re.compile(r"[0-9a-f]{32}")
 _ZEROS_FROM = 1024      # an empty 2 MP latent is 56 MB of zeros: from this many values on, only its size is kept
 _ROUTE_READY = False
 _made_here = set()      # the drafts this ComfyUI saved since it started, and how often it could not
@@ -36,22 +40,83 @@ def _now():
     return time.time()
 
 
-def _folder():
-    return os.path.join(_output_dir(), FOLDER)
+def _checked(path):
+    """Reject links, including Windows junctions, before accessing a draft."""
+    path = Path(path).absolute()
+    for part in reversed((path, *path.parents)):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Luna-H3-Render: a draft path contains a link or junction.")
+    return str(path)
+
+
+def _project_directory(film_id):
+    if not isinstance(film_id, str) or not _FILM_ID.fullmatch(film_id):
+        raise ValueError("Luna-H3-Render: invalid film ID.")
+    if __package__:
+        from . import project_media
+    else:
+        import project_media
+    directory = project_media.film_directory(film_id)
+    if directory is None:
+        return None
+    directory = Path(directory)
+    if not directory.is_absolute() or ".." in directory.parts:
+        raise ValueError("Luna-H3-Render: invalid project film directory.")
+    _checked(directory)
+    if not directory.is_dir():
+        raise FileNotFoundError("Luna-H3-Render: the project film directory is unavailable.")
+    return directory
+
+
+def _film_of_id(draft_id):
+    if not isinstance(draft_id, str):
+        raise ValueError("Luna-H3-Render: invalid draft ID.")
+    match = _PROJECT_NAME.fullmatch(draft_id)
+    if match:
+        return match[1]
+    if not _NAME.fullmatch(draft_id):
+        raise ValueError("Luna-H3-Render: invalid draft ID.")
+    return None
+
+
+def _folder(film_id=None):
+    if film_id is not None:
+        directory = _project_directory(film_id)
+        if directory is not None:
+            return _checked(directory / "Drafts")
+    return _checked(Path(_output_dir()) / FOLDER)
 
 
 def _path(draft_id):
-    return os.path.join(_folder(), f"{draft_id}.safetensors")
+    film_id = _film_of_id(draft_id)
+    if film_id is not None:
+        directory = _project_directory(film_id)
+        if directory is None:
+            raise ValueError("Luna-H3-Render: this project draft's film is unavailable.")
+        folder = directory / "Drafts"
+    else:
+        folder = Path(_folder())
+    return _checked(folder / f"{draft_id}.safetensors")
 
 
-def _names():
+def _names(film_id=None):
     """Every draft's name, newest first. A name starts with its day and time, so names sort by age."""
+    folder = _folder(film_id)
     try:
-        files = os.listdir(_folder())
+        files = os.listdir(folder)
     except OSError:
         return []
     names = [file[: -len(".safetensors")] for file in files if file.endswith(".safetensors")]
-    return sorted((name for name in names if _NAME.fullmatch(name)), reverse=True)
+    project = film_id is not None and _project_directory(film_id) is not None
+    valid = ([name for name in names if _PROJECT_NAME.fullmatch(name) and name.startswith(film_id + "--")]
+             if project else [name for name in names if _NAME.fullmatch(name)])
+    for name in valid:
+        _path(name)
+    return sorted(valid, reverse=True)
 
 
 def pack(tree):
@@ -109,7 +174,7 @@ def save_draft(packed, info, scene=None):
         _failed += 1
         raise
     _made_here.add(draft_id)
-    for old in _names()[KEEP:]:
+    for old in _names(_film_of_id(draft_id))[KEEP:]:
         try:
             os.remove(_path(old))
         except OSError as error:
@@ -124,24 +189,33 @@ def _stamp(made):
 def _write(packed, info, scene):
     import safetensors.torch
     skeleton, tensors = packed
-    os.makedirs(_folder(), exist_ok=True)
+    film_id = scene["film_id"] if scene else None
+    project = isinstance(film_id, str) and _FILM_ID.fullmatch(film_id) and _project_directory(film_id) is not None
+    scope = film_id if project else None
+    folder = _folder(scope)
+    os.makedirs(folder, exist_ok=True)
+    _checked(folder)
     # Always later than the newest name there: two in one second, or a clock that went back, must not put it behind others.
-    made, last = int(_now()), "".join(_names()[:1])[:15]
+    newest = "".join(_names(scope)[:1])
+    made, last = int(_now()), newest.split("--")[-1][:15]
     if _stamp(made) <= last:
         made = max(made, int(time.mktime(time.strptime(last, "%Y%m%d-%H%M%S"))))
         while _stamp(made) <= last:
             made += 1
     draft_id = f"{_stamp(made)}-s{int(info['seed'])}"
-    part = os.path.join(_folder(), f"{draft_id}.part")
+    if project:
+        draft_id = f"{film_id}--{draft_id}"
+    part = _checked(Path(folder) / f"{draft_id}.part")
     info = {**info, "id": draft_id, "made": made}
     if scene:
         info.update(film_id=scene["film_id"], scene_id=scene["scene_id"])
     header = {"info": json.dumps(info), "tree": json.dumps(skeleton), **({"scene": json.dumps(scene)} if scene else {})}
     try:
         safetensors.torch.save_file(tensors, part, metadata=header)
+        _checked(part)
         os.replace(part, _path(draft_id))
     except BaseException:
-        if os.path.exists(part):
+        if os.path.exists(_checked(part)):
             os.remove(part)
         raise
     return draft_id
@@ -150,13 +224,26 @@ def _write(packed, info, scene):
 def lost():
     """How many drafts of this session are not on disk: the save failed, or the file went. ComfyUI gives the last result
     again when nothing changed, so a Draft pressed again after one was lost has to count as a change."""
-    return _failed + sum(not os.path.isfile(_path(name)) for name in _made_here)
+    def missing(name):
+        try:
+            return not os.path.isfile(_path(name))
+        except (OSError, ValueError):
+            return True
+    return _failed + sum(missing(name) for name in _made_here)
 
 
 def _header(draft_id):
     from safetensors import safe_open
     with safe_open(_path(draft_id), framework="pt") as file:
-        return file.metadata()
+        header = file.metadata()
+    film_id = _film_of_id(draft_id)
+    if film_id is not None:
+        info = json.loads(header["info"])
+        scene = json.loads(header.get("scene", "null"))
+        if (info.get("film_id") != film_id or info.get("id") != draft_id
+                or not isinstance(scene, dict) or scene.get("film_id") != film_id):
+            raise ValueError("Luna-H3-Render: the draft does not belong to this film.")
+    return header
 
 
 def draft_info(draft_id):
@@ -177,10 +264,10 @@ def load_draft(draft_id):
     return unpack(json.loads(header["tree"]), safetensors.torch.load_file(_path(draft_id))), {**json.loads(header["info"]), "id": draft_id}
 
 
-def list_drafts():
+def list_drafts(film_id=None):
     """What each draft is, newest first. A file that cannot be read is not in the list."""
     found = []
-    for name in _names():
+    for name in _names(film_id):
         try:
             found.append(draft_info(name))
         except Exception as error:
@@ -195,9 +282,12 @@ def resolve(name):
         if not drafts:
             raise ValueError("Luna-H3-Render: there is no draft yet. Press Draft first.")
         return drafts[0]["id"]
-    if not isinstance(name, str) or not _NAME.fullmatch(name) or not os.path.isfile(_path(name)):
+    if (not isinstance(name, str) or not (_NAME.fullmatch(name) or _PROJECT_NAME.fullmatch(name))
+            or not os.path.isfile(_path(name))):
         raise ValueError(f"Luna-H3-Render: the draft {name} is no longer on disk (the newest {KEEP} are kept). "
                          "Pick another, or press Draft.")
+    if _film_of_id(name) is not None:
+        _header(name)
     return name
 
 

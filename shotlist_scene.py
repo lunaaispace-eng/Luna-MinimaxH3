@@ -164,6 +164,10 @@ def film_plan(film, grid):
         if not isinstance(uid, str) or not re.fullmatch(r"[a-f0-9]{32}", uid):
             raise ValueError("film_id must be a 32-character lowercase UUID hex string")
         delivery["film_id"] = uid
+        if "project_id" in film:
+            if not isinstance(film["project_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", film["project_id"]):
+                raise ValueError("Invalid Director project ID.")
+            delivery["project_id"] = film["project_id"]
     if "audio_fade_frames" in film:
         fade = _integer(film["audio_fade_frames"], "audio_fade_frames", 0)
         if fade > cursor:
