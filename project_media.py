@@ -55,3 +55,27 @@ def require_binding(film_id, project_id):
     if not folder or not folder.parents[1].name.endswith("--" + str(project_id)):
         raise ValueError("This film is unavailable in the configured H3 Projects folder.")
     return folder
+
+
+def asset_path(name):
+    """Only content-addressed media in a configured film's own project."""
+    match = re.fullmatch(r"luna-project/([a-f0-9]{32})/([a-f0-9]{64})\.([a-z0-9]+)", name)
+    if not match:
+        raise ValueError("Invalid project asset name.")
+    fid, digest, suffix = match.groups()
+    if suffix == "png":
+        kind = "References"
+    elif suffix in {"wav", "mp3", "aac", "flac", "m4a", "ogg", "opus", "aif", "aiff"}:
+        kind = "Audio"
+    elif suffix in {"mp4", "mov", "mkv", "webm", "avi"}:
+        kind = "Video"
+    else:
+        raise ValueError("Unsupported project media type.")
+    directory = film_directory(fid)
+    if not directory:
+        raise ValueError("The original project is unavailable.")
+    assets = _direct(directory.parents[1] / "Assets")
+    path = _direct(_direct(assets / kind) / (digest + "." + suffix))
+    if not path.is_file():
+        raise ValueError("Reassign the missing project asset.")
+    return path

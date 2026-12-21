@@ -44,6 +44,10 @@ def require_media(path, kinds, what, who, shown=None):
 
 def annotated(name):
     """folder_paths.get_annotated_filepath(name), or None where ComfyUI itself refuses the name (outside its folders)."""
+    if isinstance(name, str) and name.startswith("luna-project/"):
+        from importlib import import_module
+        media = import_module(".project_media", __package__) if __package__ else import_module("project_media")
+        return str(media.asset_path(name))
     if is_unc(name):
         return None
     import folder_paths
@@ -55,7 +59,10 @@ def annotated(name):
 
 def resolve(name, kinds):
     """The resolved path of an existing file of `kinds`, else None. Never raises."""
-    resolved = annotated(name)
+    try:
+        resolved = annotated(name)
+    except (ValueError, OSError):
+        return None
     if resolved and has_media_type(resolved, kinds) and os.path.isfile(resolved):
         return resolved
     return None

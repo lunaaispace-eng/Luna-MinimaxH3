@@ -40,6 +40,12 @@ def _card_times(card, browser=False):
 def _media_file(value):
     if not value or not isinstance(value, str):
         return None
+    if value.startswith("luna-project/"):
+        from importlib import import_module
+        media = import_module(".project_media", __package__) if __package__ else import_module("project_media")
+        path = media.asset_path(value)
+        stat = path.stat()
+        return (value, _file_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
     import folder_paths
     roots = {"input": folder_paths.get_input_directory()}
     for kind in ("output", "temp"):

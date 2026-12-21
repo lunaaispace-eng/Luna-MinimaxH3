@@ -1439,6 +1439,8 @@ def _media_file(name: str):
     annotation) selects those folders. Nothing outside them is ever read."""
     if not name or not isinstance(name, str):
         return None
+    if name.startswith("luna-project/"):
+        return media_paths.resolve(name, ("audio", "video"))
     bare, tag = strip_annotation(name)
     root = {"output": folder_paths.get_output_directory(),
             "temp": folder_paths.get_temp_directory()}.get(tag, folder_paths.get_input_directory())
@@ -1491,6 +1493,14 @@ else:
 
 
 class LunaAssetLibrary(LunaAssetLoader):
+    @staticmethod
+    def project_audio(name):
+        from .project_media import asset_path
+        path = asset_path(name)
+        if path.parent.name != "Audio":
+            raise ValueError("Choose a project audio file.")
+        return path
+
     DEPRECATED = False
     RETURN_NAMES = tuple(LunaAssetLoader.RETURN_NAMES[i] for i in ORDER[LOADER])
     RETURN_TYPES = tuple(LunaAssetLoader.RETURN_TYPES[i] for i in ORDER[LOADER])

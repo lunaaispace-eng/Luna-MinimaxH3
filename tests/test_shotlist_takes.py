@@ -509,3 +509,32 @@ def test_project_take_keeps_lora_receipt_without_affecting_selection(film):
     take=store.review(film,[scene("one")],0)["takes"][0]
     assert take["additional_loras"] == rows[0]["director_loras"]
     assert not take["stale"]
+
+
+def test_director_assets_are_scoped_and_hashed(tmp_path, film, monkeypatch):
+    import project_media
+    import media_paths
+    import shotlist_revision
+    pid = uuid4().hex
+    root = tmp_path / "Projects"
+    project = root / ("P--"+pid)
+    directory = project / "Films" / ("F--"+film)
+    directory.mkdir(parents=True)
+    prefs = tmp_path / "prefs.json"
+    monkeypatch.setattr(project_media, "_settings", lambda: prefs)
+    for path, obj in ((prefs, {"root":str(root)}), (project/"project.json", {"id":pid}),
+                      (directory/"film.json", {"project_id":pid,"film_id":film})):
+        with path.open("w") as stream:
+            json.dump(obj, stream)
+    for kind,ext in [("References","png"),("Audio","wav"),("Video","mp4")]:
+        filename = sha256(kind.encode()).hexdigest()+"."+ext
+        path = project / "Assets" / kind / filename
+        path.parent.mkdir(parents=True)
+        path.write_bytes(kind.encode())
+        name = f"luna-project/{film}/{filename}"
+        assert media_paths.annotated(name) == str(path)
+        assert shotlist_revision._media_file(name) == (name, filename.split(".")[0])
+        with pytest.raises(ValueError):
+            project_media.asset_path(name.replace(film,uuid4().hex))
+        with pytest.raises(ValueError):
+            project_media.asset_path(name.replace(filename,"../film.json"))
