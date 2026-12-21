@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 FILES = ("ending.latent", "whole.latent", "audio.safetensors", "preview.mp4")
 # Renderer inputs and their revisions are retained. Run bookkeeping and final-only edits
 # do not invalidate an otherwise identical take.
-_RUNTIME = {"take", "film_run", "film_id", "scene", "scenes", "story", "video_type",
+_RUNTIME = {"director_loras", "take", "film_run", "film_id", "scene", "scenes", "story", "video_type",
             "predecessor_sound", "audio_fade_frames", "compatible_render_revisions"}
 
 
@@ -304,6 +304,9 @@ def begin_render(film_id, rows, index, automatic=False, expected_prefix=None, fi
                        automatic=bool(automatic), revision=_revision(row),
                        render_seed=_render_seed(db, scene, row, index, take_id),
                        first_id=ids[0], predecessor=ids[index-1] if row.get("predecessor_id") else None)
+        # Informational only. The render graph and effective prompt already determine compatibility.
+        if row.get("director_loras"):
+            request["additional_loras"] = row["director_loras"]
         if final:
             request.update(render_seed=final["seed"], final={key: value for key, value in final.items() if key != "seed"})
         dependencies = {rows[i]["scene_id"]: uid for i, uid in checked}
@@ -389,6 +392,7 @@ def review(film_id, rows, index):
                               created_at=rec["created"], automatic=request["automatic"],
                               render_seed=str(render_seed) if render_seed is not None else None,
                               final=request.get("final"),
+                              additional_loras=request.get("additional_loras", []),
                               selected_by=selected[scene]["source"] if uid == current else None))
         return {"takes": takes, "selected": current}
 

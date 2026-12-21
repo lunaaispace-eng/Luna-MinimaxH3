@@ -73,6 +73,11 @@ def _row(source):
         "prompt": _text(source.get("prompt", ""), "prompt"),
         "assets": _assignments(source.get("assets")),
     }
+    if source.get("director_loras"):
+        receipt = source["director_loras"]
+        if not isinstance(receipt,list) or len(receipt)>16 or not all(isinstance(item,dict) for item in receipt):
+            raise ValueError("Invalid Director LoRA receipt.")
+        row["director_loras"] = receipt
     if "keep_frames" in source:
         row["keep_frames"] = _integer(source["keep_frames"], "keep_frames", 1)
     if "seed" in source:

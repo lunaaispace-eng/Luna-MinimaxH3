@@ -501,3 +501,11 @@ def test_project_selection_isolation_and_reopen(tmp_path, film, monkeypatch):
     paths[0].rename(paths[0].with_name("removed"))
     with pytest.raises(ValueError):
         project_media.require_binding(film, paths[0].parents[1].name[-32:])
+
+def test_project_take_keeps_lora_receipt_without_affecting_selection(film):
+    rows = [scene("one")]
+    rows[0]["director_loras"] = [{"path":"test.safetensors","strength":0.65,"pass":"1","words":"Example"}]
+    candidate(film,rows,0)
+    take=store.review(film,[scene("one")],0)["takes"][0]
+    assert take["additional_loras"] == rows[0]["director_loras"]
+    assert not take["stale"]
