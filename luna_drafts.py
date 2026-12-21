@@ -190,7 +190,11 @@ def _write(packed, info, scene):
     import safetensors.torch
     skeleton, tensors = packed
     film_id = scene["film_id"] if scene else None
-    project = isinstance(film_id, str) and _FILM_ID.fullmatch(film_id) and _project_directory(film_id) is not None
+    directory = _project_directory(film_id) if isinstance(film_id,str) and _FILM_ID.fullmatch(film_id) else None
+    if scene and scene.get("project_id") and (not directory or
+            not directory.parents[1].name.endswith("--"+scene["project_id"])):
+        raise ValueError("The draft's original project is unavailable.")
+    project = directory is not None
     scope = film_id if project else None
     folder = _folder(scope)
     os.makedirs(folder, exist_ok=True)

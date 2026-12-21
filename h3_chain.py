@@ -140,7 +140,17 @@ def _take_store():
     return shotlist_takes
 
 
+def _projects():
+    if __package__:
+        from . import project_media
+    else:
+        import project_media
+    return project_media
+
+
 def _take_folder(take, key="id"):
+    if take.get("project_id"):
+        _projects().require_binding(take["film_id"], take["project_id"])
     return _take_store().folder(take["film_id"], take[key])
 
 
@@ -1042,6 +1052,8 @@ def _film_audio(row, clip_audio, folder):
         raise ValueError(f"{LOG} Invalid ShotList film run ID.")
     rate, wave = clip_audio["sample_rate"], clip_audio["waveform"]
     scratch = folder / run
+    if scratch.resolve() != scratch.absolute():
+        raise ValueError("Unexpected link in the ShotList audio spool.")
     step = row["scene"] - 1
     if row["scene"] < row["scenes"]:
         scratch.mkdir(parents=True, exist_ok=True)
@@ -1106,7 +1118,9 @@ def _join_scene(row, images, audio, saved, overlap):
             _take_store().publish(take, row)
     track = clip_audio
     if row.get("film_run"):
-        if take:
+        if take and take.get("project_id"):
+            spool = _projects().join_folder(take["film_id"], take["project_id"])
+        elif take:
             import folder_paths
             spool = Path(folder_paths.get_temp_directory()) / "luna_h3_join" / take["film_id"]
         else:

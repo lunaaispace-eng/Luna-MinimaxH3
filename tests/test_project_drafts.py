@@ -121,6 +121,14 @@ def test_traversal_and_cross_film_headers_rejected(drafts, tmp_path):
         module.resolve(('c' * 32) + '--' + draft.split('--')[1])
 
 
+def test_missing_binding_after_submission_cannot_create_global_draft(drafts):
+    module, _, output = drafts
+    bound = dict(scene("a"*32),project_id="b"*32)
+    with pytest.raises(ValueError):
+        module.save_draft((None, {}), {"seed":7}, bound)
+    assert not (output / module.FOLDER).exists()
+
+
 def test_offline_project_never_falls_back(drafts, tmp_path):
     module, folders, output = drafts
     film = 'a' * 32

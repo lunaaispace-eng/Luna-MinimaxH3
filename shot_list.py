@@ -263,6 +263,10 @@ class LunaShotList:
                 record["take"] = takes.begin_render(film_id, rows, n - 1, automatic=whole,
                                                     expected_prefix=meta_batch.shotlist_emitted if whole else None,
                                                     final=final)
+            if plan.get("project_id"):
+                record["take"]["project_id"] = plan["project_id"]
+                if drafting:
+                    record["take"]["made_for"]["project_id"] = plan["project_id"]
             if whole:
                 meta_batch.shotlist_emitted.append(record["take"]["id"])
         elif record and record["sound"] == "native" and record["overlap"]:

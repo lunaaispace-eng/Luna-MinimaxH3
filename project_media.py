@@ -79,3 +79,8 @@ def asset_path(name):
     if not path.is_file():
         raise ValueError("Reassign the missing project asset.")
     return path
+
+
+def join_folder(film_id, project_id):
+    directory = require_binding(film_id, project_id)
+    return _direct(_direct(directory / "Jobs") / "Join")

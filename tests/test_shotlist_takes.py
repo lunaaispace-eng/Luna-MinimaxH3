@@ -493,6 +493,8 @@ def test_project_selection_isolation_and_reopen(tmp_path, film, monkeypatch):
     assert store.pin(film, rows, at_ns=before) == [first["id"]]
     assert store.pin(film, rows) == [second["id"]]
     assert store.pin(other, rows) == [None]
+    pid = paths[0].parents[1].name[-32:]
+    assert project_media.join_folder(film, pid) == paths[0] / "Jobs" / "Join"
     assert store.folder(film, first["id"]).parent == paths[0] / "Takes"
     assert (paths[0] / "Takes/selection_clock.sqlite").is_file()
     assert not (tmp_path / "h3_takes").exists()
