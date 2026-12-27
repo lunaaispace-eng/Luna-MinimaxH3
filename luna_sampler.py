@@ -23,20 +23,20 @@ if __package__:
     from .luna_memory import apply_memory_saving, has_native_sparse
     from .luna_recipes import CELL, check_values, load_recipes, recipe_for, sigma_points, stretch
     from .luna_two_pass import arm_sigmas, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas, two_pass_sample
-    from .luna_upscaler import learned_latent_lift, list_upscaler_models
+    from .luna_upscaler import check_causal_size, learned_latent_lift, list_upscaler_models, model_kind
 else:
     import luna_drafts
     from luna_lift import lift_video
     from luna_memory import apply_memory_saving, has_native_sparse
     from luna_recipes import CELL, check_values, load_recipes, recipe_for, sigma_points, stretch
     from luna_two_pass import arm_sigmas, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas, two_pass_sample
-    from luna_upscaler import learned_latent_lift, list_upscaler_models
+    from luna_upscaler import check_causal_size, learned_latent_lift, list_upscaler_models, model_kind
 
 
 DESCRIPTION = """\
 Pass 1 runs the first transition steps of one schedule at the low grid. Pass 2 runs the remaining steps at the full grid. Each pass clones the base model (pass 2 clones high_res_model when it is connected), loads its own LoRA and sets its own video and audio shift, then samples with its own sampler and CFG.
 
-Pass 1 inputs are lora_low, strength_low, shift_low, audio_shift_low, sampler_low, cfg_low and scheduler_low. Pass 2 inputs are lora_high, strength_high, shift_high, audio_shift_high, sampler_high, cfg_high and scheduler_high. total_steps, transition, highres_denoise and noise_seed belong to the one shared schedule: pass 1 takes its first transition steps from its own scheduler, pass 2 the rest from its own. lowres_scale, upscaler_model, rho, w_min and w_max belong to the lift. upscaler_model selects the learned H3 latent upscaler, 3D or 2D; none uses nearest. upscaler_sharpness is the 2D upscaler's own control, 1 to 6. With keep_shape on, pass 1's size moves a little when plain rounding would stretch people by more than 1 %. low_res_head is the previous scene's low-grid tail. sigmas_low and sigmas_high replace the computed schedules when they are connected.
+Pass 1 inputs are lora_low, strength_low, shift_low, audio_shift_low, sampler_low, cfg_low and scheduler_low. Pass 2 inputs are lora_high, strength_high, shift_high, audio_shift_high, sampler_high, cfg_high and scheduler_high. total_steps, transition, highres_denoise and noise_seed belong to the one shared schedule: pass 1 takes its first transition steps from its own scheduler, pass 2 the rest from its own. lowres_scale, upscaler_model, rho, w_min and w_max belong to the lift. upscaler_model selects LBH 3D, LBH 2D or H3 Causal (exactly 2×). none uses nearest. upscaler_sharpness is the 2D upscaler's own control, 1 to 6. With keep_shape on, pass 1's size moves a little when plain rounding would stretch people by more than 1 %. low_res_head is the previous scene's low-grid tail. sigmas_low and sigmas_high replace the computed schedules when they are connected.
 
 handover_sigma splits the schedule at a noise level instead of a step number: pass 1 runs its transition steps from 1 down to it, pass 2 runs the remaining steps from it to 0, each with its own scheduler's shape on its own shift. 0 splits by step number as before. While it is set, highres_denoise is ignored.
 
@@ -160,8 +160,10 @@ def _size_line(latent, low_latent):
 
 
 def _upscaler_line(name, sharpness):
+    kind = model_kind(name)
     return (f"upscaler: {name}" + (" (nearest)" if name == "none" else "")
-            + (f", sharpness {sharpness}" if "upscaler_2d" in name.lower() else ""))
+            + (f", sharpness {sharpness}" if kind == "2d" else "")
+            + (" (H3 Causal 2×)" if kind == "causal" else ""))
 
 
 def _memory_lines(saving, model, label, memory_log):
@@ -359,7 +361,7 @@ class LunaH3Sampler(io.ComfyNode):
                     "upscaler_model",
                     options=upscalers,
                     default=default_upscaler,
-                    tooltip="Learned H3 latent upscaler for the lift. 3D is trained for exactly 2x (lowres_scale 0.5); 2D is the better one at other sizes such as 0.7 (its author's measurement). none uses nearest-neighbor resizing. Audio is unchanged by the lift.",
+                    tooltip="H3 Causal requires exactly 2× (lowres_scale 0.5 on a compatible grid). 3D supports 2× and other scales. Try 2D for 0.7. none uses nearest-neighbor resizing. Audio is unchanged by the lift.",
                 ),
                 io.Float.Input(
                     "rho",
@@ -434,7 +436,7 @@ class LunaH3Sampler(io.ComfyNode):
                     max=6,
                     step=1,
                     optional=True,
-                    tooltip="Sharpness of the 2D latent upscaler in upscaler_model. 1 is the most faithful, 6 the sharpest. The 3D upscaler and none ignore it.",
+                    tooltip="Sharpness of the 2D latent upscaler in upscaler_model. 1 is the most faithful, 6 the sharpest. 3D, H3 Causal and none ignore it.",
                 ),
                 io.Boolean.Input(
                     "keep_shape",
@@ -640,6 +642,7 @@ class LunaH3Sampler(io.ComfyNode):
             sigmas_high=sigmas_high,
             lift=lift_video,
             latent_lifter=lifter,
+            check_lift_size=lambda low, high: check_causal_size(upscaler_model, low, high),
             positive_low=positive_low,
             negative_low=negative_low,
             handover_sigma=handover,

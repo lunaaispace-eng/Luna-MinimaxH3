@@ -35,10 +35,10 @@ import latent_preview
 
 if __package__:
     from .luna_lift import lift_video
-    from .luna_upscaler import learned_latent_lift, list_upscaler_models
+    from .luna_upscaler import check_causal_size, learned_latent_lift, list_upscaler_models
 else:
     from luna_lift import lift_video
-    from luna_upscaler import learned_latent_lift, list_upscaler_models
+    from luna_upscaler import check_causal_size, learned_latent_lift, list_upscaler_models
 
 
 H3_GRID = "h3 grid"
@@ -404,7 +404,7 @@ def lift_study(estimate: torch.Tensor, final_hw, model, upscaler: str, vae=None,
                w_max: float = 0.0) -> torch.Tensor:
     """The study at the final size: Luna's lift with the learned upscaler. Nearest is not offered, it tears faces."""
     if not upscaler or upscaler == "none":
-        raise ValueError("no H3 latent upscaler found. Put a minimax_h3_latent_upscaler_3d file in "
+        raise ValueError("no H3 latent upscaler found. Put a compatible H3 upscaler file in "
                          "models/latent_upscale_models, or set handover to off")
     if float(rho) > 0.0 and float(w_max) > 0.0 and vae is None:
         raise ValueError("rho above 0 corrects the lift through the VAE: wire vae, or set rho to 0")

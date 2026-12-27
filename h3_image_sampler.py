@@ -297,7 +297,8 @@ class LunaH3ImageSampler(io.ComfyNode):
                                        "wired sampler."),
                 io.Combo.Input("upscaler_model", options=upscalers, default=upscaler, optional=True, advanced=True,
                                tooltip="The learned H3 latent upscaler that lifts the study, from "
-                                       "models/latent_upscale_models. Not loaded with handover off."),
+                                       "models/latent_upscale_models. H3 Causal needs a study exactly half the final "
+                                       "width and height. Not loaded with handover off."),
                 io.Float.Input("study_mp", default=DEFAULT_STUDY_MP, min=1.0, max=16.0, step=0.25, optional=True,
                                advanced=True, tooltip="The study's size, 1 = 1024 x 1024 pixels, in the final shape."),
                 io.Combo.Input("scheduler_study", options=SCHEDULERS, default=DEFAULT_SCHEDULER, optional=True,
@@ -397,6 +398,7 @@ class LunaH3ImageSampler(io.ComfyNode):
             return cls._done(out, ExecutionBlocker(None), lines)
 
         refuse_handed_over(model)
+        canvas.check_causal_size(upscaler_model, cells, final)
         if study_in is None:
             study_model = canvas.shifted(model, shift_study)
             study_grid = image_grid(study_model)

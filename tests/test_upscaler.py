@@ -1,6 +1,8 @@
 """Synthetic checkpoints only: never load installed weights or initialize CUDA."""
 
+import hashlib
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -14,6 +16,7 @@ import torch.nn.functional as F  # noqa: E402
 
 import luna_upscaler as up  # noqa: E402
 import luna_upscaler_2d as up2  # noqa: E402
+from safetensors.torch import save_file
 
 
 NAME = "minimax_h3_latent_upscaler_3d_fp16.safetensors"
@@ -37,7 +40,8 @@ class UpscalerTests(unittest.TestCase):
         def names(folder):
             return ([NAME, "nested/" + NAME, "unrelated.safetensors"]
                     if folder == "latent_upscale_models" else [NAME, NAME.replace("fp16", "bf16")])
-        with patch.object(up.folder_paths, "get_filename_list", side_effect=names):
+        with patch.object(up.folder_paths, "get_filename_list", side_effect=names), \
+                patch.object(up, "model_kind", side_effect=lambda n: None if n == "unrelated.safetensors" else "3d"):
             models = up.list_upscaler_models()
         self.assertEqual(models[0], "none")
         self.assertEqual(len(models), 4)
@@ -177,6 +181,62 @@ def small_2d(seed=0, **kwargs):
     return up2.LatentResizer2D(**config).eval()
 
 
+class CausalTests(unittest.TestCase):
+    def setUp(self):
+        up.MODEL_CACHE.clear()
+        self.addCleanup(up.MODEL_CACHE.clear)
+        self.state = small_2d().state_dict()
+
+    def test_discovery_by_contents_and_native_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            save_file(self.state, root / "renamed.safetensors")
+            save_file(small_2d(1).state_dict(), root / "other.safetensors")
+            save_file(small_model().state_dict(), root / "3.sft")
+            save_file({"conv_in.weight": torch.ones(8, 24, 1, 1)}, root / NAME)
+            (root / "broken.safetensors").write_bytes(b"partial")
+            digest = hashlib.sha256(self.state["temporal_blocks.0.dwconv.weight"].half().numpy().tobytes()).hexdigest()
+            with patch.object(up.folder_paths, "get_filename_list", return_value=[p.name for p in root.iterdir()]), \
+                    patch.object(up.folder_paths, "get_full_path", side_effect=lambda folder, name: str(root / name)), \
+                    patch.object(up.mm, "get_torch_device", return_value=torch.device("cpu")), \
+                    patch.object(up.mm, "soft_empty_cache"), \
+                    patch.object(up, "CAUSAL_FILTER", digest):
+                self.assertEqual(up.list_upscaler_models(), ["none", "3.sft", "other.safetensors", "renamed.safetensors"])
+                self.assertTrue(up.is_causal("renamed.safetensors"))
+                self.assertFalse(up.is_causal("other.safetensors"))
+                with self.assertRaisesRegex(ValueError, "exactly 2"):
+                    up.learned_latent_lift(torch.zeros(1, 24, 1, 2, 3), (4, 5), "renamed.safetensors")
+                x = torch.randn(1, 24, 1, 2, 3)
+                out = up.learned_latent_lift(x, (4, 6), "renamed.safetensors", sharpness=6)
+                expected = up2.model_from_state_dict(self.state, causal=True).eval()(x)
+                torch.testing.assert_close(out, expected)
+
+    def test_legacy_and_replaced_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "custom.pt"
+            torch.save({"model": self.state}, path)
+            with patch.object(up.folder_paths, "get_full_path", return_value=str(path)):
+                self.assertEqual(up.model_kind(path.name), "2d")
+                self.assertIsInstance(up._load_model(path.name), up2.LatentResizer2D)
+                torch.save(small_model().state_dict(), path)
+                self.assertEqual(up.model_kind(path.name), "3d")
+                self.assertIsInstance(up._load_model(path.name), up.LatentResizer3D)
+
+    def test_stream_equivalence_no_lookahead_and_reset(self):
+        net = up2.model_from_state_dict(self.state, causal=True).eval()
+        x = torch.randn(2, 24, 11, 2, 3)
+        with torch.inference_mode():
+            y = net(x)
+            self.assertEqual(y.shape, (2, 24, 11, 4, 6))
+            for chunk in (1, 5, 11):
+                torch.testing.assert_close(y, net(x, chunk_size=chunk), atol=2e-5, rtol=2e-5)
+            changed = x.clone()
+            changed[:, :, 4:] += 1
+            torch.testing.assert_close(y[:, :, :4], net(changed)[:, :, :4])
+            self.assertFalse(torch.allclose(y[:, :, 5:], net(x[:, :, 5:])))
+            torch.testing.assert_close(y, net(x))
+
+
 class Upscaler2DTests(unittest.TestCase):
     """The 2D network (2D Conv v1). Against LBH's own code on the real weights it is bit-identical (2026-11-30)."""
 
@@ -187,7 +247,9 @@ class Upscaler2DTests(unittest.TestCase):
 
     def test_list_puts_the_3d_files_first(self):
         names = [NAME_2D, "b/" + NAME, NAME, "minimax_h3_other.safetensors"]
-        with patch.object(up.folder_paths, "get_filename_list", return_value=names):
+        kinds = {NAME: "3d", "b/" + NAME: "3d", NAME_2D: "2d"}
+        with patch.object(up.folder_paths, "get_filename_list", return_value=names), \
+                patch.object(up, "model_kind", side_effect=kinds.get):
             self.assertEqual(up.list_upscaler_models(), ["none", "b/" + NAME, NAME, NAME_2D])
 
     def test_build_from_a_checkpoint_and_keep_time(self):

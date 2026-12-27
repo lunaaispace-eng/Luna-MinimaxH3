@@ -394,7 +394,7 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
                     latent_lifter=None, high_res_model=None, low_res_head=None, highres_denoise=None,
                     sigmas_low=None, sigmas_high=None, lift=None, positive_low=None, negative_low=None,
                     scheduler_high=None, handover_sigma=None, keep_shape=False, audio_from_pass_1=False,
-                    memory_log=None):
+                    memory_log=None, check_lift_size=None):
     """Return (latent, low_res_latent), both ComfyUI LATENT dicts in VAE space.
 
     `scheduler` builds pass 1's sigmas; `scheduler_high` builds pass 2's and defaults to `scheduler`.
@@ -436,6 +436,8 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
         h, w = low_grid(H, W, lowres_scale, keep=_low_sizes(low_res_head, positive_low))
     else:
         h, w = plain_grid(H, W, lowres_scale)
+    if check_lift_size is not None:
+        check_lift_size((h, w), (H, W))
     masks = _full_masks(latent_image.get("noise_mask"), streams)
     batch_index = latent_image.get("batch_index", None)
     latent_format = low_res_model.get_model_object("latent_format")

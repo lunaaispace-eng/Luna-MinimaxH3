@@ -169,7 +169,7 @@ class NodeTests(unittest.TestCase):
         self.assertIn("upscaler: " + name, selected.ui.as_dict()["text"][0])
 
     def test_upscaler_sharpness_reaches_the_lift_and_the_readout(self):
-        name = "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors"
+        name = "renamed.safetensors"
         z = torch.zeros(1, 24, 2, 2, 2)
 
         def sample(*args, **kwargs):
@@ -177,6 +177,7 @@ class NodeTests(unittest.TestCase):
             return args[4], args[4]
 
         with patch("luna_sampler.two_pass_sample", sample), \
+                patch("luna_sampler.model_kind", return_value="2d"), \
                 patch("luna_sampler.learned_latent_lift", return_value=z) as learned:
             text = LunaH3Sampler.execute(**self.kwargs(upscaler_model=name, upscaler_sharpness=4)).ui.as_dict()["text"][0]
             learned.assert_called_once_with(z, (4, 4), name, 4)
@@ -257,6 +258,20 @@ class NodeTests(unittest.TestCase):
     def test_readout_names_pass_1_size(self):
         text = LunaH3Sampler.execute(**self.kwargs()).ui.as_dict()["text"][0]
         self.assertRegex(text, r"pass 1 size \d+x\d+, final \d+x\d+, stretch [+-]\d+\.\d %")
+
+    def test_causal_grid_checked_before_sampling_and_audio_preserved(self):
+        import luna_upscaler as up
+        import luna_upscaler_2d as up2
+        model = up2.CausalResizer(channels=32, in_blocks=2, out_blocks=2).eval()
+        source = av_latent(audio_mask=torch.zeros(1, 1, 2, 8))
+        with patch.dict(up.MODEL_CACHE, {"custom": model}):
+            with patch("luna_two_pass._pass_1") as first, self.assertRaisesRegex(ValueError, "exactly 2"):
+                LunaH3Sampler.execute(**self.kwargs(upscaler_model="custom", lowres_scale=1.0))
+            first.assert_not_called()
+            result = LunaH3Sampler.execute(**self.kwargs(upscaler_model="custom", latent_image=source))
+            video, audio = streams(result[0])
+            self.assertTrue(torch.isfinite(video).all())
+            self.assertTrue(torch.equal(audio, streams(source)[1]))
 
     def test_learned_upscaler_runs_between_real_cpu_passes(self):
         import luna_upscaler
