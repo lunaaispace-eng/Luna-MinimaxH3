@@ -42,6 +42,23 @@ test("Saving a legacy standalone workflow keeps its existing render route", () =
     assert.equal(script.film_id, film);
 });
 
+test("The standard film uses sampler memory saving and sparse attention without KJ memory nodes", () => {
+    const graph = JSON.parse(readFileSync(new URL("../example_workflows/Luna-H3-ShotList - Review and finish film.json", import.meta.url)));
+    assert.ok(!graph.nodes.some(n => ["MiniMaxChunkFeedForward", "MiniMaxLowVRAMAttention"].includes(n.type)));
+    const node = type => graph.nodes.find(n => n.type === type);
+    const sampler = node("Luna-H3-Sampler");
+    assert.equal(sampler.widgets_values_named.memory_saving, true);
+    const sparse = node("BlockSparseAttention");
+    assert.equal(sparse.widgets_values_named.selection, "sol-attn");
+    for (const [source, target] of [[node("ModelAttentionBackend"), sparse], [sparse, sampler]]) {
+        const index = target.inputs.findIndex(i => i.name === "model");
+        const id = target.inputs[index].link;
+        assert.deepEqual(graph.links.find(l => l[0] === id), [id, source.id, 0, target.id, index, "MODEL"]);
+        assert.ok(source.outputs[0].links.includes(id));
+        assert.equal(target.mode, 0);
+    }
+});
+
 test("Saving on the shipped complete chain initializes and then preserves the film identity", () => {
     const node = exampleNode("Review and finish film");
     const script = parseFilm(node.widgets_values[0]);

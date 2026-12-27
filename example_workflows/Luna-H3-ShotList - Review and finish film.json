@@ -1135,6 +1135,16 @@
             "name": "audio_from_pass_1"
           },
           "link": null
+        },
+        {
+          "localized_name": "memory_saving",
+          "name": "memory_saving",
+          "shape": 7,
+          "type": "BOOLEAN",
+          "widget": {
+            "name": "memory_saving"
+          },
+          "link": null
         }
       ],
       "outputs": [
@@ -1184,7 +1194,8 @@
         0.923077,
         1,
         true,
-        false
+        false,
+        true
       ],
       "color": "#af3535",
       "bgcolor": "#070707",
@@ -1214,7 +1225,8 @@
         "handover_sigma": 0.923077,
         "upscaler_sharpness": 1,
         "keep_shape": true,
-        "audio_from_pass_1": false
+        "audio_from_pass_1": false,
+        "memory_saving": true
       }
     },
     {
@@ -1992,7 +2004,7 @@
           "type": "MODEL",
           "slot_index": 0,
           "links": [
-            50
+            52
           ]
         }
       ],
@@ -2004,119 +2016,6 @@
       ],
       "widgets_values_named": {
         "attention": "comfy kitchen attention"
-      }
-    },
-    {
-      "id": 219,
-      "type": "MiniMaxChunkFeedForward",
-      "pos": [
-        0,
-        -600
-      ],
-      "size": [
-        490,
-        90
-      ],
-      "flags": {},
-      "order": 23,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "model",
-          "name": "model",
-          "type": "MODEL",
-          "link": 50
-        },
-        {
-          "localized_name": "chunks",
-          "name": "chunks",
-          "type": "INT",
-          "widget": {
-            "name": "chunks"
-          },
-          "link": null
-        },
-        {
-          "localized_name": "seq_threshold",
-          "name": "seq_threshold",
-          "type": "INT",
-          "widget": {
-            "name": "seq_threshold"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "name": "model",
-          "type": "MODEL",
-          "slot_index": 0,
-          "links": [
-            51
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "MiniMaxChunkFeedForward"
-      },
-      "widgets_values": [
-        2,
-        4096
-      ],
-      "widgets_values_named": {
-        "chunks": 2,
-        "seq_threshold": 4096
-      }
-    },
-    {
-      "id": 220,
-      "type": "MiniMaxLowVRAMAttention",
-      "pos": [
-        0,
-        -440
-      ],
-      "size": [
-        490,
-        78
-      ],
-      "flags": {},
-      "order": 24,
-      "mode": 0,
-      "inputs": [
-        {
-          "localized_name": "model",
-          "name": "model",
-          "type": "MODEL",
-          "link": 51
-        },
-        {
-          "localized_name": "head_chunks",
-          "name": "head_chunks",
-          "type": "INT",
-          "widget": {
-            "name": "head_chunks"
-          },
-          "link": null
-        }
-      ],
-      "outputs": [
-        {
-          "name": "model",
-          "type": "MODEL",
-          "slot_index": 0,
-          "links": [
-            52
-          ]
-        }
-      ],
-      "properties": {
-        "Node name for S&R": "MiniMaxLowVRAMAttention"
-      },
-      "widgets_values": [
-        2
-      ],
-      "widgets_values_named": {
-        "head_chunks": 2
       }
     },
     {
@@ -3468,24 +3367,8 @@
       "MODEL"
     ],
     [
-      50,
-      57,
-      0,
-      219,
-      0,
-      "MODEL"
-    ],
-    [
-      51,
-      219,
-      0,
-      220,
-      0,
-      "MODEL"
-    ],
-    [
       52,
-      220,
+      57,
       0,
       113,
       0,
