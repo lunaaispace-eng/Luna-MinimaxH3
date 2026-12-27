@@ -174,24 +174,55 @@ class LatentResizer2D(nn.Module):
             del piece
         return out
 
-    def _frames(self, x, size, sharpness):
+    def _frames(self, x, size, sharpness, history=None):
         batch = x.shape[0]
         net = self.resizer
         emb = net.embed(size[0] / x.shape[-2], size[1] / x.shape[-1], min(max(1, sharpness), self.sharpness_levels))
         out = net.conv_in(_plain(x.movedim(2, 1).flatten(0, 1)))
         emb = emb.expand(out.shape[0], -1)
-        out = self._blocks(net.in_blocks, self.temporal_blocks[0], out, emb, batch)
+        out = self._blocks(net.in_blocks, self.temporal_blocks[0], out, emb, batch, history)
         out = F.interpolate(out, size=size, mode="bilinear")
-        out = self._blocks(net.out_blocks, self.temporal_blocks[1], out, emb, batch)
+        out = self._blocks(net.out_blocks, self.temporal_blocks[1], out, emb, batch, history)
         out = net.conv_out(F.silu(net.norm_out(out)))
         return _plain(out.unflatten(0, (batch, -1)).movedim(2, 1))
 
     @staticmethod
-    def _blocks(blocks, temporal, out, emb, batch):
+    def _blocks(blocks, temporal, out, emb, batch, history):
         for index, block in enumerate(blocks):
             out = block(out, emb)
             if index % TEMPORAL_EVERY == 0:
-                out = temporal(out, batch)
+                if history is None:
+                    out = temporal(out, batch)
+                else:
+                    # The convolution is shared. Its history belongs to this particular residual block.
+                    h = F.silu(temporal.norm(out)).unflatten(0, (batch, -1)).movedim(2, 1)
+                    if block in history:
+                        h = torch.cat((history[block], h), dim=2)
+                    else:
+                        h = F.pad(h, (0, 0, 0, 0, 4, 0))
+                    history[block] = _plain(h[:, :, -4:])
+                    delta = temporal.pwconv(temporal.dwconv(h.contiguous()))
+                    out = out + delta.movedim(1, 2).flatten(0, 1)
+        return out
+
+
+class CausalResizer(LatentResizer2D):
+    """Yunfeng Wu's H3 Causal 2× model. Each call starts a new clip, including a one-frame image."""
+
+    def __init__(self, **config):
+        super().__init__(**config)
+        for temporal in self.temporal_blocks:
+            if temporal.dwconv.kernel_size[0] != 5:
+                raise ValueError("H3 Causal needs five temporal taps")
+            temporal.dwconv.padding = (0, 0, 0)  # all four taps precede the current frame
+
+    def forward(self, x, chunk_size=5):
+        batch, channels, frames, h, w = x.shape
+        out = x.new_empty(batch, channels, frames, 2 * h, 2 * w)
+        history = {}
+        for start in range(0, frames, chunk_size):
+            part = x[:, :, start:start + chunk_size]
+            out[:, :, start:start + chunk_size] = self._frames(part, (2 * h, 2 * w), 1, history)
         return out
 
 
@@ -199,7 +230,7 @@ def is_2d(state) -> bool:
     return "resizer.conv_in.weight" in state
 
 
-def model_from_state_dict(state) -> LatentResizer2D:
+def model_from_state_dict(state, *, causal=False) -> LatentResizer2D:
     """The network for a 2D checkpoint, with its weights. Another layout is refused by name, never half loaded."""
     conv = state["resizer.conv_in.weight"]
     if conv.ndim != 4 or conv.shape[1] != 24 or conv.shape[0] % 32:
@@ -217,7 +248,8 @@ def model_from_state_dict(state) -> LatentResizer2D:
     if temporal is None or temporal.ndim != 5 or temporal.shape[2] % 2 == 0:
         raise ValueError("Unsupported 2D H3 upscaler temporal layers (an older 2D release?)")
     with torch.device("meta"):
-        model = LatentResizer2D(channels=conv.shape[0], embed_width=embed.shape[1], embed_dim=embed.shape[0],
+        cls = CausalResizer if causal else LatentResizer2D
+        model = cls(channels=conv.shape[0], embed_width=embed.shape[1], embed_dim=embed.shape[0],
                                 temporal_kernel=temporal.shape[2], **counts)
     missing, unexpected = set(model.state_dict()) - set(state), set(state) - set(model.state_dict())
     if missing or unexpected:

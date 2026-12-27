@@ -122,6 +122,21 @@ class Base(unittest.TestCase):
         self.model = tiny_h3_image_model()
 
 
+class CausalImageTests(unittest.TestCase):
+    def test_both_image_nodes_require_exact_double_and_lift_one_frame(self):
+        import luna_upscaler as up
+        import luna_upscaler_2d as up2
+        model = up2.CausalResizer(channels=32, in_blocks=2, out_blocks=2).eval()
+        with mock.patch.dict(up.MODEL_CACHE, {UP: model}):
+            for node in (paint, study):
+                with mock.patch.object(canvas, "paint_study") as first, self.assertRaisesRegex(ValueError, "exactly 2"):
+                    node(tiny_h3_image_model(), final=(18, 12))
+                first.assert_not_called()
+                with mock.patch.object(canvas, "learned_latent_lift", wraps=up.learned_latent_lift) as lift_call:
+                    node(tiny_h3_image_model())
+                    lift_call.assert_called_once()
+
+
 class StudySizeTests(unittest.TestCase):
     def px(self, w, h, mp=4.0):
         rows, cols = canvas.study_cells((h // 16, w // 16), mp)

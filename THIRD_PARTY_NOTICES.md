@@ -5,6 +5,7 @@
 
 | Source | Licence | Adapted into | What |
 |---|---|---|---|
+| [WillWu111/H3-Causal-Upsampler](https://github.com/WillWu111/H3-Causal-Upsampler), `h3_causal/model.py` | MIT, Copyright (c) 2026 WillWu111 and LBH-123-AI | `luna_upscaler_2d.py`, `CausalResizer` | Temporal history and fixed 2× processing, notice below |
 | ComfyUI-MiniMaxH3-Context-Loop (ethanfel), `chain_nodes.py` MiniMaxH3ChainLoopEnd; its recursion adapted from Ethanfel's SxCP loop nodes | GPL-3.0, Copyright (C) 2026 NikoDemon80 | `h3_loop.py`: `_explore_dependencies`, `_collect_contained`, `find_body` / `expand_body` (from `_recurse`), `release_between_scenes` (shape of `_release_loop_boundary_resources`) | Loop body detection, GraphBuilder clone for the next scene, memory release between scenes |
 | ComfyUI core (comfy_extras/nodes_minimax_h3.py: MiniMaxH3AddGuide, MiniMaxH3ImageToVideo, MiniMaxH3ReferenceToVideo) | GPL-3.0 | `h3_loop_guide.py`: `make_keyframe`, `valid_clip_length`, `_resize`, `vlm_items` / `insert_guide_items` | The keyframe-row construction of Add Guide, the FL2VA keyframe-image pairing, and core's 2 fps video item layout for the VLM |
 | ComfyUI core (comfy_extras/nodes_sparse_attention.py: `h3_sparse_attention`, its non-VSA path; comfy/ldm/minimax/model.py: `DiTBlock.forward`) at `e99239bf3` (2026-12-05); model.py: `Attention.forward` at v0.49.1 | GPL-3.0 | `luna_memory.py` (Luna-H3-Sampler `memory_saving`): `streamed_sparse_attention`, `patched_block_forward`, `dense_attention`, `sliced_dense_attention` | The H3 block's steps and its attention through sol-attn's chunked producer, with the same key, sinks and slices; here each slice's input is built from the block's input rows, a dense call drops its input once Q, K and V exist, and what runs out of GPU memory goes on in slices |
@@ -30,7 +31,7 @@
 - MIT (LBH-123-AI, Trent): keep the copyright notice and permission notice, given in full below.
 - No DaSiWa code is in this pack.
 
-## MiniMax H3 latent upscaler (LBH-123-AI, MIT)
+## MiniMax H3 latent upscaler (LBH-123-AI and WillWu111, MIT)
 
 - Source: the network classes (`AttnBlock3D`, `ResBlockEmb3D`, `TemporalConv`, `LatentResizer3D`), normalization helpers
   and H3 latent statistics in `luna_upscaler.py` are adapted from
@@ -51,6 +52,7 @@
 
 MIT License
 
+Copyright (c) 2026 WillWu111 (H3 Causal Upsampler)
 Copyright (c) 2026 LBH-123-AI
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

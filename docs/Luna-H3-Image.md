@@ -32,7 +32,10 @@ With the same settings both give the same picture (section 3, step 3).
 | `minimax_h3_latent_upscaler_3d_conv_v1_fp16` | `latent_upscale_models` | [LBH-123-AI/Minimax_h3_latent_Upscaler](https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/tree/main/minimax_h3_latent_upscaler_3d_conv_v1) |
 
 - One upscaler file is enough. `..._3d_fp16`, `..._3d_fp16_V2` and `..._3d_conv_v1_fp16` are the same file under three names;
-  `..._3d_bf16` and `..._3d_conv_v1_bf16` are the same weights in bf16. The `2d` files are not used.
+  `..._3d_bf16` and `..._3d_conv_v1_bf16` are the same weights in bf16. LBH 2D also works.
+- [H3 Causal](https://huggingface.co/yunfengWu/H3_Causal_Upsampler) works in ImageSampler and ImageStudy
+  when the study is exactly half the final width and height, for example 1024×1024 to 2048×2048.
+  For other ratios choose LBH 2D or 3D. A still image starts with empty temporal history.
 - The video H3 models do not work here: the nodes need the H3 **Image** model.
 
 ---

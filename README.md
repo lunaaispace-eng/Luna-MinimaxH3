@@ -110,9 +110,13 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 - The audio runs as one trajectory through both passes.
 - Protected regions (a video prefix with mask 0, a locked song) come out exactly as they went in, so scenes can be chained.
 - Own code, written from the SelfLift paper (arXiv:2609.02036).
-- The learned latent upscaler is optional (`upscaler_model: none` lifts with nearest). LBH-123-AI made two: the 3D one is
-  trained for exactly 2x (`lowres_scale` 0.5); the 2D one is the better one at the other sizes by its author's own
-  measurement, for example at 0.7 (1.43x), and has a sharpness control.
+- The learned latent upscaler is optional (`upscaler_model: none` lifts with nearest). Luna checks the weights in
+  `models/latent_upscale_models` and `models/upscale_models`. You can rename the files.
+- LBH 3D supports 2× and other scales. LBH 2D has a sharpness control and is a good choice at 0.7 (about 1.43×).
+- [H3 Causal](https://huggingface.co/yunfengWu/H3_Causal_Upsampler) needs **exactly 2×** on both axes.
+  Use `lowres_scale` 0.5 on a compatible grid, for example 672×384 to 1344×768. Check the actual pass sizes
+  after rounding. Luna processes five latent frames at a time and clears the history for every new lift.
+  The published checkpoint shares LBH 2D's layout. Luna identifies it by its first temporal filter.
 
 ### Set it up, step by step
 
