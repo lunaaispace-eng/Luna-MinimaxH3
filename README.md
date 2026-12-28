@@ -308,13 +308,14 @@ For one continuous shot that is too long to render in one piece. Connect ComfyUI
   ghosts or jumps where two windows meet.
 - `context_length`, `context_overlap` and `carry_frames` on the windows node are yours. Its `sequential_steps` and `freenoise`
   do not matter: the Sampler sets them for each pass. For a prompt per window, turn `split_conds_to_windows` on.
-- The sound is pass 1's own. `handover_sigma` and `highres_denoise` are not used; the text on the node says so.
-- For more or less new detail use [Draft, then Finalize](#draft-first-then-finalize): `finalize_strength` 0.25 is what a full
-  render does here on shift 12.
+- The sound is pass 1's own. `handover_sigma` and `highres_denoise` are not used. The line on the node still shows the
+  recipe's own split; ComfyUI's console names what a windowed clip did.
+- For more or less new detail use [Draft, then Finalize](#draft-first-then-finalize): `finalize_strength` 0.25 is about what a
+  full render does here (shift 12, `simple`).
 - Give every window the same reference picture, or crops that show the same things, and describe a prop in the same words in
   every prompt.
-- A clip that fits in one window renders as it does without the node. With `sigmas_low`, `sigmas_high` or `low_res_head`
-  connected the early hand-over stays, and the text on the node warns about it.
+- A clip that fits in one window renders as it does without the node. With `sigmas_low` or `sigmas_high` connected, or on a
+  clip that continues another (`low_res_head`), the passes run as wired, and the console warns that windows may ghost or jump.
 - Tested on one 20 s shot at 1344x736: four windows of 158 frames that share 39, Pika Turbo 8 + 4, one seed.
 
 ### How it works

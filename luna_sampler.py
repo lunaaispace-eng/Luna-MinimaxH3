@@ -22,17 +22,19 @@ if __package__:
     from .luna_lift import lift_video
     from .luna_memory import apply_memory_saving, has_native_sparse
     from .luna_recipes import CELL, check_values, load_recipes, recipe_for, sigma_points, stretch
-    from .luna_two_pass import arm_sigmas, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas, two_pass_sample
+    from .luna_two_pass import (arm_sigmas, check_final, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas,
+                                two_pass_sample)
     from .luna_upscaler import check_causal_size, learned_latent_lift, list_upscaler_models, model_kind
-    from .luna_windows import STRENGTH, clip_windows, one_by_one, set_windows, windows_line
+    from .luna_windows import BLEND_SIGMA, clip_windows, one_by_one, set_windows, windows_line
 else:
     import luna_drafts
     from luna_lift import lift_video
     from luna_memory import apply_memory_saving, has_native_sparse
     from luna_recipes import CELL, check_values, load_recipes, recipe_for, sigma_points, stretch
-    from luna_two_pass import arm_sigmas, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas, two_pass_sample
+    from luna_two_pass import (arm_sigmas, check_final, draft_pass, draft_sigmas, finalize_pass, finalize_sigmas,
+                               two_pass_sample)
     from luna_upscaler import check_causal_size, learned_latent_lift, list_upscaler_models, model_kind
-    from luna_windows import STRENGTH, clip_windows, one_by_one, set_windows, windows_line
+    from luna_windows import BLEND_SIGMA, clip_windows, one_by_one, set_windows, windows_line
 
 
 DESCRIPTION = """\
@@ -52,7 +54,7 @@ memory_saving (on) lets both passes use less GPU memory with the same math: each
 
 latent is the full-grid result. Connect it to a save node, or to the next scene as latent_image. low_res_latent is the low-grid video with that same finished audio. Connect it to the next scene's low_res_head.
 
-A clip longer than one window of a MiniMax H3 Context Windows node on model is finished first and enlarged after: pass 1 runs to its end (a LoRA's own steps when its recipe has them, else transition steps), its windows one after the other down to sigma 0.80 and blended from there; pass 2 then adds detail with every window blended, total_steps minus transition steps from sigma 0.80 on shift 12, and keeps pass 1's sound. handover_sigma and highres_denoise are not used, and the windows node's own sequential_steps and freenoise do not matter; its length, overlap and carry_frames do. For more or less detail use Draft, then Finalize with its finalize_strength. A wired sigmas_low or sigmas_high, or a low_res_head, keeps the early hand-over; the readout says so.
+A clip longer than one window of a MiniMax H3 Context Windows node on model is finished first and enlarged after: pass 1 runs to its end (a LoRA's own steps when its recipe has them, else transition steps), its windows one after the other down to sigma 0.80 and blended from there; pass 2 then adds detail with every window blended, total_steps minus transition steps from sigma 0.80, and keeps pass 1's sound. handover_sigma and highres_denoise are not used, and the windows node's own sequential_steps and freenoise do not matter; its length, overlap and carry_frames do. For more or less detail use Draft, then Finalize with its finalize_strength. With sigmas_low, sigmas_high or a clip's low_res_head the passes run as wired. ComfyUI's console names what a windowed clip did; the line on the node always shows the recipe's own split.
 
 render is optional: the choice of Luna-H3-Render. Draft runs pass 1 alone to its end (a LoRA's own steps when its recipe has them, else transition steps), gives that small video with its finished sound on both outputs and saves it. Finalize runs pass 2 alone on a saved draft, total_steps minus transition steps from finalize_strength, with the draft's prompt, pictures, seed, size and sound; latent is then the final and low_res_latent the draft. Without it, or with Full render, both passes run as described above.
 """
@@ -70,6 +72,7 @@ MEMORY_SAVING_CALL = False
 # What only pass 1 needs, or what Finalize takes from the draft: asked for when the run uses it.
 FROM_THE_DRAFT = ("positive", "negative", "latent_image", "positive_low", "negative_low", "low_res_head")
 ONE_CLIP = "Luna-H3-Sampler: Draft and Finalize are for one clip. With a chain of clips press Full render."
+AS_WIRED = "windows: the hand-over is as wired; the windows may ghost or jump"
 RenderType = io.Custom("LUNA_H3_RENDER")
 
 
@@ -640,9 +643,17 @@ class LunaH3Sampler(io.ComfyNode):
         if windows is not None and not as_wired:    # the picture is finished before the lift (luna_windows.py)
             points = sigma_points(recipe_for(lora_low, load_recipes())) if float(strength_low) else None
             used_low = draft_sigmas(low_model, scheduler_low, transition, points)
-            used_high = finalize_sigmas(high_model, scheduler_high, total_steps - transition, STRENGTH)
+            used_high = arm_sigmas(high_model, scheduler_high, total_steps, transition, low=False, handover=BLEND_SIGMA)
+            check_final(used_high, float(rho), float(w_min), float(w_max))      # now, not after pass 1
             set_windows(low_model, windows, one_by_one(used_low))
-            _blend_pass_2(high_model, high_base, latent_image, windows)
+            second = _blend_pass_2(high_model, high_base, latent_image, windows)
+            route = [windows_line(windows, used_low, one_by_one(used_low)),
+                     f"pass 1 finishes the picture; pass 2 adds detail from sigma {float(used_high[0]):.4f}, {len(used_high) - 1} steps"]
+            if second is None:
+                route.append("pass 2 windows: high_res_model's own, unchanged")
+            elif second is not windows and high_res_model is not None:
+                route.append("pass 2 " + windows_line(second, used_high, 0))
+            logging.info("[Luna-H3-Sampler] %s", "; ".join(route))
             low_latent = draft_pass(
                 low_model, positive, negative, latent_image, sampler_low, used_low, int(noise_seed), float(cfg_low),
                 float(lowres_scale), keep_shape=bool(keep_shape), positive_low=positive_low, negative_low=negative_low,
@@ -651,8 +662,7 @@ class LunaH3Sampler(io.ComfyNode):
                 high_model, positive, negative, vae, latent_image, low_latent, sampler_high, used_high, int(noise_seed),
                 float(cfg_high), float(rho), float(w_min), float(w_max), latent_lifter=lifter, lift=lift_video,
                 memory_log=memory_log)
-            lines = [windows_line(windows, used_low, one_by_one(used_low)),
-                     f"pass 1 finishes the picture; pass 2 adds detail from sigma {float(used_high[0]):.4f}, {len(used_high) - 1} steps",
+            lines = [*route,
                      _arm_line("pass 1", low_arm, used_low), _arm_line("pass 2", high_arm, used_high), *warnings,
                      "pass 1 conditioning: " + ("positive" if positive_low is None else "positive_low"),
                      "sound: pass 1, kept",
@@ -661,6 +671,8 @@ class LunaH3Sampler(io.ComfyNode):
             lines += _unused(handover_sigma=handover is not None, highres_denoise=denoise is not None)
             lines += _memory_lines(saving, high_model, "pass 2", memory_log)
             return io.NodeOutput(latent, low_latent, ui=ui.PreviewText("\n".join(lines)))
+        if windows is not None:
+            logging.warning("[Luna-H3-Sampler] %s", AS_WIRED)
         used_low = sigmas_low if sigmas_low is not None else arm_sigmas(
             low_model, scheduler_low, total_steps, transition, low=True, handover=handover)
         used_high = sigmas_high if sigmas_high is not None else arm_sigmas(
@@ -703,7 +715,7 @@ class LunaH3Sampler(io.ComfyNode):
         text = _readout(low_arm, high_arm, used_low, used_high, total_steps, transition, denoise, warnings,
                         None if both_wired else handover)
         if windows is not None:
-            text += "\nwindows: early hand-over as wired; the windows may ghost or jump"
+            text += "\n" + AS_WIRED
         text += "\npass 1 conditioning: " + ("positive" if positive_low is None else "positive_low")
         text += "\nsound: " + ("pass 1, kept" if audio_from_pass_1 else "both passes")
         text += "\npass 2 model: " + ("model" if high_res_model is None else "high_res_model")

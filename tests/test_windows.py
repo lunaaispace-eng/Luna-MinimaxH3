@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from h3_harness import av_latent, tiny_h3_model  # noqa: E402
+from h3_harness import av_latent, empty_cond, tiny_h3_model  # noqa: E402
 
 import torch  # noqa: E402
 
@@ -19,22 +19,22 @@ import luna_drafts  # noqa: E402
 import luna_sampler  # noqa: E402
 import test_node  # noqa: E402
 from comfy.patcher_extension import WrappersMP  # noqa: E402
-from luna_two_pass import draft_sigmas  # noqa: E402
+from comfy_extras.nodes_context_windows import MiniMaxH3ContextWindowsNode  # noqa: E402
+from luna_two_pass import arm_sigmas, draft_sigmas  # noqa: E402
 from luna_windows import clip_windows, one_by_one, set_windows, windows_line  # noqa: E402
 
 LONG = 17   # latent rows: three windows of 7 that share 2
 
 
-def windowed(model, sequential=0, freenoise=True, schedule="standard_static"):
-    """`model` behind ComfyUI's context windows node; the defaults are the node's own."""
-    model = model.clone()
-    model.model_options["context_handler"] = context_windows.IndexListContextHandler(
-        context_windows.get_matching_context_schedule(schedule), context_windows.get_matching_fuse_method("pyramid"),
-        context_length=7, context_overlap=2, dim=2, freenoise=freenoise, causal_window_fix=False,
-        sequential_steps=sequential, sequential_carry=2)
-    context_windows.create_prepare_sampling_wrapper(model)
-    context_windows.create_sampler_sample_wrapper(model)
-    return model
+# Every way the node's two fields can stand. The node leaves ComfyUI's sampler wrapper out for the last one.
+SETTINGS = ((True, 0), (True, 6), (False, 6), (False, 3), (False, 0))
+WRAPPERS = ((WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample"),
+            (WrappersMP.PREPARE_SAMPLING, "ContextWindows_prepare_sampling"))
+
+
+def windowed(model, freenoise=True, sequential=0):
+    """`model` behind ComfyUI's own MiniMax H3 Context Windows node; the defaults are the node's."""
+    return MiniMaxH3ContextWindowsNode.execute(model, 22, 5, "pyramid", freenoise, sequential_steps=sequential)[0]
 
 
 class WindowRulesTests(unittest.TestCase):
@@ -53,7 +53,9 @@ class WindowRulesTests(unittest.TestCase):
         self.assertIsNone(clip_windows(model, av_latent(t=LONG)))
         model.model_options["context_handler"] = object()
         self.assertIsNone(clip_windows(model, av_latent(t=LONG)))
-        self.assertIsNone(clip_windows(windowed(tiny_h3_model(), schedule="looped_uniform"), av_latent(t=LONG)))
+        looped = windowed(tiny_h3_model())
+        looped.model_options["context_handler"].context_schedule = context_windows.get_matching_context_schedule("looped_uniform")
+        self.assertIsNone(clip_windows(looped, av_latent(t=LONG)))
 
     def test_blending_starts_at_0_8_and_one_step_is_always_blended(self):
         model = tiny_h3_model(shift=12.0)
@@ -69,12 +71,17 @@ class WindowRulesTests(unittest.TestCase):
         self.assertEqual((ours.sequential_steps, ours.freenoise, ours.sequential_carry), (6, False, 2))
 
     def test_the_wrappers_are_there_once(self):
-        source = windowed(tiny_h3_model())
-        for arm in (source.clone(), tiny_h3_model()):
-            set_windows(arm, source.model_options["context_handler"], 0)
-            for kind, key in ((WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample"),
-                              (WrappersMP.PREPARE_SAMPLING, "ContextWindows_prepare_sampling")):
-                self.assertEqual(len(arm.wrappers[kind][key]), 1)
+        handler = windowed(tiny_h3_model()).model_options["context_handler"]
+        arms = {"no windows": tiny_h3_model(), "two nodes in a row": windowed(windowed(tiny_h3_model()))}
+        arms.update({f"node at {own}": windowed(tiny_h3_model(), *own) for own in SETTINGS})
+        for name, source in arms.items():
+            before = {key: len(source.wrappers.get(kind, {}).get(key, [])) for kind, key in WRAPPERS}
+            arm = source.clone()
+            set_windows(arm, handler, 6)
+            for kind, key in WRAPPERS:
+                with self.subTest(arm=name, wrapper=key):
+                    self.assertEqual(len(arm.wrappers[kind][key]), 1)
+                    self.assertEqual(len(source.wrappers.get(kind, {}).get(key, [])), before[key])
 
     def test_the_line_names_frames_and_where_blending_starts(self):
         handler = windowed(tiny_h3_model()).model_options["context_handler"]
@@ -115,20 +122,59 @@ class WindowedRenderTests(unittest.TestCase):
             self.assertTrue(torch.equal(a, b))
 
     def test_a_full_render_is_a_draft_and_its_final(self):
-        with patch("luna_sampler.STRENGTH", 0.5):       # what the render helper asks Finalize for
-            full = self.run_node()
+        full = self.run_node()
         self.assertEqual(luna_drafts.list_drafts(), [])  # and it leaves no draft behind
         self.run_node("draft")
-        final = self.run_node("finalize")
+        with patch("luna_sampler.finalize_sigmas",      # the full render's own start, which no strength hits exactly
+                   lambda model, scheduler, steps, strength: arm_sigmas(model, scheduler, 4, 2, low=False, handover=0.8)):
+            final = self.run_node("finalize")
         self.assertSame(streams(full[0]) + streams(full[1]), streams(final[0]) + streams(final[1]))
         self.assertEqual(tuple(streams(full[0])[0].shape), (1, 24, LONG, 4, 4))
         self.assertEqual(tuple(streams(full[1])[0].shape), (1, 24, LONG, 2, 2))
 
-    def test_the_nodes_own_steps_and_freenoise_do_not_matter(self):
+    def test_pass_1_really_goes_one_by_one_whatever_the_node_says(self):
+        real = context_windows.IndexListContextHandler.sample_sequential
         for mode in (None, "draft"):
-            with self.subTest(mode=mode):
-                default, tuned = (self.run_node(mode, model=windowed(tiny_h3_model(), *own)) for own in ((0, True), (6, False)))
-                self.assertSame(streams(default[0]), streams(tuned[0]))
+            results = []
+            for own in SETTINGS:
+                ran = []
+
+                def spy(handler, *args, **kwargs):
+                    ran.append(handler.sequential_steps)
+                    return real(handler, *args, **kwargs)
+
+                with patch.object(context_windows.IndexListContextHandler, "sample_sequential", spy):
+                    results.append(streams(self.run_node(mode, model=windowed(tiny_h3_model(), *own), total_steps=12,
+                                                         transition=8)[0]))
+                with self.subTest(mode=mode, node=own):
+                    self.assertEqual(ran, [6])      # pass 1 once, six steps; pass 2 never
+                    self.assertSame(results[-1], results[0])
+
+    def test_two_windows_nodes_in_a_row_render(self):
+        once, twice = (self.run_node(model=model) for model in (windowed(tiny_h3_model()), windowed(windowed(tiny_h3_model()))))
+        self.assertSame(streams(once[0]), streams(twice[0]))
+
+    def test_pass_2_starts_at_0_8_with_every_scheduler(self):
+        for scheduler in ("simple", "linear_quadratic", "beta", "karras", "exponential"):
+            with self.subTest(scheduler=scheduler):
+                text = self.text(self.run_node(scheduler_high=scheduler, total_steps=12, transition=8))
+                self.assertIn("pass 2 adds detail from sigma 0.8000, 4 steps", text)
+
+    def test_settings_pass_2_cannot_take_stop_before_pass_1(self):
+        with patch("luna_two_pass._pass_1") as first, self.assertRaisesRegex(ValueError, "w_min <= w_max"):
+            self.run_node(w_min=0.9, w_max=0.5)
+        first.assert_not_called()
+
+    def test_every_setting_of_pass_1_and_the_memory_saving_come_along(self):
+        low = {"positive_low": empty_cond(), "negative_low": empty_cond()}
+        with patch("luna_sampler.draft_pass", side_effect=luna_sampler.draft_pass) as first, \
+                patch("luna_sampler.apply_memory_saving", side_effect=luna_sampler.apply_memory_saving) as saving:
+            self.run_node(keep_shape=True, memory_saving=True, **low)
+        given = first.call_args.kwargs
+        self.assertIs(given["positive_low"], low["positive_low"])
+        self.assertIs(given["negative_low"], low["negative_low"])
+        self.assertIs(given["keep_shape"], True)
+        self.assertEqual(saving.call_count, 2)
 
     def test_a_clip_that_fits_in_one_window_is_todays_render(self):
         plain = self.run_node(model=tiny_h3_model(), latent_image=av_latent(t=7))
@@ -167,26 +213,39 @@ class WindowedRenderTests(unittest.TestCase):
     def test_a_pass_2_model_without_windows_gets_them(self):
         _, second = self.pass_windows(high_res_model=tiny_h3_model())
         self.assertEqual((second.context_length, second.sequential_steps), (7, 0))
+        self.run_node("draft")
+        second, = self.pass_windows(mode="finalize", high_res_model=tiny_h3_model())
+        self.assertEqual((second.context_length, second.sequential_steps), (7, 0))
 
     def test_a_pass_2_model_keeps_windows_of_its_own(self):
-        own = windowed(tiny_h3_model(), sequential=3)
+        own = windowed(tiny_h3_model(), True, 3)
         own.model_options["context_handler"].context_length = 12
         _, second = self.pass_windows(high_res_model=own)
         self.assertEqual((second.context_length, second.sequential_steps), (12, 0))
         self.assertEqual(own.model_options["context_handler"].sequential_steps, 3)
-        whole = windowed(tiny_h3_model(), sequential=3)
+        whole = windowed(tiny_h3_model(), True, 3)
         whole.model_options["context_handler"].context_length = LONG     # the clip fits in one of its windows
         _, second = self.pass_windows(high_res_model=whole)
-        self.assertEqual(second.context_length, LONG)
+        self.assertEqual((second.context_length, second.sequential_steps), (LONG, 3))
+        self.assertIn("pass 2 windows: high_res_model's own, unchanged", self.text(self.run_node(high_res_model=whole)))
+        self.assertIn("pass 2 windows: 39 frames", self.text(self.run_node(high_res_model=own)))
 
     def test_wired_sigmas_and_a_chain_keep_todays_route_and_say_so(self):
         sigmas = torch.tensor([1.0, 0.6, 0.3])
         for wired in ({"sigmas_low": sigmas}, {"sigmas_high": sigmas}, {"low_res_head": av_latent(t=2)}):
+            ran = []
+
+            def today(*args, **kwargs):
+                ran.extend(m.model_options["context_handler"] for m in (args[0], kwargs["high_res_model"]))
+                return args[4], args[4]
+
             with self.subTest(wired=list(wired)), patch("luna_sampler.draft_pass") as settled, \
-                    patch("luna_sampler.two_pass_sample", lambda *args, **kwargs: (args[4], args[4])):
-                text = self.text(self.run_node(**wired))
+                    patch("luna_sampler.two_pass_sample", today), self.assertLogs(level="WARNING") as log:
+                text = self.text(self.run_node(model=windowed(tiny_h3_model(), True, 3), **wired))
                 settled.assert_not_called()
-                self.assertIn("windows: early hand-over as wired; the windows may ghost or jump", text)
+                self.assertEqual([(h.sequential_steps, h.freenoise) for h in ran], [(3, True)] * 2)
+                self.assertIn("windows: the hand-over is as wired; the windows may ghost or jump", text)
+                self.assertIn("the windows may ghost or jump", " ".join(log.output))
 
     def test_a_grid_the_causal_upscaler_cannot_take_stops_before_sampling(self):
         import luna_upscaler
@@ -198,7 +257,9 @@ class WindowedRenderTests(unittest.TestCase):
             first.assert_not_called()
 
     def test_the_readout_names_the_route_and_what_it_leaves_out(self):
-        text = self.text(self.run_node(total_steps=12, transition=8, handover_sigma=0.923077))
+        with self.assertLogs(level="INFO") as log:      # the node draws no text on the canvas, so the console says it too
+            text = self.text(self.run_node(total_steps=12, transition=8, handover_sigma=0.923077))
+        self.assertIn("one by one to sigma 0.80, then blended", " ".join(log.output))
         for part in ("windows: 22 frames, overlap 5; one by one to sigma 0.80, then blended",
                      "pass 1 finishes the picture; pass 2 adds detail from sigma 0.8000, 4 steps",
                      "sound: pass 1, kept", "not used here: handover_sigma", "pass 1 size 32x32, final 64x64"):

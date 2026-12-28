@@ -524,17 +524,22 @@ def draft_pass(low_res_model, positive, negative, latent_image, sampler_low, sig
     return draft
 
 
+def check_final(sigmas, rho, w_min, w_max):
+    """What `finalize_pass` refuses, for a caller that wants to know before it runs pass 1."""
+    if not 0.0 <= rho <= 1.0 or not 0.0 <= w_min <= w_max <= 1.0:
+        raise ValueError("Luna-H3-Sampler: need 0 <= rho <= 1 and 0 <= w_min <= w_max <= 1")
+    _check_sigmas(sigmas, "the final's sigmas")
+
+
 def finalize_pass(high_res_model, positive, negative, vae, latent_image, draft, sampler_high, sigmas, noise_seed, cfg_high,
                   rho, w_min, w_max, latent_lifter=None, lift=None, memory_log=None):
     """Pass 2 alone, on what `draft_pass` gave: the video lifted and redrawn from `sigmas[0]`, the draft's sound kept whole.
 
     `latent_image` is the full-size latent the draft was made for; `noise_seed` is the draft's.
     """
-    if not 0.0 <= rho <= 1.0 or not 0.0 <= w_min <= w_max <= 1.0:
-        raise ValueError("Luna-H3-Sampler: need 0 <= rho <= 1 and 0 <= w_min <= w_max <= 1")
+    check_final(sigmas, rho, w_min, w_max)
     if float(getattr(_model_sampling(high_res_model, "high_res_model"), "noise_scale", 1.0)) == 0.0:
         raise ValueError("Luna-H3-Sampler: high_res_model has noise_scale 0")
-    _check_sigmas(sigmas, "the final's sigmas")
     streams = _av_streams(high_res_model, latent_image)
     video, audio = streams[0], streams[1:]
     low = [s.to(a) for s, a in zip(_split(draft["samples"])[0], streams)]

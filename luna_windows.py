@@ -4,7 +4,8 @@ A clip longer than one of ComfyUI's context windows is drawn window by window. T
 0.923, where the picture is still open, so each window redrew the room from its own reference and words: blended, they
 ghosted; one after the other, they jumped (MEASURED on nine takes of one 20 s shot, 2026-12-28). So pass 1 finishes the
 picture first: its windows go one by one down to BLEND_SIGMA and are blended from there, which is the schedule of
-Jalen-Brunson's ComfyUI-HybridWindows. Pass 2 then only adds detail, every window blended, from STRENGTH.
+Jalen-Brunson's ComfyUI-HybridWindows. Pass 2 then only adds detail, every window blended, from BLEND_SIGMA again.
+MEASURED 2026-12-28 on that shot: no window boundary moved more than its surroundings, 5 to 11 % more fine detail.
 """
 
 from __future__ import annotations
@@ -12,11 +13,11 @@ from __future__ import annotations
 import copy
 
 import comfy.context_windows as context_windows
+from comfy.patcher_extension import WrappersMP
 
 BLEND_SIGMA = 0.8
-# How much pass 2 may redraw the finished picture, as `finalize_strength`: 0.25 starts it at sigma 0.8 on shift 12.
-# MEASURED 2026-12-28, one shot: no window boundary moved more than its surroundings, 5 to 11 % more fine detail.
-STRENGTH = 0.25
+_WRAPPERS = ((WrappersMP.PREPARE_SAMPLING, "ContextWindows_prepare_sampling", context_windows.create_prepare_sampling_wrapper),
+             (WrappersMP.SAMPLER_SAMPLE, "ContextWindows_sampler_sample", context_windows.create_sampler_sample_wrapper))
 
 
 def clip_windows(model, latent_image):
@@ -47,14 +48,16 @@ def set_windows(model, handler, sequential_steps):
     """Put `handler`'s windows on `model`, a ModelPatcher the caller owns, with that many steps window by window.
 
     A copy: the handler belongs to the user's cached model. FreeNoise would repeat noise between windows that are to stay
-    on one finished picture. ComfyUI's wrappers append, so a model that has windows already keeps the ones it has."""
-    fresh = model.model_options.get("context_handler") is None
+    on one finished picture. Each of ComfyUI's two wrappers has to be there once: its node leaves the sampler's out with
+    FreeNoise off and no sequential steps, and then no step would go window by window; two nodes in a row add them twice,
+    and then the run stops."""
     handler = copy.copy(handler)
     handler.sequential_steps, handler.freenoise = int(sequential_steps), False
     model.model_options["context_handler"] = handler
-    if fresh:
-        context_windows.create_prepare_sampling_wrapper(model)
-        context_windows.create_sampler_sample_wrapper(model)
+    for kind, key, create in _WRAPPERS:
+        if len(model.get_wrappers(kind, key)) != 1:
+            model.remove_wrappers_with_key(kind, key)
+            create(model)
 
 
 def windows_line(handler, sigmas, steps):
