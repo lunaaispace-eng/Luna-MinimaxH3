@@ -33,11 +33,14 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 ## Node tree
 
 - **Luna-H3-Canvas**: H3 resolution, frame count (`frames`) and fps from ratio and seconds; an optional `image` sets the aspect.
+  Its `preset` list (0.2 to 2.2 MP) holds every H3 video size the loaders and Luna-ImageResolution name.
   Frame count: whole frames at 24 fps, rounded up onto 17k+5 (5.0 s is 124); past 362 frames `info` warns and nothing is cut.
   Every Luna node that makes an H3 frame count uses this one rule.
 - **Luna-H3-ConcatAVLatent**: Merges a video and an audio latent into H3's AV latent.
 - **Luna-H3-ReferenceLoader**: Every H3 reference in one node: 9 images, 3 clips, 3 audio.
 - **Luna-H3-AssetLoader**: Up to 9 ordered reference images, clips and a song; outputs include `video`, `frames` and `start_picture` (the card a chain clip opens on), and it runs empty. Each card shows its @ name (@image2, @video1, @audio1: the card number) and the tag H3 receives; `asset_brief` ends its references with the @ names line (`@image2 = <Picture 1>`), and `refs` carries the map.
+  - Size › H3 video on a picture card: the picture filled and cropped to an exact H3 video size, such as
+    `16:9 2 MP (1920x1088)`, never stretched. For opening and ending frames and locations; a character sheet stays on Off.
   - `frames`: the shot length rounded up onto the Target's grid (H3 17k+5, LTX 8k+1); past 362 frames on H3 the brief warns and
     nothing is cut. `fps` (after `image_9`): the rate of the clip on `video`. All nine `image_N` outputs are always there.
   - Overlap: one row on the node (22, 39, 90, 141, 192 frames), with or without a song; it moves the song, the vocal stem and
