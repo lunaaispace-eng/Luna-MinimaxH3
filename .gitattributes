@@ -1,0 +1,4 @@
+# These cross-pack copies are checked byte for byte.
+luna_sizes.py text eol=lf
+tests/test_luna_sizes.py text eol=lf
+web/luna_sizes.mjs text eol=lf
