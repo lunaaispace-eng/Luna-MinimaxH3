@@ -486,10 +486,11 @@ def two_pass_sample(low_res_model, positive, negative, vae, latent_image, sample
 
 
 def draft_pass(low_res_model, positive, negative, latent_image, sampler_low, sigmas, noise_seed, cfg_low, lowres_scale,
-               keep_shape=False, positive_low=None, negative_low=None, memory_log=None):
+               keep_shape=False, positive_low=None, negative_low=None, memory_log=None, check_lift_size=None):
     """Pass 1 alone, run to its end: a LATENT with its clean video on the low grid and its own finished sound.
 
     The same pass 1 as `two_pass_sample` with a finishing `sigmas_low`, so `finalize_pass` carries it on as that does.
+    `check_lift_size` as there: asked before sampling, when the lift follows in the same run.
     """
     if not 0.25 <= lowres_scale <= 1.0:
         raise ValueError("Luna-H3-Sampler: lowres_scale must be between 0.25 and 1")
@@ -502,6 +503,8 @@ def draft_pass(low_res_model, positive, negative, latent_image, sampler_low, sig
     video, audio = streams[0], streams[1:]
     _, _, T, H, W = video.shape
     h, w = low_grid(H, W, lowres_scale, keep=_keyframe_sizes(positive_low)) if keep_shape else plain_grid(H, W, lowres_scale)
+    if check_lift_size is not None:
+        check_lift_size((h, w), (H, W))
     masks = _full_masks(latent_image.get("noise_mask"), streams)
     logging.info("[Luna-H3-Sampler] draft low=%s for high=%s, %d steps", (T, h, w), (T, H, W), sigmas.numel() - 1)
     x0_streams, _state, low_video, low_masks = _pass_1(
