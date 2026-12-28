@@ -22,6 +22,7 @@ import { keepNodeWidth } from "./luna_widget_width.mjs";
 const NODE = "Luna-H3-AssetLoader";
 const LIBRARY = "Luna-H3-AssetLoaderV2";
 import { outputMenu } from "./luna_film_ports.mjs";
+import { H3_VIDEO, MODE, fit, presetOf, sizeOf } from "./luna_sizes.mjs";
 const MAX = 9;
 const PATHS_WIDGET = "image_paths";
 const COUNT_WIDGET = "image_count";
@@ -111,6 +112,7 @@ const CSS = `
 .luna-al-opt.on { background:var(--luna-accent); border-color:var(--luna-accent); color:var(--luna-bg); }
 .luna-al-num { width:64px; padding:3px 5px; border-radius:5px; background:var(--luna-bg);
                border:1px solid var(--luna-border); color:var(--luna-text); font-size:10px; }
+.luna-al-list { flex:1 1 auto; width:auto; min-width:0; }
 .luna-al-txt { padding:3px 5px; border-radius:5px; background:var(--luna-bg); border:1px solid var(--luna-border);
                color:var(--luna-text); font-size:10px; }
 .luna-al-io { opacity:.75; font-size:10px; }
@@ -1168,6 +1170,8 @@ function dropStateItem(node, i) {
 // INPUT -> OUTPUT before the graph runs. Kept in step with asset_images.apply_state.
 function predictSize(w, h, st) {
     if (!w || !h) return [0, 0];
+    const preset = presetOf(st.mode);
+    if (preset) return fit(w, h, preset, st.allow_upscale);
     let W = w, H = h;
     if (st.ratio && st.ratio.includes(":")) {
         const [rw, rh] = st.ratio.split(":").map(Number);
@@ -2174,8 +2178,11 @@ function buildUI(node) {
         const who = document.createElement("div");
         who.className = "luna-al-io";
         const out = nat ? predictSize(nat[0], nat[1], st) : null;
+        const preset = presetOf(st.mode), want = sizeOf(preset);
+        const small = nat && preset && want[0] && (out[0] !== want[0] || out[1] !== want[1])
+            ? ` · smaller than ${want[0]}×${want[1]}: Upscale gives the exact size` : "";
         who.innerHTML = nat
-            ? `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b> &nbsp; ${nat[0]}×${nat[1]} → <b>${out[0]}×${out[1]}</b>`
+            ? `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b> &nbsp; ${nat[0]}×${nat[1]} → <b>${out[0]}×${out[1]}</b>${small}`
             : `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b>`;
         head.appendChild(who);
         identityRow(panel, "p", selected);
@@ -2234,9 +2241,29 @@ function buildUI(node) {
 
         const r1 = row("Size");
         seg(r1, [["off", "Off"], ["max_mp", "Max MP"], ["longest_side", "Longest"],
-                 ["scale_factor", "Scale ×"]], st.mode, (v) => set({ mode: v }));
+                 ["scale_factor", "Scale ×"], [MODE, "H3 video"]], preset ? MODE : st.mode,
+            (v) => set({ mode: v !== MODE ? v : preset ? st.mode : MODE + H3_VIDEO[0][0] }));
+        const upscale = (parent) => {
+            const up = document.createElement("div");
+            up.className = "luna-al-opt" + (st.allow_upscale ? " on" : "");
+            up.textContent = "Upscale";
+            up.title = "H3 never upscales a reference itself — this is the only place it can happen";
+            up.onclick = () => set({ allow_upscale: !st.allow_upscale });
+            parent.appendChild(up);
+        };
 
-        if (st.mode !== "off") {
+        if (preset) {
+            const r2 = row("");
+            const list = document.createElement("select");
+            list.className = "luna-al-num luna-al-list";
+            list.title = "A size for MiniMax H3 video: filled and cropped to it, never stretched";
+            for (const [name] of H3_VIDEO) list.append(new Option(name, name));
+            list.value = preset;
+            list.onchange = () => set({ mode: MODE + list.value });
+            list.addEventListener("keydown", (e) => e.stopPropagation());
+            r2.appendChild(list);
+            upscale(r2);
+        } else if (st.mode !== "off") {
             const r2 = row("");
             const inp = document.createElement("input");
             inp.className = "luna-al-num";
@@ -2250,27 +2277,24 @@ function buildUI(node) {
                 set({ [k]: Number(inp.value) });
             };
             r2.appendChild(inp);
-            const up = document.createElement("div");
-            up.className = "luna-al-opt" + (st.allow_upscale ? " on" : "");
-            up.textContent = "Upscale";
-            up.title = "H3 never upscales a reference itself — this is the only place it can happen";
-            up.onclick = () => set({ allow_upscale: !st.allow_upscale });
-            r2.appendChild(up);
+            upscale(r2);
         }
 
-        const r3 = row("Ratio");
-        seg(r3, [["", "Source"], ["1:1", "1:1"], ["2:3", "2:3"], ["3:2", "3:2"],
-                 ["9:16", "9:16"], ["16:9", "16:9"]], st.ratio, (v) => set({ ratio: v }));
+        if (!preset) {   // an H3 video size holds the ratio and the grid
+            const r3 = row("Ratio");
+            seg(r3, [["", "Source"], ["1:1", "1:1"], ["2:3", "2:3"], ["3:2", "3:2"],
+                     ["9:16", "9:16"], ["16:9", "16:9"]], st.ratio, (v) => set({ ratio: v }));
 
-        if (st.ratio) {
-            const r4 = row("");
-            seg(r4, [["crop", "Crop to fill"], ["pad", "Pad"]], st.ratio_action,
-                (v) => set({ ratio_action: v }));
+            if (st.ratio) {
+                const r4 = row("");
+                seg(r4, [["crop", "Crop to fill"], ["pad", "Pad"]], st.ratio_action,
+                    (v) => set({ ratio_action: v }));
+            }
+
+            const r5 = row("Snap");
+            seg(r5, [[0, "Off"], [8, "8"], [16, "16"], [32, "32"], [64, "64"]],
+                Number(st.snap) || 0, (v) => set({ snap: v }));
         }
-
-        const r5 = row("Snap");
-        seg(r5, [[0, "Off"], [8, "8"], [16, "16"], [32, "32"], [64, "64"]],
-            Number(st.snap) || 0, (v) => set({ snap: v }));
 
         const r6 = row(null);
         const all = document.createElement("div");
@@ -3283,7 +3307,7 @@ app.registerExtension({
                     // mode or a ratio is chosen, and with the At frame row of a keyframe.
                     const st = itemAt(this, 0);
                     const key = md.pictures.some((p) => p?.role === "key");
-                    editor = 6 + previewH(this) + 6 + PANEL + NAME_ROW + 56 + (currentScene(this) ? 24 : 0) + (st.mode !== "off" ? 26 : 0) + (st.ratio ? 26 : 0) + (key ? 28 : 0);
+                    editor = 6 + previewH(this) + 6 + PANEL + NAME_ROW + 56 + (currentScene(this) ? 24 : 0) + (presetOf(st.mode) ? -26 : (st.mode !== "off" ? 26 : 0) + (st.ratio ? 26 : 0)) + (key ? 28 : 0);
                 }
                 // + 16: the calibration came within ±16 px; spare space beats clipping.
                 return Math.max(MINH, ROOT + rowsH + editor + tlh + 16);

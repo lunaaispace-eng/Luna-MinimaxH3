@@ -25,6 +25,11 @@ import numpy as np
 import torch
 from PIL import Image, ImageOps
 
+try:
+    from . import luna_sizes
+except ImportError:  # imported flat by the unit tests
+    import luna_sizes
+
 # Pillow modes that carry transparency, and the 16/32-bit greyscale ones.
 _ALPHA_MODES = ("RGBA", "LA", "PA", "RGBa", "La")
 _WIDE_GREY = ("I;16", "I;16B", "I;16L", "I;16N", "I")
@@ -84,13 +89,17 @@ def _anchored(span: int, keep: int, anchor: str, lo: str, hi: str) -> int:
 
 def apply_state(img: Image.Image, st: dict) -> Image.Image:
     """Conform aspect first, then size, then snap. Order matters: cropping after
-    scaling would undo the size you just asked for."""
+    scaling would undo the size you just asked for. An H3 video size holds all
+    three, so the card's ratio and snap do nothing with it."""
     if st.get("mode") == "off" and not st.get("ratio") and not st.get("snap"):
         return img
 
-    w, h = img.size
     anchor = str(st.get("crop_anchor") or "center")
+    preset = luna_sizes.preset_of(st.get("mode"))
+    if preset:
+        return _cover(img, *luna_sizes.fit(*img.size, preset, bool(st.get("allow_upscale"))), anchor)
 
+    w, h = img.size
     # 1. aspect — crop away or pad out to the requested ratio
     ratio = str(st.get("ratio") or "").strip()
     if ratio and ":" in ratio:
@@ -128,7 +137,12 @@ def apply_state(img: Image.Image, st: dict) -> Image.Image:
 
     # 3. snap — cover the snapped box at the picture's own aspect, crop the rest
     step = int(st.get("snap") or 0)
-    tw, th = snap_size(w * scale, h * scale, step)
+    return _cover(img, *snap_size(w * scale, h * scale, step), anchor)
+
+
+def _cover(img: Image.Image, tw: int, th: int, anchor: str) -> Image.Image:
+    """The picture scaled to fill tw x th, the rest cropped at the anchor; never stretched."""
+    w, h = img.size
     if (tw, th) == (w, h):
         return img
     cover = max(tw / w, th / h)

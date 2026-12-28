@@ -68,6 +68,16 @@ class LoaderOutputTests(unittest.TestCase):
         self.assertIn("Luna-LLMPrompt", Loader.OUTPUT_TOOLTIPS[7])
         self.assertIn("Luna-LLMPrompt", Loader.OUTPUT_TOOLTIPS[8])
 
+    def test_resize_settings_are_the_ten_a_take_stores(self):
+        # shotlist_revision._library writes every one of these into the fingerprint of a take with a resized picture, so an
+        # eleventh marks all those finished takes as changed. The H3 video size is a value of "mode" for that reason.
+        self.assertEqual(set(AL._DEFAULT_ITEM), {"mode", "max_mp", "longest_side", "scale_factor", "ratio", "ratio_action",
+                                                 "crop_anchor", "pad_color", "snap", "allow_upscale"})
+
+    def test_h3_video_size_survives_the_saved_state(self):
+        mode = "h3:16:9 2 MP (1920x1088)"
+        self.assertEqual(AL._parse_state(json.dumps({"items": [{"mode": mode}]}), 1)[0]["mode"], mode)
+
     def test_no_continuation_left(self):
         self.assertFalse(hasattr(Loader, "_continuation"))
         self.assertFalse(hasattr(AL, "_output_newest"))

@@ -3,7 +3,11 @@
     E:\\ComfyUI-Easy-Install\\python_embeded\\python.exe -m unittest discover -s tests -v
 """
 
+import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -60,6 +64,54 @@ class SnapTests(unittest.TestCase):
     def test_no_snap_scales_whole(self):
         self.assertEqual(apply_state(stripes(1000, 563), {"mode": "scale_factor", "scale_factor": 0.5}).size,
                          (500, 282))
+
+
+WIDE = {"mode": "h3:16:9 2 MP (1920x1088)"}
+TALL = {"mode": "h3:9:16 2 MP (1088x1920)"}
+
+
+class H3VideoSizeTests(unittest.TestCase):
+    def test_size_is_exact(self):
+        img = Image.new("RGB", (3840, 2176))
+        self.assertEqual(apply_state(img, WIDE).size, (1920, 1088))
+        # The name holds shape and grid: a ratio and a snap left on the card do nothing.
+        self.assertEqual(apply_state(img, {"ratio": "1:1", "snap": 64, **WIDE}).size, (1920, 1088))
+
+    def test_crops_never_stretches(self):
+        img = Image.new("RGB", (4096, 2304))
+        img.paste((255, 255, 255), (1536, 640, 2560, 1664))   # a square of 1024 in the middle
+        out = apply_state(img, WIDE)
+        self.assertEqual(out.size, (1920, 1088))
+        x0, y0, x1, y1 = out.convert("L").point(lambda v: 255 * (v > 127)).getbbox()
+        self.assertLessEqual(abs((x1 - x0) - (y1 - y0)), 1)
+
+    def test_keeps_the_anchor(self):
+        img = Image.new("RGB", (3840, 2176))
+        img.paste((255, 255, 255), (0, 0, 40, 2176))
+        left = apply_state(img, {"crop_anchor": "left", **TALL})
+        self.assertEqual(left.size, (1088, 1920))
+        self.assertGreater(left.getpixel((0, 960))[0], 200)
+        self.assertEqual(apply_state(img, TALL).getpixel((0, 960))[0], 0)
+
+    def test_an_unknown_name_stops_the_run(self):
+        with self.assertRaisesRegex(ValueError, "nonsense"):
+            apply_state(Image.new("RGB", (64, 64)), {"mode": "h3:nonsense"})
+
+    def test_the_panel_shows_the_size_that_comes_out(self):
+        if not shutil.which("node"):
+            self.skipTest("node not on PATH")
+        web = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+        with open(os.path.join(web, "luna_asset_loader.js"), encoding="utf-8") as fh:
+            source = re.search(r"^function predictSize\(.*?^}", fh.read(), re.S | re.M).group(0)
+        cases = [((3840, 2176), WIDE), ((1920, 1080), WIDE), ((1920, 1080), {"allow_upscale": True, **WIDE}),
+                 ((1000, 1000), WIDE), ((20, 20), WIDE), ((3840, 2176), {"ratio": "1:1", "snap": 64, **TALL}),
+                 ((4000, 2250), {"mode": "max_mp", "max_mp": 1.0, "snap": 32})]
+        url = "file:///" + os.path.join(web, "luna_sizes.mjs").replace("\\", "/")
+        script = (f"import {{ fit, presetOf }} from {json.dumps(url)};\n{source}\n"
+                  f"console.log(JSON.stringify({json.dumps(cases)}.map(([s, st]) => predictSize(s[0], s[1], st))));")
+        out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout
+        self.assertEqual([tuple(x) for x in json.loads(out)],
+                         [apply_state(Image.new("RGB", size), st).size for size, st in cases])
 
 
 class LoadModeTests(unittest.TestCase):

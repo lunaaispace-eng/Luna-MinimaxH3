@@ -213,7 +213,7 @@ def _load(path: str, st: dict | None = None) -> tuple[torch.Tensor, tuple[int, i
 # whole point: H3's REF2VA path keeps each reference's own aspect ratio, so
 # conforming references by default would destroy information the model wants.
 _DEFAULT_ITEM = {
-    "mode": "off",           # off | max_mp | longest_side | scale_factor
+    "mode": "off",           # off | max_mp | longest_side | scale_factor | "h3:" + a name of luna_sizes.H3_VIDEO
     "max_mp": 2.0,
     "longest_side": 1024,
     "scale_factor": 1.0,
