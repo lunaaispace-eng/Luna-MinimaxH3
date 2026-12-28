@@ -23,7 +23,7 @@ const TRAINED_MIN = 124;
 const TRAINED_MAX = 362;
 const LATENT_MULTIPLE = 16;
 const PRESET_MIN_PIXELS = 200000;
-const PRESET_MAX_PIXELS = 2100000;
+const PRESET_MAX_PIXELS = 2200000;
 
 // Widget order before 2026-10-25, when `multiple` and `resolution` went in under
 // size_mode. Positional-only saves restore through these names.

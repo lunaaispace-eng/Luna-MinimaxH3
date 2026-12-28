@@ -9,6 +9,8 @@ import unittest
 
 from test_canvas_seconds import h3_canvas
 
+import luna_sizes  # test_canvas_seconds puts the pack on the path
+
 Canvas = h3_canvas.LunaMiniMaxH3Canvas
 WIDE = "16:9 (widescreen)"
 
@@ -28,7 +30,7 @@ class PresetListTests(unittest.TestCase):
                 self.assertTrue(sizes, (ratio, multiple))
                 for w, h in sizes:
                     self.assertEqual((w % m, h % m), (0, 0), (ratio, w, h))
-                    self.assertTrue(200_000 <= w * h <= 2_100_000, (ratio, w, h))
+                    self.assertTrue(200_000 <= w * h <= 2_200_000, (ratio, w, h))
                     self.assertGreaterEqual(w, h)
                     # Nearest step on one edge: never more than one /32 step off the
                     # ratio (finer lists also hold the coarser grids' sizes).
@@ -38,11 +40,22 @@ class PresetListTests(unittest.TestCase):
         for ratio, (rw, rh) in h3_canvas.ASPECT_RATIOS.items():
             self.assertIn(h3_canvas.h3_canvas(rw / rh), h3_canvas.preset_sizes(rw, rh, 32), ratio)
 
+    def test_every_shared_size_is_offered(self):
+        # The loaders and Luna-ImageResolution name these sizes (luna_sizes): the video must be able to have each of them.
+        ratios = {label.split(" ")[0]: pair for label, pair in h3_canvas.ASPECT_RATIOS.items()}
+        for name, size in luna_sizes.H3_VIDEO.items():
+            a, b = name.split(" ")[0].split(":")
+            rw, rh = ratios[f"{a}:{b}" if int(a) >= int(b) else f"{b}:{a}"]
+            landscape = (max(size), min(size))
+            self.assertIn(landscape, h3_canvas.preset_sizes(rw, rh, 32), name)
+            if "H3 default" in name:
+                self.assertEqual(landscape, h3_canvas.h3_canvas(rw / rh), name)
+
     def test_finer_grids_hold_more_sizes(self):
         for ratio in h3_canvas.ASPECT_RATIOS:
             l32, l16, l8 = (set(h3_canvas.preset_labels(ratio, m)) for m in ("32", "16", "8"))
             self.assertTrue(l32 < l16 < l8, ratio)  # changing the grid keeps your size
-        # The 2.1 MP top holds 16:9 at 1920 wide: 1920x1088 on H3's grids, and
+        # The top (2.2 MP) holds 16:9 at 1920 wide: 1920x1088 on H3's grids, and
         # 1920x1080 only on /8 (1080 is not /16, H3 video would make 1920x1072).
         self.assertIn("1920x1088 (2.09 MP)", h3_canvas.preset_labels(WIDE, "32"))
         self.assertIn("1920x1088 (2.09 MP)", h3_canvas.preset_labels(WIDE, "16"))
