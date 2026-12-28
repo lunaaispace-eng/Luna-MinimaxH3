@@ -298,6 +298,25 @@ Luna-H3-Render lets you see a take before you pay for its second pass. It is opt
 - In a Luna-H3-ShotList film it works for a scene that starts fresh: a final is a take like any other, a draft never is.
   See [Draft and Finalize in a film](docs/shotlist-scene-row.md#draft-and-finalize-in-a-film).
 
+### Long shots in windows
+
+For one continuous shot that is too long to render in one piece. Connect ComfyUI's **MiniMax H3 Context Windows** node to
+`model`; the Sampler does the rest.
+
+- When the clip is longer than one window, pass 1 finishes the whole picture first. It is then enlarged, and pass 2 adds the
+  detail with all windows blended. With the usual early hand-over each window redraws the room for itself, and the shot
+  ghosts or jumps where two windows meet.
+- `context_length`, `context_overlap` and `carry_frames` on the windows node are yours. Its `sequential_steps` and `freenoise`
+  do not matter: the Sampler sets them for each pass. For a prompt per window, turn `split_conds_to_windows` on.
+- The sound is pass 1's own. `handover_sigma` and `highres_denoise` are not used; the text on the node says so.
+- For more or less new detail use [Draft, then Finalize](#draft-first-then-finalize): `finalize_strength` 0.25 is what a full
+  render does here on shift 12.
+- Give every window the same reference picture, or crops that show the same things, and describe a prop in the same words in
+  every prompt.
+- A clip that fits in one window renders as it does without the node. With `sigmas_low`, `sigmas_high` or `low_res_head`
+  connected the early hand-over stays, and the text on the node warns about it.
+- Tested on one 20 s shot at 1344x736: four windows of 158 frames that share 39, Pika Turbo 8 + 4, one seed.
+
 ### How it works
 
 - One schedule of `total_steps`.
