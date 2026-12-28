@@ -132,6 +132,11 @@ class CanvasImageTests(unittest.TestCase):
         self.assertLess(w, h)
         self.assertEqual((w, h), h3_canvas.h3_canvas(1080 / 1920))
 
+    def test_a_preset_beside_a_picture_keeps_the_size_it_had(self):
+        # The list went from 2.1 to 2.2 MP on 2026-12-28; a saved size up to 2.1 MP still lands where it did.
+        for size, want in (((1600, 1000), (1792, 1120)), ((1200, 628), (1984, 1024))):
+            self.assertEqual(run_image(*size, "preset", resolution="1920x1088 (2.09 MP)")[:2], want, size)
+
     def test_image_overrides_the_portrait_switch(self):
         w, h = run_image(1920, 1080, portrait=True)[:2]
         self.assertGreater(w, h)

@@ -3237,7 +3237,7 @@ function buildUI(node) {
     };
     const warnLines = () => ["p", "v", "a"].filter((k) => warns[k].style.display !== "none").length;
 
-    return { root, render, selectCard: (i) => { selected = i; renderPanel(); }, natural,
+    return { root, render, selectCard: (i) => { selected = i; renderPanel(); }, selected: () => selected, natural,
              audioOpen: () => selAudio >= 0, audioExtraRows, capGrids, warnLines,
              videoOpen: () => selVideo >= 0, videoHeight, timelineHeight };
 }
@@ -3303,9 +3303,9 @@ app.registerExtension({
                 if (ui.videoOpen()) editor = 6 + VIDEO_BASE + (ui.videoHeight() - 572);   // + Role, + At frame
                 else if (ui.audioOpen()) editor = 6 + AUDIO_BASE + ui.audioExtraRows() * 28;   // Position, Shot + Overlap, Role, At frame
                 else if (list.length) {
-                    // The picture preview and its resize panel, which grows a row when a
+                    // The picture preview and the selected card's resize panel, which grows a row when a
                     // mode or a ratio is chosen, and with the At frame row of a keyframe.
-                    const st = itemAt(this, 0);
+                    const st = itemAt(this, ui.selected());
                     const key = md.pictures.some((p) => p?.role === "key");
                     editor = 6 + previewH(this) + 6 + PANEL + NAME_ROW + 56 + (currentScene(this) ? 24 : 0) + (presetOf(st.mode) ? -26 : (st.mode !== "off" ? 26 : 0) + (st.ratio ? 26 : 0)) + (key ? 28 : 0);
                 }

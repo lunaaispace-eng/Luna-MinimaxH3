@@ -323,9 +323,11 @@ class LunaMiniMaxH3Canvas(io.ComfyNode):
                 labels = preset_labels(ratio, multiple)
                 if resolution not in labels:
                     # The chosen size belongs to the widget's ratio; take this ratio's size
-                    # of the nearest area instead of refusing.
-                    cw, ch = _label_size(resolution)
-                    resolution = min(labels, key=lambda t: abs(_label_size(t)[0] * _label_size(t)[1] - cw * ch))
+                    # of the nearest area instead of refusing. Up to the list's old top of
+                    # 2.1 MP, or the chosen size, so a saved node keeps the size it gave.
+                    area = math.prod(_label_size(resolution))
+                    near = [t for t in labels if math.prod(_label_size(t)) <= max(2_100_000, area)]
+                    resolution = min(near, key=lambda t: abs(math.prod(_label_size(t)) - area))
 
         if size_mode == "megapixels":
             width, height = megapixel_canvas(aspect, megapixels, int(multiple))
