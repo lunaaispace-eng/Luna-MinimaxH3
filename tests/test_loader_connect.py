@@ -74,6 +74,14 @@ class LoaderOutputTests(unittest.TestCase):
         self.assertEqual(set(AL._DEFAULT_ITEM), {"mode", "max_mp", "longest_side", "scale_factor", "ratio", "ratio_action",
                                                  "crop_anchor", "pad_color", "snap", "allow_upscale"})
 
+    def test_only_a_card_changed_since_carries_the_sync_mark(self):
+        old = {"mode": "max_mp", "max_mp": 2.2, "ratio": "16:9", "snap": 64, "allow_upscale": True}
+        self.assertEqual(set(AL._parse_state(json.dumps({"all": old}), 1)[0]), set(AL._DEFAULT_ITEM))
+        both = AL._parse_state(json.dumps({"items": [old, {**old, "sync": True}, {**old, "sync": False}]}), 3)
+        self.assertEqual([st.get("sync") for st in both], [None, True, None])
+        # A card tried and set back to Off is an untouched card again, for a take too.
+        self.assertEqual(AL._parse_state(json.dumps({"items": [{"mode": "off", "sync": True}]}), 1)[0], AL._DEFAULT_ITEM)
+
     def test_h3_video_size_survives_the_saved_state(self):
         mode = "h3:16:9 2 MP (1920x1088)"
         self.assertEqual(AL._parse_state(json.dumps({"items": [{"mode": mode}]}), 1)[0]["mode"], mode)

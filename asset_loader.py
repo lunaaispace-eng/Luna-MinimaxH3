@@ -346,16 +346,19 @@ def _parse_state(raw: str, count: int) -> list[dict]:
     Accepts {"all": {...}} to apply one state to every image, {"items": [...]}
     for per-image control, or both, where items win. Anything malformed falls
     back to defaults rather than failing the run — a bad state string should not
-    cost a render.
+    cost a render. "sync" (asset_images.apply_state) is in a state only when the
+    card has it, so a film take made before it keeps its fingerprint.
     """
     base = dict(_DEFAULT_ITEM)
     items: list[dict] = []
+    sync = False
     try:
         parsed = json.loads(raw) if raw and raw.strip() else {}
         if isinstance(parsed, dict):
             shared = parsed.get("all")
             if isinstance(shared, dict):
                 base.update({k: v for k, v in shared.items() if k in _DEFAULT_ITEM})
+                sync = bool(shared.get("sync"))
             listed = parsed.get("items")
             if isinstance(listed, list):
                 items = [x if isinstance(x, dict) else {} for x in listed]
@@ -367,6 +370,8 @@ def _parse_state(raw: str, count: int) -> list[dict]:
         st = dict(base)
         if i < len(items):
             st.update({k: v for k, v in items[i].items() if k in _DEFAULT_ITEM})
+        if (items[i].get("sync", sync) if i < len(items) else sync) and st != _DEFAULT_ITEM:
+            st["sync"] = True
         out.append(st)
     return out
 

@@ -114,12 +114,17 @@ def apply_state(img: Image.Image, st: dict) -> Image.Image:
                 canvas = Image.new("RGB", (max(nw, w), max(nh, h)), st.get("pad_color") or "#000000")
                 canvas.paste(img, ((max(nw, w) - w) // 2, (max(nh, h) - h) // 2))
                 img = canvas
-            else:
+            elif not st.get("sync"):
                 nw, nh = (round(h * target), h) if w / h > target else (w, round(w / target))
                 left = _anchored(w, nw, anchor, "left", "right")
                 top = _anchored(h, nh, anchor, "top", "bottom")
                 img = img.crop((left, top, left + nw, top + nh))
             w, h = img.size
+
+    if st.get("sync"):
+        # Set since 2026-12-28: Luna-ImageResolution's own calculation, cropped once from the whole picture. A card saved
+        # before has no mark and keeps the size it gave: films and Mains rely on it (16:9, 2.2 MP, snap 64 = 1920x1088).
+        return _cover(img, *luna_sizes.card_size(*img.size, st), anchor)
 
     # 2. size
     mode = str(st.get("mode") or "off")

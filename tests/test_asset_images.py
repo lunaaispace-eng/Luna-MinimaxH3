@@ -93,6 +93,13 @@ class H3VideoSizeTests(unittest.TestCase):
         self.assertGreater(left.getpixel((0, 960))[0], 200)
         self.assertEqual(apply_state(img, TALL).getpixel((0, 960))[0], 0)
 
+    def test_a_synced_card_uses_the_shared_calculation(self):
+        st = {"ratio": "16:9", "mode": "longest_side", "longest_side": 1920, "snap": 32}
+        img = Image.new("RGB", (3840, 2176))
+        self.assertEqual(apply_state(img, st).size, (1920, 1056))                       # a card saved before
+        self.assertEqual(apply_state(img, {**st, "sync": True}).size, (1920, 1088))     # as Luna-ImageResolution
+        self.assertEqual(apply_state(img, {"mode": "max_mp", "max_mp": 2.0, "snap": 32, "sync": True}).size, (1920, 1088))
+
     def test_an_unknown_name_stops_the_run(self):
         with self.assertRaisesRegex(ValueError, "nonsense"):
             apply_state(Image.new("RGB", (64, 64)), {"mode": "h3:nonsense"})
@@ -105,9 +112,11 @@ class H3VideoSizeTests(unittest.TestCase):
             source = re.search(r"^function predictSize\(.*?^}", fh.read(), re.S | re.M).group(0)
         cases = [((3840, 2176), WIDE), ((1920, 1080), WIDE), ((1920, 1080), {"allow_upscale": True, **WIDE}),
                  ((1000, 1000), WIDE), ((20, 20), WIDE), ((3840, 2176), {"ratio": "1:1", "snap": 64, **TALL}),
-                 ((4000, 2250), {"mode": "max_mp", "max_mp": 1.0, "snap": 32})]
+                 ((4000, 2250), {"mode": "max_mp", "max_mp": 1.0, "snap": 32}),
+                 ((1000, 1000), {"ratio": "16:9", "ratio_action": "pad", "snap": 32})]
+        cases += [(size, {**st, "sync": True}) for size, st in cases]
         url = "file:///" + os.path.join(web, "luna_sizes.mjs").replace("\\", "/")
-        script = (f"import {{ fit, presetOf }} from {json.dumps(url)};\n{source}\n"
+        script = (f"import {{ cardSize, fit, presetOf }} from {json.dumps(url)};\n{source}\n"
                   f"console.log(JSON.stringify({json.dumps(cases)}.map(([s, st]) => predictSize(s[0], s[1], st))));")
         out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True).stdout
         self.assertEqual([tuple(x) for x in json.loads(out)],

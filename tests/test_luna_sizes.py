@@ -37,12 +37,37 @@ FITS = (
     ((3840, 2176), WIDE, False, (1920, 1088)),
     ((4096, 2304), WIDE, False, (1920, 1088)),
     ((1920, 1088), WIDE, False, (1920, 1088)),
-    ((1920, 1080), WIDE, False, (1890, 1071)),
-    ((1920, 1080), WIDE, True, (1920, 1088)),
+    ((1920, 1080), WIDE, False, (1920, 1088)),     # 8 px short is rounding, not an upscale
+    ((1889, 1088), WIDE, False, (1920, 1088)),
+    ((1888, 1088), WIDE, False, (1860, 1054)),     # a whole grid step short is a smaller picture
+    ((1600, 900), WIDE, False, (1560, 884)),
     ((1000, 1000), WIDE, False, (990, 561)),
     ((20, 20), WIDE, False, (20, 20)),
     ((20, 20), WIDE, True, (1920, 1088)),
     ((3840, 2176), TALL, False, (1088, 1920)),
+)
+
+
+# A card's settings on a picture -> what goes out: Luna-ImageResolution's own answer for the same ratio, MP or side, and snap.
+SYNC = (
+    ((3840, 2176), {"ratio": "16:9", "mode": "longest_side", "longest_side": 1920, "snap": 32}, (1920, 1088)),
+    ((3840, 2176), {"ratio": "16:9", "mode": "max_mp", "max_mp": 2.0, "snap": 32}, (1920, 1088)),
+    ((3840, 2176), {"ratio": "9:16", "mode": "longest_side", "longest_side": 1920, "snap": 32}, (1088, 1920)),
+    ((3840, 2176), {"mode": "longest_side", "longest_side": 1344, "snap": 32}, (1344, 768)),
+    ((3840, 2176), {"ratio": "16:9", "mode": "longest_side", "longest_side": 1920}, (1920, 1080)),
+    ((3840, 2176), {"ratio": "4:5", "mode": "longest_side", "longest_side": 1350}, (1080, 1350)),
+    ((1920, 1080), {"ratio": "16:9", "mode": "longest_side", "longest_side": 1920, "snap": 32}, (1920, 1088)),
+    ((1280, 720), {"snap": 32}, (1280, 704)),       # 22.5 steps go to the even one, as on Luna-ImageResolution
+    ((1000, 700), {"snap": 64}, (1024, 704)),
+    ((3000, 2000), {"mode": "scale_factor", "scale_factor": 0.5, "snap": 16}, (1504, 992)),
+    ((3840, 2176), {}, (3840, 2176)),
+    # Upscale off: a smaller picture stays at its own size (then the grid); on: it goes to the size asked for.
+    ((1000, 500), {"mode": "longest_side", "longest_side": 2000}, (1000, 500)),
+    ((1000, 500), {"mode": "longest_side", "longest_side": 2000, "allow_upscale": True}, (2000, 1000)),
+    ((1000, 500), {"mode": "max_mp", "max_mp": 4.0, "snap": 32}, (992, 512)),
+    ((32, 24), {"snap": 64}, (32, 24)),             # a grid wider than the picture is left out with Upscale off
+    ((1920, 1080), {"mode": "max_mp", "max_mp": 0}, (1920, 1080)),
+    ((1600, 900), {"ratio": "broken", "snap": 32}, (1600, 896)),
 )
 
 
@@ -91,18 +116,36 @@ class FitTests(unittest.TestCase):
             self.assertEqual(ls.nearest(*size, name), want, (size, name))
 
 
+class SyncTests(unittest.TestCase):
+    def test_a_card_gives_the_resolution_nodes_size(self):
+        for (w, h), st, want in SYNC:
+            self.assertEqual(ls.card_size(w, h, st), want, (w, h, st))
+
+    def test_ratio_mp_and_snap_from_a_big_picture_are_by_area(self):
+        for ratio, value in (("16:9", 16 / 9), ("4:5", 4 / 5), ("1:1", 1.0), ("21:9", 21 / 9), ("2:3", 2 / 3)):
+            for mp in (0.5, 1.0, 1.5, 2.0):
+                for step in (8, 16, 32, 64):
+                    st = {"ratio": ratio, "mode": "max_mp", "max_mp": mp, "snap": step}
+                    self.assertEqual(ls.card_size(6000, 6000, st), ls.by_area(value, mp, step), st)
+
+
 class TwinTests(unittest.TestCase):
     def test_the_javascript_twin_gives_the_same(self):
         if not shutil.which("node"):
             self.skipTest("node not on PATH")
         url = "file:///" + os.path.join(PACK, "web", "luna_sizes.mjs").replace("\\", "/")
-        script = ("const k = await import(process.argv[1]); const c = JSON.parse(process.argv[2]);"
+        script = ("const k = await import(process.argv[1]); const { readFileSync } = await import('node:fs'); const c = JSON.parse(readFileSync(0, 'utf8'));"
                   "console.log(JSON.stringify({mode: k.MODE, list: k.H3_VIDEO,"
                   " fits: c.fits.map(([s, n, u]) => k.fit(s[0], s[1], n, u)), sizes: c.names.map(k.sizeOf),"
-                  " modes: c.modes.map(k.presetOf), unknown: k.fit(100, 100, 'nonsense', false)}));")
+                  " modes: c.modes.map(k.presetOf), sync: c.sync.map(([s, st]) => k.cardSize(s[0], s[1], st)), unknown: k.fit(100, 100, 'nonsense', false)}));")
         modes = ["h3:" + WIDE, "off", "max_mp", "", None]
-        cases = {"fits": [f[:3] for f in FITS], "names": list(ls.H3_VIDEO), "modes": modes}
-        out = subprocess.run(["node", "--input-type=module", "-e", script, url, json.dumps(cases)],
+        many = [((w, h), {"ratio": r, "mode": m, "max_mp": 1.3, "longest_side": 1350, "scale_factor": 0.37, "snap": s,
+                          "allow_upscale": up}) for w, h in ((3840, 2176), (833, 1217), (1281, 719))
+                for r in ("", "1:1", "16:9", "4:5", "21:9") for m in ("off", "max_mp", "longest_side", "scale_factor")
+                for s in (0, 8, 16, 32, 64) for up in (False, True)]
+        sync = [c[:2] for c in SYNC] + many
+        cases = {"fits": [f[:3] for f in FITS], "names": list(ls.H3_VIDEO), "modes": modes, "sync": sync}
+        out = subprocess.run(["node", "--input-type=module", "-e", script, url], input=json.dumps(cases),
                              capture_output=True, text=True, check=True).stdout
         js = json.loads(out)
         self.assertEqual(js["mode"], ls.MODE)
@@ -110,6 +153,7 @@ class TwinTests(unittest.TestCase):
         self.assertEqual([tuple(x) for x in js["fits"]], [f[3] for f in FITS])
         self.assertEqual([tuple(x) for x in js["sizes"]], list(ls.H3_VIDEO.values()))
         self.assertEqual(js["modes"], [ls.preset_of(m) for m in modes])
+        self.assertEqual([tuple(x) for x in js["sync"]], [ls.card_size(*size, st) for size, st in sync])
         self.assertEqual(js["unknown"], [0, 0])      # a panel shows 0x0, it never throws
 
 

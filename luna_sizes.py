@@ -1,4 +1,5 @@
-"""The MiniMax H3 video sizes the Luna nodes share: 18 named sizes, and how a picture is fitted to one.
+"""The sizes the Luna nodes share: one calculation from ratio, megapixels or longest side, and snap, and the 18 named MiniMax
+H3 video sizes.
 
 - One file, hand-copied and identical in Luna-Media-Tools and Luna-MinimaxH3, with its JavaScript twin
   `web/luna_sizes.mjs`. Each pack's `tests/test_luna_sizes.py` compares the copies and the twin. Pure Python.
@@ -8,11 +9,16 @@
 - "H3 default" is the canvas H3 itself picks for the ratio (`h3_canvas.h3_canvas`). "2 MP" is the size near 2 x 1024 x 1024
   pixels with the exact ratio and both sides on H3's /32 grid. At 16:9 there is none near 2 MP, so it is 1920x1088.
 - The names are saved in workflows: ASCII, and never renamed.
+- `snap`, `by_area`, `by_longest`: Luna-ImageResolution makes its sizes with them, and `card_size` a loader card's, so the same
+  ratio, MP and snap give the same size on both (the user, 2026-12-28).
 """
 
 from __future__ import annotations
 
 import math
+
+MP = 1024 * 1024    # 1 MP, as core ResolutionSelector and MOSS-Image count it
+GRID = 32           # H3 video's own grid
 
 CATEGORY = "MiniMax H3 Video"
 # A loader card stores the preset in its existing `mode` setting: MODE + the name. Not in a setting of its own: a film take's
@@ -53,10 +59,11 @@ def preset_of(mode) -> str:
 
 
 def fit(w: int, h: int, name: str, upscale: bool = False) -> tuple[int, int]:
-    """The size a picture of w x h goes out at. The listed size when the picture covers it, or with `upscale`; else the
-    largest size of exactly that shape inside the picture. A picture smaller than one step of the shape stays as it is."""
+    """The size a picture of w x h goes out at. The listed size when the picture covers it to within one grid step (1920x1080
+    is 8 px short of 1920x1088: rounding, not an upscale), or with `upscale`; else the largest size of exactly that shape
+    inside the picture. A picture smaller than one step of the shape stays as it is."""
     tw, th = size_of(name)
-    if upscale or (w >= tw and h >= th):
+    if upscale or (w > tw - GRID and h > th - GRID):
         return tw, th
     g = math.gcd(tw, th)
     a, b = tw // g, th // g
@@ -71,3 +78,54 @@ def nearest(w: int, h: int, name: str) -> str:
     start = names.index(name) // len(_ROWS) * len(_ROWS)
     shape = math.log(w / h)
     return min(names[start:start + len(_ROWS)], key=lambda n: abs(math.log(H3_VIDEO[n][0] / H3_VIDEO[n][1]) - shape))
+
+
+# --- ratio, megapixels or longest side, and snap -----------------------------------------------------
+
+def snap(v: float, step: int) -> int:
+    """The nearest multiple of step, at least one step."""
+    return max(step, int(round(v / step)) * step)
+
+
+def by_area(ratio: float, mp: float, step: int) -> tuple[int, int]:
+    area = mp * MP
+    return snap(math.sqrt(area * ratio), step), snap(math.sqrt(area / ratio), step)
+
+
+def by_longest(ratio: float, longest: float, step: int) -> tuple[int, int]:
+    w, h = (longest, longest / ratio) if ratio >= 1 else (longest * ratio, longest)
+    return snap(w, step), snap(h, step)
+
+
+def ratio_of(text) -> float:
+    """"16:9" -> 1.777...; "" or anything that is no ratio -> 0.0."""
+    try:
+        a, b = (float(x) for x in str(text or "").strip().split(":", 1))
+        ratio = a / b
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+    return ratio if 0 < ratio < math.inf else 0.0
+
+
+def card_size(w: int, h: int, st: dict) -> tuple[int, int]:
+    """The size a loader card's settings give a picture of w x h: what Luna-ImageResolution gives for the same ratio (the
+    picture's own when none is chosen), megapixels or longest side, and snap. With Upscale off a picture that is too small for
+    the size asked for keeps its own, but for the rounding to the grid; a grid wider than the picture is then left out."""
+    ratio = ratio_of(st.get("ratio")) or w / h
+    fw = min(float(w), h * ratio)        # the largest frame of the ratio inside the picture
+    fh = fw / ratio
+    mode, up = st.get("mode"), bool(st.get("allow_upscale"))
+    mp, longest = float(st.get("max_mp") or 0), float(st.get("longest_side") or 0)
+    step = int(st.get("snap") or 0) or 1
+    if mode == "max_mp" and mp > 0 and (up or mp * MP <= fw * fh):
+        small = min(math.sqrt(mp * MP * ratio), math.sqrt(mp * MP / ratio)) < step
+        return by_area(ratio, mp, 1 if small and not up else step)
+    if mode == "longest_side" and longest > 0 and (up or longest <= max(fw, fh)):
+        small = min(longest, longest * ratio, longest / ratio) < step
+        return by_longest(ratio, longest, 1 if small and not up else step)
+    scale = float(st.get("scale_factor") or 1) if mode == "scale_factor" else 1.0
+    if not up:
+        scale = min(1.0, scale)
+        if min(fw * scale, fh * scale) < step:
+            step = 1
+    return snap(fw * scale, step), snap(fh * scale, step)

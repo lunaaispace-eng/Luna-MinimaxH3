@@ -22,7 +22,7 @@ import { keepNodeWidth } from "./luna_widget_width.mjs";
 const NODE = "Luna-H3-AssetLoader";
 const LIBRARY = "Luna-H3-AssetLoaderV2";
 import { outputMenu } from "./luna_film_ports.mjs";
-import { H3_VIDEO, MODE, fit, presetOf, sizeOf } from "./luna_sizes.mjs";
+import { H3_VIDEO, MODE, cardSize, fit, presetOf, sizeOf } from "./luna_sizes.mjs";
 const MAX = 9;
 const PATHS_WIDGET = "image_paths";
 const COUNT_WIDGET = "image_count";
@@ -1179,11 +1179,12 @@ function predictSize(w, h, st) {
         if (t && Math.abs(W / H - t) > 0.001) {
             if (st.ratio_action === "pad") {
                 if (W / H > t) H = Math.round(W / t); else W = Math.round(H * t);
-            } else {
+            } else if (!st.sync) {
                 if (W / H > t) W = Math.round(H * t); else H = Math.round(W / t);
             }
         }
     }
+    if (st.sync) return cardSize(W, H, st);
     let s = 1;
     if (st.mode === "max_mp") s = Math.sqrt((Number(st.max_mp) * 1e6) / (W * H));
     else if (st.mode === "longest_side") s = Number(st.longest_side) / Math.max(W, H);
@@ -1193,6 +1194,13 @@ function predictSize(w, h, st) {
     // Snap goes DOWN to the grid and crops the rest (asset_images.snap_size).
     const fix = (v) => (snap > 1 ? Math.max(snap, Math.floor(v / snap + 1e-6) * snap) : Math.max(1, Math.round(v)));
     return [fix(W * s), fix(H * s)];
+}
+
+// A card saved before the shared calculation, when that would give another size: what a click on a size setting changes.
+function savedNote(nat, st, out) {
+    if (!nat || st.sync || presetOf(st.mode)) return "";
+    const now = predictSize(nat[0], nat[1], { ...st, sync: true });
+    return now[0] === out[0] && now[1] === out[1] ? "" : ` · size as saved; changing a size setting: ${now[0]}×${now[1]}`;
 }
 
 // Aspect wording kept deliberately close to the Python side's _describe_ar, so the
@@ -2171,7 +2179,8 @@ function buildUI(node) {
             parent.appendChild(s);
             return s;
         };
-        const set = (patch) => { writeItem(node, selected, patch); render(); };
+        // A size setting made here follows Luna-ImageResolution's calculation ("sync"); a card saved before keeps its size.
+        const set = (patch) => { writeItem(node, selected, { ...patch, sync: true }); render(); };
 
         // which picture the panel is editing
         const head = row(null);
@@ -2180,7 +2189,7 @@ function buildUI(node) {
         const out = nat ? predictSize(nat[0], nat[1], st) : null;
         const preset = presetOf(st.mode), want = sizeOf(preset);
         const small = nat && preset && want[0] && (out[0] !== want[0] || out[1] !== want[1])
-            ? ` · smaller than ${want[0]}×${want[1]}: Upscale gives the exact size` : "";
+            ? ` · smaller than ${want[0]}×${want[1]}: Upscale gives the exact size` : savedNote(nat, st, out);
         who.innerHTML = nat
             ? `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b> &nbsp; ${nat[0]}×${nat[1]} → <b>${out[0]}×${out[1]}</b>${small}`
             : `<b>${picLabel(selected).replace(/</g, "&lt;").replace(/>/g, "&gt;")}</b>`;
@@ -2303,7 +2312,7 @@ function buildUI(node) {
         all.title = "Use these settings for every image and drop per-image overrides";
         all.onclick = () => {
             const { mode, max_mp, longest_side, scale_factor, ratio, ratio_action, snap, allow_upscale } = st;
-            writeItem(node, 0, { mode, max_mp, longest_side, scale_factor, ratio, ratio_action, snap, allow_upscale }, true);
+            writeItem(node, 0, { mode, max_mp, longest_side, scale_factor, ratio, ratio_action, snap, allow_upscale, sync: !!st.sync }, true);
             render();
         };
         const reset = document.createElement("div");
