@@ -33,7 +33,7 @@ The nodes for **MiniMax H3** and **MiniMax H3 Image** in ComfyUI, twenty-one in 
 ## Node tree
 
 - **Luna-H3-Canvas**: H3 resolution, frame count (`frames`) and fps from ratio and seconds; an optional `image` sets the aspect.
-  Its `preset` list (0.2 to 2.2 MP) holds every H3 video size the loaders and Luna-ImageResolution name.
+  Its `preset` list (0.2 to 2.2 MP) holds every H3 video size the image loaders name.
   Frame count: whole frames at 24 fps, rounded up onto 17k+5 (5.0 s is 124); past 362 frames `info` warns and nothing is cut.
   Every Luna node that makes an H3 frame count uses this one rule.
 - **Luna-H3-ConcatAVLatent**: Merges a video and an audio latent into H3's AV latent.
